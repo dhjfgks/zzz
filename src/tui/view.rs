@@ -239,13 +239,11 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
         let trimmed = text.trim();
         // 助手项目符号会加在消息的第一行上；其上的链接仍然是单独的链接。
         let url = trimmed.strip_prefix("● ").unwrap_or(trimmed).trim();
-        // 单独的**文件路径**——仅当它以 `/`、`~`、`./` 或 `../` 开头时才无歧义（`docs/ui/links.md` *File paths*）——会变成 devicon + 路径行。裸的 `word/word` 可能是未知主机，因此它沿用 URL 行的规则。
-        let looks_like_path = ["/", "~/", "./", "../"]
-            .iter()
-            .any(|prefix| url.starts_with(prefix));
-        if looks_like_path
-            && let Some(rows) = ui::file_link_line_lines(url, width, app.path_display())
-        {
+        // 单独的**文件路径**——整行一个路径，允许名字里有空格与非 ASCII——
+        // 会变成 devicon + 路径行（`docs/ui/links.md` *File paths*）。判定在
+        // `links::is_file_path_line`：首段带点的 `word/word` 更像未知主机，
+        // 留给下面的 URL 行规则。
+        if let Some(rows) = ui::file_link_line_lines(url, width, app.path_display()) {
             return Some(rows);
         }
         ui::link_line_lines(url, width)

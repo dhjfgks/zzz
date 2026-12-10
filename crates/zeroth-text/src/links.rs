@@ -168,6 +168,41 @@ fn path_like(token: &str) -> bool {
     token.contains('/') && last.contains('.')
 }
 
+/// Whether the whole trimmed line reads as **one file path**, including names
+/// with spaces and non-ASCII characters. Used by the lone-path link row: a
+/// line that starts with a rooted path and ends in an extension (or a `/`) may
+/// contain spaces; a relative path needs a slash, a non-host first segment and
+/// a dotted last segment (or a bare multi-segment word with no spaces).
+/// A prose sentence that merely starts with a path (`/usr/bin/env is …`) is not
+/// a whole path: its last segment has no extension.
+#[must_use]
+pub fn is_file_path_line(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() || text.contains("://") || banned_token(text) {
+        return false;
+    }
+    let has_space = text.chars().any(char::is_whitespace);
+    let first_word = text.split_whitespace().next().unwrap_or("");
+    let first = text.split('/').next().unwrap_or("");
+    // 名字里可以有空格，所以“最后一段”按空白取最后一个词，不能按 `/` 取
+    // （`/tmp/x.txt and more words here` 的最后一个词是 `here`，不是整句）。
+    let last_word = text.split_whitespace().next_back().unwrap_or("");
+    let extension = last_word.contains('.');
+    let rooted = text.starts_with('/')
+        || text.starts_with("~/")
+        || text.starts_with("./")
+        || text.starts_with("../");
+    if rooted {
+        return text != "/" && (!has_space || text.ends_with('/') || extension);
+    }
+    // 相对路径必须从行首那个带 `/` 的词开始：`see /tmp/x.txt` 里的路径是
+    // 内联路径，不是整行。
+    text.contains('/')
+        && first_word.contains('/')
+        && !first.contains('.')
+        && (extension || (!has_space && text.matches('/').count() >= 2))
+}
+
 /// `path[:line[:col]]` → `path`. At most two trailing `:digits` groups count
 /// as a position; everything else (a clock time, `scheme:` in a URL, a Windows
 /// drive letter) comes back untouched.
@@ -1281,6 +1316,40 @@ mod tests {
         assert_eq!(strip_line_suffix("a:12:b"), "a:12:b");
         assert_eq!(strip_line_suffix("C:/x"), "C:/x", "a drive is not a suffix");
         assert_eq!(strip_line_suffix("no-colon"), "no-colon");
+    }
+
+    #[test]
+    fn a_lone_path_line_may_contain_spaces_and_unicode() {
+        for text in [
+            "/Users/mac/文档/项目 A/src/main.rs",
+            "/Users/mac/文档/项目 A/带 空格 的 目录/文件 (1).txt",
+            "/Users/mac/Downloads/截图 2026-12-10 下午3.42.11.png",
+            "/Users/mac/音乐/周杰伦 - 七里香.mp3",
+            "/Users/mac/电影/🎬 电影合集/星际穿越 (2014).mkv",
+            "/tmp/测试 目录/临时文件.tmp",
+            "~/Library/Application Support/某应用/config.json",
+            "Projects/zeroth-remake/crates/zeroth-context/src/lib.rs",
+            "relative/with/dots/file.md",
+            "Projects/My Project/src/main.rs",
+        ] {
+            assert!(is_file_path_line(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_prose_line_that_starts_at_a_path_is_not_a_whole_path() {
+        for text in [
+            "/usr/bin/env is the command",
+            "/tmp/x.txt and more words here",
+            "see /tmp/x.txt",
+            "example.com/path",
+            "https://example.com/a",
+            "src/*.rs",
+            "and/or",
+            "just words",
+        ] {
+            assert!(!is_file_path_line(text), "{text:?}");
+        }
     }
 
     #[test]

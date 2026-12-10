@@ -117,7 +117,7 @@ pub fn file_link_line_lines(
     paths: &zeroth_model::tools::PathDisplay,
 ) -> Option<Vec<Line<'static>>> {
     let path = text.trim();
-    if path.is_empty() || path.contains(char::is_whitespace) {
+    if !links::is_file_path_line(path) {
         return None;
     }
     let target = paths.file_url(links::strip_line_suffix(path))?;
@@ -324,6 +324,52 @@ mod tests {
         assert!(
             !repo.contains(GITHUB_PULL_MARK) && !repo.contains(GITHUB_ISSUE_MARK),
             "a plain repo link keeps the brand mark: {repo:?}"
+        );
+    }
+
+    #[test]
+    fn a_lone_path_with_spaces_is_one_link_line() {
+        let paths = zeroth_model::tools::PathDisplay::new("/Users/mac", None);
+        let rows = file_link_line_lines("/Users/mac/文档/项目 A/src/main.rs", 120, &paths)
+            .expect("a file row");
+        let text: String = rows[0]
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("文档/项目 A/src/main.rs"), "{text:?}");
+        assert_eq!(
+            style_link(&rows[0].spans[1].style).as_deref(),
+            Some("file:///Users/mac/%E6%96%87%E6%A1%A3/%E9%A1%B9%E7%9B%AE%20A/src/main.rs")
+        );
+    }
+
+    #[test]
+    fn a_tilde_path_with_spaces_expands_before_encoding() {
+        let paths = zeroth_model::tools::PathDisplay::new(
+            "/repo",
+            Some(std::path::PathBuf::from("/Users/mac")),
+        );
+        let rows = file_link_line_lines(
+            "~/Library/Application Support/某应用/config.json",
+            120,
+            &paths,
+        )
+        .expect("a file row");
+        let text: String = rows[0]
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(
+            text.contains("Application Support/某应用/config.json"),
+            "{text:?}"
+        );
+        assert_eq!(
+            style_link(&rows[0].spans[1].style).as_deref(),
+            Some(
+                "file:///Users/mac/Library/Application%20Support/%E6%9F%90%E5%BA%94%E7%94%A8/config.json"
+            )
         );
     }
 

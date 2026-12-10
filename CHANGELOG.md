@@ -7,6 +7,15 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A lone file path with spaces or non-ASCII characters now becomes one clickable
+  link row instead of a few fragments: the whole line is the target, with spaces
+  and UTF-8 bytes percent-encoded in its `file://` URI. A prose line that merely
+  starts with a path still links only that token; a relative path still resolves
+  against the session cwd, and a missing file still reports `file not found`
+  when opened.
+
 ### Added
 
 - Tool details settle as soon as each call ends. While a turn is in flight, a
