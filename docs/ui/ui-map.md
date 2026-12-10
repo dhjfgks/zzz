@@ -49,7 +49,7 @@
 | C2b | Interim Note | 回合旁白 | 回合进行中、两次工具调用之间的一句交代：`▹ 先看渲染入口`。口语里的“它中途说的那句话”就是它 | `crates/zeroth-ui/src/ui/assistant.rs` | **new**：独立 ID 与样式，见下方「回合旁白」 |
 | C3 | Turn Rail | 回合竖线 | 工具回合左侧的 `│` / `├─` / `╰─`，从第 4 列起（工具是第 2 级）；旁白处断开，回合结束消失 | `crates/zeroth-ui/src/ui/conversation.rs` | done：层级化，见 redesign §1.3.1a |
 | C4 | Tool Header | 工具分支头 | `├─ ✓ Bash  cargo test`：一行、状态字形、`&&` 链取最后一段、超宽 `…` | `crates/zeroth-ui/src/ui/tool.rs` | done：一行 terse header；完整命令在 Ctrl+O；P8 结束后收进 C11 |
-| C5 | Tool Body | 工具正文 | diff、命令输出、文件片段；运行中是 live tail，结束后收进 C11 | `crates/zeroth-ui/src/ui/tool.rs`、`ui/file_cell.rs` | done：`│` 正文 rail；P9 改矩形 tint |
+| C5 | Tool Body | 工具正文 | diff、命令输出、文件片段；运行中是 live tail，回合进行中结束后只留 C4 一行，正文按需展开 | `crates/zeroth-ui/src/ui/tool.rs`、`ui/file_cell.rs` | done：`│` 正文 rail；P9 改矩形 tint |
 | C6 | Tool Footer | 工具脚注 | `… +N lines · ctrl+o`；或时钟行 `⎿ Running… (22s · wait 1m 50s)` | `crates/zeroth-ui/src/ui/tool.rs` | done |
 | C7 | Turn Summary | 回合总结 | `Worked for Ns` / `Review …`；有工具的回合并入 C11 | `crates/zeroth-ui/src/ui/status.rs` | keep → P8 合并 |
 | C8 | Thinking Block | 思考块 | 运行中**只有一行** `● Thinking… … toks`；整段推理在 Ctrl+O / 点击展开 | `crates/zeroth-ui/src/ui/reasoning.rs` | change：正文默认不上屏 |

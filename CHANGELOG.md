@@ -9,6 +9,12 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Added
 
+- Tool details settle as soon as each call ends. While a turn is in flight, a
+  finished tool keeps one branch line — `Edit(f) · +1 -1`, `Read(f) · 16 lines`,
+  or a command's first output/error line — and only the running call keeps its
+  live tail. Click or Ctrl+O expands the body; the turn-end C11 collapse is
+  unchanged.
+
 - `/usage` opens a read-only ledger of every request since launch — requests,
   input/output, cache reads/writes and the cache share, as the provider reported
   them. The footer's second row keeps only the context gauge and the background

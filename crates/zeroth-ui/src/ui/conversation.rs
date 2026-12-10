@@ -404,7 +404,7 @@ pub fn conversation_lines_carded(
     built: impl FnMut(usize, usize, usize),
 ) -> Vec<Line<'static>> {
     conversation_lines_with(
-        history, width, paths, verbose, expanded, row_for, built, false, false,
+        history, width, paths, verbose, expanded, row_for, built, false, false, false,
     )
 }
 
@@ -423,7 +423,40 @@ pub fn conversation_lines_carded_fullscreen(
     built: impl FnMut(usize, usize, usize),
 ) -> Vec<Line<'static>> {
     conversation_lines_with(
-        history, width, paths, verbose, expanded, row_for, built, true, true,
+        history, width, paths, verbose, expanded, row_for, built, true, true, false,
+    )
+}
+
+/// [`conversation_lines_carded_fullscreen`] for the frame that is on screen
+/// while a turn is in flight: a tool the turn has already finished folds to
+/// its header plus one fact row, while the call still running keeps its live
+/// tail in the preview. Clicking a folded cell (or Ctrl+O) still opens the
+/// full body. See `docs/ui/tool-streaming.md` *During the turn*.
+// 四个闭包 + 模式开关：与 `conversation_lines_with` 一样是一层转接，拆成
+// 结构体只会把同一组值再打包一次。
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn conversation_lines_carded_fullscreen_live(
+    history: &[HistoryItem],
+    width: u16,
+    paths: &PathDisplay,
+    verbose: bool,
+    expanded: impl Fn(usize) -> bool,
+    row_for: impl Fn(&HistoryItem, &Line<'static>) -> Option<Vec<Line<'static>>>,
+    built: impl FnMut(usize, usize, usize),
+    compact_settled: bool,
+) -> Vec<Line<'static>> {
+    conversation_lines_with(
+        history,
+        width,
+        paths,
+        verbose,
+        expanded,
+        row_for,
+        built,
+        true,
+        true,
+        compact_settled,
     )
 }
 
@@ -440,9 +473,13 @@ fn conversation_lines_with(
     mut built: impl FnMut(usize, usize, usize),
     strip_corner: bool,
     show_image_only: bool,
+    compact_settled: bool,
 ) -> Vec<Line<'static>> {
+    let compact_live = compact_settled && !verbose;
     let mut lines = Vec::new();
     let mut index = 0;
+    // 展开的 C11 回合要看到完整正文：它的工具在 `end` 之前都不折叠。
+    let mut expanded_turn_end = 0usize;
     // 展开态下，被 C11 取代的那件 `Summary` 不再画自己的 C7 行。
     let mut skip_summary: Option<usize> = None;
     // 当前回合的起点：新消息/新回合开一段，段内的工具卡共享一条 `ctrl+o` 提示。
@@ -451,13 +488,18 @@ fn conversation_lines_with(
         // C11：已结束的回合把整棵工具树收成一行（`docs/ui/redesign.md` §1.3.4）。
         // 展开身份是**这一回合的第一个工具**：点击这一行就是点击它，收起即恢复。
         if !verbose && let Some((end, summary_index)) = finished_tool_turn(history, index) {
+            let turn_expanded = expanded(index);
+            if turn_expanded {
+                // 用户要把这一回合重新展开：里面的工具不再折成一行。
+                expanded_turn_end = expanded_turn_end.max(end);
+            }
             let start = lines.len();
             lines.extend(collapsed_turn_lines(&history[index..end], width));
             built(index, start, lines.len() - start);
             // 收口那件 `Summary` 由这一行取代（展开态下只留「去看改动」的提示，
             // 它在下面的 skip 分支里画，位置就在答复之后）。
             skip_summary = Some(summary_index);
-            if !expanded(index) {
+            if !turn_expanded {
                 // 折叠之后紧跟的通常是**最终答复**——这一行是过程，答复是结果，
                 // 中间只留一个空行把两者分开。跳过过程，从 `end` 继续照常渲染。
                 if end != summary_index {
@@ -548,10 +590,19 @@ fn conversation_lines_with(
                     let last = !matches!(history.get(index), Some(HistoryItem::Tool(_)));
                     let indent = TOOL_INDENT;
                     let rail_width = width.saturating_sub(TOOL_RAIL_COLS + indent as u16);
-                    let mut cell = if rail_width >= 8 {
-                        tool_lines(t, rail_width, paths)
+                    let cell_width = if rail_width >= 8 { rail_width } else { width };
+                    // 回合进行中，已经结束的工具只留头部 + 一行事实；只有还在
+                    // 跑的那条（实时预览）和用户点开的项保留正文。
+                    let compact = compact_live
+                        && item_index >= expanded_turn_end
+                        && matches!(
+                            t.status,
+                            ToolStatus::Ok | ToolStatus::Failed | ToolStatus::Backgrounded
+                        );
+                    let mut cell = if compact {
+                        super::tool::tool_compact_lines(t, cell_width, paths)
                     } else {
-                        tool_lines(t, width, paths)
+                        tool_lines(t, cell_width, paths)
                     };
                     // 与无 rail 的分支同一条规则：有底色就补成矩形。
                     if let Some(bg) = super::tool::card_ground(&cell) {

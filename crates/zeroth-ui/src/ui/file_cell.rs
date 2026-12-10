@@ -239,7 +239,7 @@ fn plain_segments(text: &str) -> Vec<highlight::Seg> {
 }
 
 /// 解析摘要头里的 `(+A -D)`：返回 `(` 的位置与两个十进制计数。
-fn summary_counts(head: &str) -> Option<(usize, &str, &str)> {
+pub(super) fn summary_counts(head: &str) -> Option<(usize, &str, &str)> {
     let open = head.rfind("(+")?;
     let payload = head[open..].strip_prefix("(+")?.strip_suffix(')')?;
     let (added, removed) = payload.split_once(" -")?;
@@ -265,6 +265,42 @@ fn file_summary_spans(head: &str) -> Vec<Span<'static>> {
         ),
         Span::styled(")".to_string(), ink),
     ]
+}
+
+/// 已结束文件调用在回合进行中的一行事实：`Read` 的 `N lines`、`Edit` 的
+/// `+A -D`、`Write` 的 `N lines`。头部已经写了动词与路径，所以这里不再重复。
+/// 解析失败（图片、空文件、错误正文）时返回 `None`，让调用方退回第一条正文。
+pub(super) fn compact_summary(call: &ToolCall) -> Option<Vec<Span<'static>>> {
+    let (head, rows) = parse_file_cell(call)?;
+    let ink = Style::new().fg(tool_output_color());
+    match call.name.as_str() {
+        "Read" => Some(vec![Span::styled(file_line_count(rows.len()), ink)]),
+        "Write" | "Edit" => {
+            if let Some((_, added, removed)) = summary_counts(&head) {
+                Some(vec![
+                    Span::styled(format!("+{added}"), Style::new().fg(tool_diff_add_color())),
+                    Span::styled(" ".to_string(), ink),
+                    Span::styled(
+                        format!("-{removed}"),
+                        Style::new().fg(tool_diff_del_color()),
+                    ),
+                ])
+            } else if let Some(lines) = wrote_line_count(&head) {
+                Some(vec![Span::styled(file_line_count(lines), ink)])
+            } else {
+                // 旧 rollout 的 `Created … (N lines)`：整句照旧，不猜格式。
+                Some(file_summary_spans(&head))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `Wrote {N} line(s) to {path}` 里的 `N`。
+fn wrote_line_count(head: &str) -> Option<usize> {
+    let rest = head.strip_prefix("Wrote ")?;
+    let (n, _) = rest.split_once(" line")?;
+    n.parse().ok()
 }
 
 /// 文件单元摘要头的 `⎿` 折角行——[`file_summary_spans`] 的装扮，按宽度

@@ -4,10 +4,12 @@
 
 use super::assistant::expand_code_tabs;
 use super::file_cell::{
-    diff_line_color, file_cell_lines, gutter_row, gutter_row_spans, is_diff_tool,
+    compact_summary, diff_line_color, file_cell_lines, gutter_row, gutter_row_spans, is_diff_tool,
 };
 use super::theme::*;
-use super::wrap::{WrapMode, cols, truncate_cols, wrap_output, wrap_output_hanging, wrap_verbatim};
+use super::wrap::{
+    WrapMode, clamp_spans, cols, truncate_cols, wrap_output, wrap_output_hanging, wrap_verbatim,
+};
 use super::*;
 
 /// The `●` a tool call opens with: the shared bullet, swapped for `✗` on a
@@ -776,6 +778,82 @@ pub(super) fn live_tool_lines(
     display: &PathDisplay,
 ) -> Vec<Line<'static>> {
     tool_cell_lines(call, max_width, Some(frame), display)
+}
+
+/// A **settled** call's cell while its turn is still in flight: the same
+/// header, with the first result/fact row folded onto it after ` · `. The rest
+/// of the body stays behind a click or Ctrl+O; the call that is still running
+/// lives in the live preview and keeps its full tail. See
+/// `docs/ui/tool-streaming.md` *During the turn*.
+#[must_use]
+pub(super) fn tool_compact_lines(
+    call: &ToolCall,
+    max_width: u16,
+    display: &PathDisplay,
+) -> Vec<Line<'static>> {
+    let cell = tool_cell_lines(call, max_width, None, display);
+    // 正文从第一根 `⎿` 折角行开始；它之前都是头部。
+    let Some(result_at) = cell.iter().position(|line| {
+        line.spans
+            .first()
+            .is_some_and(|span| span.content == TOOL_RESULT_PREFIX)
+    }) else {
+        return cell;
+    };
+    // 失败时摘第一条红字（错误信号），别把普通输出当摘要。
+    let pick = if call.status == ToolStatus::Failed {
+        cell[result_at..]
+            .iter()
+            .position(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| span.style.fg == Some(tool_fail_color()))
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    // 文件工具的 `Read …`/`Updated path …` 与头部重复，改用纯计数。
+    let mut summary = compact_summary(call).unwrap_or_else(|| {
+        cell[result_at + pick]
+            .spans
+            .iter()
+            .skip(1)
+            .cloned()
+            .collect()
+    });
+    // 成功命令的耗时是这一行唯一还值得留的执行事实；exit 0 由 ✓ 说。
+    if is_command_tool(call)
+        && call.status == ToolStatus::Ok
+        && let Some(ms) = call.run.duration_ms
+    {
+        let dim = Style::new().fg(tool_dim_color());
+        summary.push(Span::styled(" · ", dim));
+        summary.push(Span::styled(format_timeout(ms), dim));
+    }
+    let mut out: Vec<Line<'static>> = cell[..result_at].to_vec();
+    append_summary(&mut out, summary, max_width);
+    out
+}
+
+/// 把摘要接在头部最后一行的 ` · ` 后面；放不下就另起一行（缩进两列）。
+fn append_summary(lines: &mut Vec<Line<'static>>, summary: Vec<Span<'static>>, width: u16) {
+    if summary.is_empty() {
+        return;
+    }
+    let dim = Style::new().fg(tool_dim_color());
+    let summary_w: usize = summary.iter().map(|span| cols(&span.content)).sum();
+    if let Some(last) = lines.last_mut() {
+        let used: usize = last.spans.iter().map(|span| cols(&span.content)).sum();
+        if used + cols(" · ") + summary_w <= width as usize {
+            last.spans.push(Span::styled(" · ", dim));
+            last.spans.extend(summary);
+            return;
+        }
+    }
+    let mut spans = vec![Span::raw("  "), Span::styled("· ", dim)];
+    spans.extend(summary);
+    lines.push(clamp_spans(spans, width as usize));
 }
 
 /// The shared body of [`tool_lines`] / [`live_tool_lines`]; `pulse` is `Some`

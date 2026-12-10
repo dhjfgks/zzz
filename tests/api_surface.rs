@@ -168,7 +168,7 @@ use zeroth::ui::{
     compaction_lines, classifier_body, classifier_lines, config_review_height,
     config_review_lines, context_body, context_lines, context_usage_height,
     context_usage_lines, ContextCache, DebugBody, ask_height,
-    ask_lines, conversation_lines, cursor_position, display_cwd,
+    ask_lines, conversation_lines, conversation_lines_carded_fullscreen_live, cursor_position, display_cwd,
     donate_picker_height, donate_view_lines, export_picker_height, export_text,
     export_view_lines, file_menu_lines, file_menu_rows, footer_lines,
     footer_rows, format_elapsed, format_timeout, format_token_count,

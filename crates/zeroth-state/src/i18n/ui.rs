@@ -1589,6 +1589,15 @@ pub fn file_read_lines(n: usize) -> String {
     }
 }
 
+/// 文件单元折叠成一行时的计数：`3 lines` / `3 行`（头部已经写了动词与路径，
+/// 不再重复）。
+pub fn file_line_count(n: usize) -> String {
+    match lang() {
+        Lang::En => format!("{n} line{}", if n == 1 { "" } else { "s" }),
+        Lang::Zh => format!("{n} 行"),
+    }
+}
+
 pub fn search_match_count(n: usize) -> String {
     match lang() {
         Lang::En => format!("{n} match{}", if n == 1 { "" } else { "es" }),

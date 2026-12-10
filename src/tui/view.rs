@@ -285,7 +285,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
             let base = existing.lines.len();
             let prev_len = existing.committed_len;
             let expanded = &view.full_expanded;
-            let extra = ui::conversation_lines_carded_fullscreen(
+            let extra = ui::conversation_lines_carded_fullscreen_live(
                 &history[prev_len..],
                 width,
                 app.path_display(),
@@ -321,6 +321,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                         view.full_items.push((base + start, count, abs_idx));
                     }
                 },
+                app.turn_active(),
             );
             let trimmed_before = existing.trimmed;
             existing.lines.extend(extra);
@@ -396,7 +397,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
             let mut prompts = Vec::new();
             let mut items = Vec::new();
             let expanded = &view.full_expanded;
-            let lines = ui::conversation_lines_carded_fullscreen(
+            let lines = ui::conversation_lines_carded_fullscreen_live(
                 history,
                 width,
                 app.path_display(),
@@ -429,6 +430,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                         items.push((start, count, index));
                     }
                 },
+                app.turn_active(),
             );
             (lines, prompts, items, answer)
         }
