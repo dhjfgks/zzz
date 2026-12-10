@@ -116,17 +116,21 @@ fn the_page_is_titled_and_its_five_rows_wear_the_pickers_arrow() {
             .expect("the search line");
         assert_eq!(rendered[search + 1], "", "a gap under it: {rendered:#?}");
         let first = search + 2;
-        assert!(rendered[first].starts_with("    comet "), "{rendered:#?}");
+        assert!(rendered[first].starts_with("    dots "), "{rendered:#?}");
         assert!(
-            rendered[first + 1].starts_with("  → gravity "),
+            rendered[first + 1].starts_with("    blocks "),
             "{rendered:#?}"
         );
         assert!(
-            rendered[first + 4].starts_with("    dots "),
+            rendered[first + 2].starts_with("  → pulse "),
             "{rendered:#?}"
         );
         assert!(
-            rendered[first + 5].starts_with(&format!("    (2/{})", Spinner::ALL.len())),
+            rendered[first + 4].starts_with("    line "),
+            "{rendered:#?}"
+        );
+        assert!(
+            rendered[first + 5].starts_with(&format!("    (7/{})", Spinner::ALL.len())),
             "the counter closes the five rows: {rendered:#?}"
         );
         assert_eq!(
@@ -164,26 +168,26 @@ fn the_page_is_framed_with_search_rows_preview_and_hint() {
             rendered[4], "  ❯",
             "the ❯ search line under the header: {rendered:#?}"
         );
-        for spinner in Spinner::ALL.iter().take(5) {
+        for spinner in &Spinner::ALL[4..] {
             entry_for(&rendered, spinner.name());
         }
         assert!(
-            entry_for(&rendered, "gravity").starts_with("  → gravity"),
-            "the open seats the marker on gravity, the default: {rendered:#?}"
+            entry_for(&rendered, "pulse").starts_with("  → pulse"),
+            "the open seats the marker on pulse, the default: {rendered:#?}"
         );
         let title = rendered
             .iter()
-            .position(|t| t.contains("Gravity"))
+            .position(|t| t.contains("Pulse"))
             .expect("the highlighted style's name captions the preview");
         assert!(
-            rendered[title + 1].contains(Spinner::Gravity.description()),
+            rendered[title + 1].contains(Spinner::Pulse.description()),
             "its description on the row under it: {rendered:#?}"
         );
-        // 实时预览：把高亮样式（默认重力）渲染成完整状态行，复用状态行
+        // 实时预览：把高亮样式（默认 pulse）渲染成完整状态行，复用状态行
         // 自己的渲染器。
         assert!(
-            sample(&rendered).contains("⣤⣀⣀⣀⣀⣀⣀⣀ Working… (0s · esc to interrupt)"),
-            "the sample status line wears the gravity track: {rendered:#?}"
+            sample(&rendered).contains("● Working… (0s · esc to interrupt)"),
+            "the sample status line wears the pulse glyph: {rendered:#?}"
         );
         assert!(
             rendered
@@ -192,7 +196,7 @@ fn the_page_is_framed_with_search_rows_preview_and_hint() {
             "the key hint leads with navigation: {rendered:#?}"
         );
         assert!(
-            rendered.iter().any(|t| t.contains("(2/9)")),
+            rendered.iter().any(|t| t.contains("(7/9)")),
             "the (n/total) counter says where the window stands: {rendered:#?}"
         );
     }
@@ -281,15 +285,15 @@ fn a_wide_terminal_lays_the_preview_beside_the_list() {
     // 式并排选择器，与 /theme 一致：左列列表，右列是高亮样式的
     // 说明与示例状态行，所有预览行从同一列开始。
     let rendered = rendered(&open_ui(), WIDE);
-    let comet = entry_for(&rendered, "comet");
+    let dots = entry_for(&rendered, "dots");
     assert!(
-        comet.contains("Gravity"),
+        dots.contains("Pulse"),
         "the caption's title sits beside the first row: {rendered:#?}"
     );
-    let column = column_of(comet, "Gravity");
+    let column = column_of(dots, "Pulse");
     for (row, piece) in [
-        ("gravity", Spinner::Gravity.description()),
-        ("sparkle", "⣤⣀⣀⣀⣀⣀⣀⣀ Working… (0s · esc to interrupt)"),
+        ("blocks", Spinner::Pulse.description()),
+        ("bars", "● Working… (0s · esc to interrupt)"),
     ] {
         let flat_text = entry_for(&rendered, row);
         assert!(
@@ -302,10 +306,10 @@ fn a_wide_terminal_lays_the_preview_beside_the_list() {
             "{piece:?} on the preview column: {rendered:#?}"
         );
     }
-    let wave = entry_for(&rendered, "wave");
+    let line = entry_for(&rendered, "line");
     assert_eq!(
-        cols(wave),
-        glyph_column(&rendered, "wave") + 8,
+        cols(line),
+        glyph_column(&rendered, "line") + 1,
         "a gap between the caption and the sample: {rendered:#?}"
     );
 }
@@ -319,12 +323,12 @@ fn a_narrow_terminal_stacks_the_preview_under_the_list() {
     let rendered = rendered(&subject, NARROW);
     let caption = rendered
         .iter()
-        .position(|t| t.trim_start() == "Gravity")
+        .position(|t| t.trim_start() == "Pulse")
         .unwrap_or_else(|| panic!("the caption: {rendered:#?}"));
-    assert_eq!(rendered[caption], "  Gravity", "{rendered:#?}");
+    assert_eq!(rendered[caption], "  Pulse", "{rendered:#?}");
     assert_eq!(
         rendered[caption + 1],
-        format!("  {}", Spinner::Gravity.description()),
+        format!("  {}", Spinner::Pulse.description()),
         "{rendered:#?}"
     );
     assert_eq!(
@@ -334,7 +338,7 @@ fn a_narrow_terminal_stacks_the_preview_under_the_list() {
     );
     assert_eq!(
         rendered[caption - 2],
-        "    (2/9)",
+        "    (7/9)",
         "the list's counter just above the gap: {rendered:#?}"
     );
     assert_eq!(
@@ -344,7 +348,7 @@ fn a_narrow_terminal_stacks_the_preview_under_the_list() {
     );
     assert_eq!(
         rendered[caption + 3],
-        "  ⣤⣀⣀⣀⣀⣀⣀⣀ Working… (0s · esc to interrupt)",
+        "  ● Working… (0s · esc to interrupt)",
         "{rendered:#?}"
     );
 }
@@ -506,6 +510,9 @@ fn the_preview_walks_the_verbs_like_a_first_turn() {
 #[test]
 fn the_rows_and_the_preview_tick_with_the_frame_clock() {
     let mut subject = open_ui();
+    // 默认的 pulse 只明灭一格、字形不变；这里显式选重力，让窗口同时容下
+    // 会随时钟换形的彗星、火花与预览所用的轨道。
+    highlight_row(&mut subject, 1); // gravity
     subject.set_pulse(Duration::from_millis(3_120)); // 3.12 s after the open
     for width in [WIDE, NARROW] {
         let rendered = rendered(&subject, width);
@@ -561,7 +568,7 @@ fn the_preview_follows_the_selection() {
             !rendered
                 .iter()
                 .any(|t| t.contains(Spinner::Gravity.description())),
-            "the default's description left with the selection: {rendered:?}"
+            "another style's description left with the selection: {rendered:?}"
         );
     }
 }
@@ -777,14 +784,14 @@ fn a_short_terminal_keeps_the_spinner_choices_on_screen() {
         assert!(is_frame_line(&rendered[0]), "{rendered:#?}");
         assert_eq!(rendered[1], "  Select spinner", "the header: {rendered:#?}");
         assert_eq!(rendered[4], "  ❯", "the search line: {rendered:#?}");
-        assert_eq!(rendered[5], "", "nothing above comet: {rendered:#?}");
-        assert!(rendered[6].starts_with("    comet"), "{rendered:#?}");
+        assert_eq!(rendered[5], "  ↑ 5 more above", "{rendered:#?}");
+        assert!(rendered[6].starts_with("    blocks"), "{rendered:#?}");
         assert!(
-            rendered[7].starts_with("  → gravity"),
+            rendered[7].starts_with("  → pulse"),
             "the open seats on it: {rendered:#?}"
         );
-        assert!(rendered[8].starts_with("    wave"), "{rendered:#?}");
-        assert_eq!(rendered[9], "  ↓ 6 more below", "{rendered:#?}");
+        assert!(rendered[8].starts_with("    bars"), "{rendered:#?}");
+        assert_eq!(rendered[9], "  ↓ 1 more below", "{rendered:#?}");
         assert!(rendered[10].contains("Enter to choose"), "{rendered:#?}");
         assert!(is_frame_line(&rendered[11]), "{rendered:#?}");
         assert!(
@@ -792,7 +799,7 @@ fn a_short_terminal_keeps_the_spinner_choices_on_screen() {
             "no preview: {rendered:#?}"
         );
         assert!(
-            !rendered.iter().any(|t| t.contains("Gravity")),
+            !rendered.iter().any(|t| t.contains("Pulse")),
             "no caption: {rendered:#?}"
         );
     }
@@ -802,7 +809,7 @@ fn a_short_terminal_keeps_the_spinner_choices_on_screen() {
 fn the_compact_spinner_window_rides_the_selection_and_holds_still() {
     // 字形列按整个目录定宽，视图内三行变化时它也纹丝不动。
     let mut subject = open_ui();
-    let col = glyph_column(&sheet_at(&subject, 80, 12), "gravity");
+    let col = glyph_column(&sheet_at(&subject, 80, 12), "pulse");
     for i in 0..Spinner::ALL.len() {
         highlight_row(&mut subject, i);
         let rendered = sheet_at(&subject, 80, 12);
@@ -864,7 +871,7 @@ fn a_tiny_terminal_keeps_the_spinner_search_line() {
         assert_sheds_to_its_search_line(
             |height| sheet_at(&subject, width, height),
             "",
-            "→ gravity",
+            "→ pulse",
             "Enter to choose",
         );
         for height in 1..=10 {

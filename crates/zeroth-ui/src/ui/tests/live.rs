@@ -269,9 +269,9 @@ fn the_pre_stream_pause_shows_up_tokens_and_no_preview_bullet() {
         top.contains('↑') && top.contains("tokens"),
         "the ↑ tally sits on the strip's first row: {top:?}"
     );
-    // 没有哪个预览行会以 `● ` 开头。默认的重力轨道是盲文；彗星的 `●`
-    // 头也只出现在 `(●•·   )` 里，不在第 0 列。
-    for y in 0..height {
+    // 没有哪个预览行会以 `● ` 开头。第 0 行本身就是状态行，而默认的 pulse
+    // 恰好也是实心点——它与工具预览项目符号同形，所以从第 1 行开始查。
+    for y in 1..height {
         assert!(
             !row(&canvas, y, 60).starts_with("● "),
             "row {y} looks like a preview bullet: {:?}",
