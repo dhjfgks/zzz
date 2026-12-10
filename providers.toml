@@ -17,9 +17,8 @@
 #   - Everything under `kwargs` is passed through to the client as-is, so nested
 #     tables (like `venice_parameters`) round-trip fine. `kwargs.api_base` is the
 #     chat-completions endpoint; other keys are forwarded in the request body.
-#   - `description` (optional) is the one line saying what the provider is. A
-#     subscription's says what signing in means; a pasted-key provider's is shown
-#     on `/login`'s key step above the field. Either way it steers `/login`'s
+#   - `description` (optional) is the one line saying what the provider is; it is
+#     shown on `/login`'s key step above the field and steers `/login`'s
 #     type-to-search, so a provider is findable by what it does.
 #   - `api_key_url` (optional) is where this provider's keys are created — linked
 #     under the description on that same step, so a user without a key can go and
@@ -29,17 +28,14 @@
 #   - `api_base_env` (optional) names an environment variable whose value
 #     replaces `kwargs.api_base` when set (Ollama's `OLLAMA_HOST`, LM Studio's
 #     `LMSTUDIO_HOST`); a bare host there is completed from the base.
-#   - `auth` (optional) is how the provider authenticates: a pasted key by
-#     default, a subscription sign-in (`github_copilot`, `chatgpt_codex`,
-#     `anthropic_console`, `cline_account`, `google_antigravity`), or
-#     `optional_key` for a server
-#     that needs none. It also decides the `/login` list a provider is under:
-#     Sign in with an account, Sign in with an API key, or Sign in with a
-#     local model, whose page tests the server's address before saving it
-#     (docs/providers/local-models.md).
-#   - `wire_api` (optional) is the request shape: chat completions by default,
-#     `responses`, `anthropic`, `ollama`, or `cloud_code` (docs/providers/chatgpt.md,
-#     docs/providers/claude.md, docs/providers/ollama.md, docs/providers/antigravity.md).
+#   - `auth` (optional) is how the provider authenticates: `api_key` (the
+#     default) for a pasted key, or `optional_key` for a server that needs
+#     none. It also decides the `/login` list a provider is under: Sign in
+#     with an API key, or Sign in with a local model, whose page tests the
+#     server's address before saving it (docs/providers/local-models.md).
+#   - `wire_api` (optional) is the request shape: `chat` (the default),
+#     `responses`, `anthropic` or `ollama` (docs/providers/chatgpt.md,
+#     docs/providers/claude.md, docs/providers/ollama.md).
 #   - `drop_params` (optional) lists top-level request fields the provider's
 #     server refuses (`prompt_cache_key`, `stream_options`, …), taken out of
 #     every request after everything else is set (docs/providers/user-providers.md).
