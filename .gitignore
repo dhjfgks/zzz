@@ -21,6 +21,7 @@ docs/research/
 docs/ops/
 scripts/decoupling_audit.py
 CLAUDE.local.md
+.workbuddy/
 
 # Web / Wrangler / Node
 .wrangler/
