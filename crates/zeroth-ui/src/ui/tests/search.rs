@@ -247,3 +247,57 @@ fn many_searches_keep_a_bounded_preview_of_the_latest_queries() {
     assert!(rendered.contains("query19"), "{rendered}");
     assert!(!rendered.contains("query0 "), "{rendered}");
 }
+
+#[test]
+fn quoted_search_paths_are_unquoted_in_matches_and_file_lists() {
+    let call = search(
+        "rg -n --no-heading needle .",
+        "\"a:b.rs\":2:needle\n\"quote\\\".rs\":4:needle",
+    );
+    let rendered = text(&tool_full_lines(&call, 100, &PathDisplay::VERBATIM));
+    assert!(rendered.contains("2 matches in 2 files"), "{rendered}");
+    assert!(rendered.contains("a:b.rs"), "{rendered}");
+    assert!(rendered.contains("quote\".rs"), "{rendered}");
+    assert!(!rendered.contains("\"a:b.rs\""), "{rendered}");
+
+    let files = search("rg --files .", "\"a:b.rs\"\n\"quote\\\".rs\"");
+    let rendered = text(&tool_full_lines(&files, 100, &PathDisplay::VERBATIM));
+    assert!(rendered.contains("2 files"), "{rendered}");
+    assert!(rendered.contains("a:b.rs"), "{rendered}");
+    assert!(rendered.contains("quote\".rs"), "{rendered}");
+    assert!(!rendered.contains("\"a:b.rs\""), "{rendered}");
+}
+
+#[test]
+fn a_quoted_newline_path_does_not_fall_back_to_raw_output() {
+    let call = search("rg -n --no-heading needle .", "\"a\\nb.rs\":2:needle");
+    let rendered = text(&tool_full_lines(&call, 100, &PathDisplay::VERBATIM));
+    assert!(rendered.contains("1 match in 1 file"), "{rendered}");
+    assert!(!rendered.contains("Output"), "parsed as raw: {rendered}");
+}
+
+#[test]
+fn dedicated_grep_and_glob_cells_use_the_quoted_protocol() {
+    let grep = tool(
+        "grep",
+        r#"{"pattern":"needle","path":"."}"#,
+        ToolStatus::Ok,
+        "\"a:b.rs\":2:needle\n\"a\\nb.rs\":4:needle\n",
+    );
+    let rendered = text(&tool_full_lines(&grep, 100, &PathDisplay::VERBATIM));
+    assert!(rendered.contains("2 matches in 2 files"), "{rendered}");
+    assert!(rendered.contains("a:b.rs"), "{rendered}");
+    assert!(!rendered.contains("\"a:b.rs\""), "{rendered}");
+
+    let glob = tool(
+        "glob",
+        r#"{"pattern":"**/*.rs"}"#,
+        ToolStatus::Ok,
+        "\"a:b.rs\"\n\"src/main.rs\"\n",
+    );
+    let rendered = text(&tool_full_lines(&glob, 100, &PathDisplay::VERBATIM));
+    assert!(rendered.contains("2 files"), "{rendered}");
+    assert!(rendered.contains("a:b.rs"), "{rendered}");
+    assert!(rendered.contains("src/main.rs"), "{rendered}");
+    assert!(!rendered.contains("\"a:b.rs\""), "{rendered}");
+}

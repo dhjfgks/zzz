@@ -106,7 +106,7 @@ fn spec(command: &str) -> Option<Spec> {
 }
 
 struct Match<'a> {
-    file: &'a str,
+    file: String,
     line: &'a str,
     text: &'a str,
 }
@@ -120,7 +120,7 @@ struct WebHit<'a> {
 
 enum Results<'a> {
     Matches(Vec<Match<'a>>),
-    Files(Vec<&'a str>),
+    Files(Vec<String>),
     Web(Vec<WebHit<'a>>),
     Raw(&'a str),
 }
@@ -134,17 +134,43 @@ struct SearchView<'a> {
 }
 
 fn matches(body: &str) -> Option<Vec<Match<'_>>> {
-    body.lines()
-        .map(|row| {
-            let (file, rest) = row.split_once(':')?;
-            let (line, text) = rest.split_once(':')?;
-            if file.is_empty()
-                || line.parse::<usize>().ok()? == 0
-                || row.chars().any(char::is_control)
-            {
+    body.lines().map(parse_match).collect()
+}
+
+/// 一条匹配行：新输出是 `"path":line:text`（路径是 JSON 字符串）；旧
+/// rollout/旧工具输出仍是 `path:line:text`，继续兼容。
+fn parse_match(row: &str) -> Option<Match<'_>> {
+    let (file, rest) = match zeroth_tools::split_quoted_path(row) {
+        Some((file, rest)) => (file, rest.strip_prefix(':')?),
+        None => {
+            // 旧的未引用行仍按第一个 `:` 切；控制字符说明它不是一条普通行。
+            if row.chars().any(char::is_control) {
                 return None;
             }
-            Some(Match { file, line, text })
+            let (file, rest) = row.split_once(':')?;
+            (file.to_string(), rest)
+        }
+    };
+    let (line, text) = rest.split_once(':')?;
+    if file.is_empty() || line.parse::<usize>().ok()? == 0 {
+        return None;
+    }
+    Some(Match { file, line, text })
+}
+
+/// `rg --files` / `glob` 的文件清单：新输出每行一个 JSON 字符串；旧的未引用
+/// 行继续兼容。截断提示以 `…` 开头，不是路径。
+fn files(body: &str) -> Option<Vec<String>> {
+    body.lines()
+        .filter(|row| !row.is_empty() && !row.starts_with('…'))
+        .map(|row| {
+            if row.starts_with('"') {
+                serde_json::from_str::<String>(row).ok()
+            } else if row.chars().any(char::is_control) {
+                None
+            } else {
+                Some(row.to_string())
+            }
         })
         .collect()
 }
@@ -250,6 +276,42 @@ fn view(tool: &ToolCall) -> Option<SearchView<'_>> {
             no_matches: false,
         });
     }
+    if tool.name == zeroth_tools::GREP_TOOL {
+        if tool.status != ToolStatus::Ok {
+            return None;
+        }
+        let args: zeroth_tools::GrepArgs = zeroth_tools::parse_args(&tool.args).ok()?;
+        let scope = args.path.unwrap_or_else(|| ".".to_string());
+        let results = match matches(&tool.output) {
+            Some(rows) => Results::Matches(rows),
+            None => Results::Raw(&tool.output),
+        };
+        return Some(SearchView {
+            label: search_label(),
+            query: format!("\"{}\" · {}", args.pattern, scope),
+            results,
+            command: None,
+            no_matches: false,
+        });
+    }
+    if tool.name == zeroth_tools::GLOB_TOOL {
+        if tool.status != ToolStatus::Ok {
+            return None;
+        }
+        let args: zeroth_tools::GlobArgs = zeroth_tools::parse_args(&tool.args).ok()?;
+        let scope = args.path.unwrap_or_else(|| ".".to_string());
+        let results = match files(&tool.output) {
+            Some(paths) => Results::Files(paths),
+            None => Results::Raw(&tool.output),
+        };
+        return Some(SearchView {
+            label: search_files_label(),
+            query: format!("{} · {}", args.pattern, scope),
+            results,
+            command: None,
+            no_matches: false,
+        });
+    }
     if tool.name != "Bash" {
         return None;
     }
@@ -265,12 +327,11 @@ fn view(tool: &ToolCall) -> Option<SearchView<'_>> {
     if tool.status != ToolStatus::Ok && !no_match {
         return None;
     }
-    let results = if spec.files
-        && body
-            .lines()
-            .all(|line| !line.is_empty() && !line.chars().any(char::is_control))
-    {
-        Results::Files(body.lines().collect())
+    let results = if spec.files {
+        match files(body) {
+            Some(files) => Results::Files(files),
+            None => Results::Raw(body),
+        }
     } else if spec.numbered {
         // A path-prefixed line format is the only one promoted to grouped
         // matches. File-only numeric output and all unfamiliar rows stay raw.
@@ -306,7 +367,7 @@ fn statistics(view: &SearchView<'_>, truncated: bool) -> Option<String> {
             }
             let files = rows
                 .iter()
-                .map(|row| row.file)
+                .map(|row| row.file.as_str())
                 .collect::<HashSet<_>>()
                 .len();
             format!(
@@ -482,8 +543,8 @@ pub(super) fn search_lines(
             let mut indices = HashMap::new();
             let mut groups: Vec<(&str, Vec<&Match<'_>>)> = Vec::new();
             for row in matches {
-                let index = *indices.entry(row.file).or_insert_with(|| {
-                    groups.push((row.file, Vec::new()));
+                let index = *indices.entry(row.file.as_str()).or_insert_with(|| {
+                    groups.push((row.file.as_str(), Vec::new()));
                     groups.len() - 1
                 });
                 groups[index].1.push(row);

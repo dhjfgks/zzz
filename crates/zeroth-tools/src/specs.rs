@@ -297,10 +297,11 @@ pub(crate) fn grep_spec() -> Value {
             "Search file contents by regex. Honours .gitignore and skips target/, \
              node_modules/, .venv/ and __pycache__/, so you do not need to exclude \
              build output yourself. Pass `include_ignored: true` to search \
-             .gitignore-ignored or hidden files (still skips .git/). Each returned \
-             line is clipped to {} characters (long minified lines end in '…'); \
-             Read the file when you need one in full. Stops at the limit and says \
-             so. Prefer this over bash grep.",
+             .gitignore-ignored or hidden files (still skips .git/). Each match is \
+             `\"path\":line:text`, where the path is a JSON string — decode it before \
+             passing it to read. Each returned line is clipped to {} characters \
+             (long minified lines end in '…'); read the file when you need one in \
+             full. Stops at the limit and says so. Prefer this over bash grep.",
             crate::TOOL_ROW_MAX_CHARS
         ),
         json!({
@@ -325,7 +326,8 @@ pub(crate) fn glob_spec() -> Value {
         GLOB_TOOL,
         "Find files by glob pattern. Honours .gitignore and skips target/, \
          node_modules/, .venv/ and __pycache__/, so the list is what the project \
-         itself considers source. Pass `include_ignored: true` to include \
+         itself considers source. Each path is a JSON string on its own line — \
+         decode it before passing it to read. Pass `include_ignored: true` to include \
          .gitignore-ignored or hidden files (still skips .git/). Prefer this over \
          bash find/ls.",
         json!({

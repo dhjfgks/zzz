@@ -131,7 +131,7 @@ fn native_grep_and_glob_find_files_and_matches_and_benchmark_against_bash() {
     let native_grep_ms = t_grep.elapsed();
     assert!(grep_out.ok, "{:?}", grep_out.output);
     assert!(
-        grep_out.output.contains("work_dir_tests.rs:")
+        grep_out.output.contains("work_dir_tests.rs")
             && grep_out
                 .output
                 .contains("fn native_grep_and_glob_find_files"),
@@ -169,12 +169,12 @@ fn native_grep_skips_oversized_files_and_stops_at_limit() {
     assert!(out.ok, "{:?}", out.output);
     assert!(!out.output.contains("huge.txt"), "{}", out.output);
     assert!(
-        out.output.contains("small.txt:1:needle one"),
+        out.output.contains("\"small.txt\":1:needle one"),
         "{}",
         out.output
     );
     assert!(
-        out.output.contains("small.txt:2:needle two"),
+        out.output.contains("\"small.txt\":2:needle two"),
         "{}",
         out.output
     );

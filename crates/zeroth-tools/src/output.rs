@@ -43,3 +43,23 @@ pub fn truncate_output(s: String, max_bytes: usize) -> (String, bool) {
     // 会让超大容量在输出存活期间一直保留。
     (s[..cut].to_string(), true)
 }
+
+/// 搜索输出里路径的统一编码：每个路径都是一个 JSON 字符串。换行、回车、冒号、
+/// tab、引号、反斜杠都因此在行格式里无歧义；模型和 UI 都只需按 JSON 字符串读。
+#[must_use]
+pub fn quote_search_path(path: &str) -> String {
+    serde_json::to_string(path).unwrap_or_else(|_| format!("{path:?}"))
+}
+
+/// 解析搜索输出行开头的 JSON 字符串路径，返回 `(path, rest)`；`rest` 从
+/// 字符串后面的字节开始（grep 行通常是 `:line:text`）。不是引号开头时返回
+/// `None`，调用方可以退回旧的未引用格式（旧 rollout、旧工具输出）。
+#[must_use]
+pub fn split_quoted_path(row: &str) -> Option<(String, &str)> {
+    if !row.starts_with('"') {
+        return None;
+    }
+    let mut stream = serde_json::Deserializer::from_str(row).into_iter::<String>();
+    let path = stream.next()?.ok()?;
+    Some((path, &row[stream.byte_offset()..]))
+}

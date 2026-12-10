@@ -16,6 +16,7 @@ use std::path::Path;
 use zeroth_model::cancel::CancelToken;
 use zeroth_tools::TOOL_OUTPUT_MAX_BYTES;
 use zeroth_tools::ToolOutcome;
+use zeroth_tools::{quote_search_path, split_quoted_path};
 
 mod ripgrep;
 
@@ -71,9 +72,13 @@ fn collapse(rows: Vec<String>, glob: Option<&str>, limit: usize) -> ToolOutcome 
     let mut bytes = 0usize;
     for row in rows {
         if let Some(pattern) = glob {
-            let rel = row.split(':').next().unwrap_or("");
-            let name = rel.rsplit('/').next().unwrap_or(rel);
-            if !(glob_match(pattern, rel) || glob_match(pattern, name)) {
+            // 路径现在总是 JSON 字符串；旧 rollout 仍是 `path:line:text`。
+            let rel = split_quoted_path(&row).map_or_else(
+                || row.split(':').next().unwrap_or("").to_string(),
+                |(path, _)| path,
+            );
+            let name = rel.rsplit('/').next().unwrap_or(&rel);
+            if !(glob_match(pattern, &rel) || glob_match(pattern, name)) {
                 continue;
             }
         }
@@ -100,10 +105,28 @@ fn collapse(rows: Vec<String>, glob: Option<&str>, limit: usize) -> ToolOutcome 
 }
 
 /// 支持 `*`、`**` 与 `?` 的轻量级路径通配匹配器（按 `/` 分段）。
+///
+/// macOS 的 APFS 把名字存成 NFD，而模型/用户常写 NFC。`read`/`open` 走
+/// 文件系统是归一化不敏感的，匹配也必须如此，否则同一个文件在 glob 和 read
+/// 上是两种结果。只在 macOS 上把 pattern 与 path 都折到 NFC；Linux 保持字节
+/// 语义（那边 NFC/NFD 是两个不同的名字）。
 pub fn glob_match(pattern: &str, text: &str) -> bool {
+    let pattern = for_match(pattern);
+    let text = for_match(text);
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
     glob_match_chars(&p, &t)
+}
+
+#[cfg(target_os = "macos")]
+fn for_match(text: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_normalization::UnicodeNormalization;
+    std::borrow::Cow::Owned(text.nfc().collect())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn for_match(text: &str) -> std::borrow::Cow<'_, str> {
+    std::borrow::Cow::Borrowed(text)
 }
 
 pub fn walk_files(
@@ -225,8 +248,19 @@ pub fn run_glob(arguments: &str, work_dir: &Path, cancel: &CancelToken) -> ToolO
             total, limit
         ));
     }
+    let rows: Vec<String> = matches
+        .into_iter()
+        .map(|path| {
+            // 尾部截断提示不是文件路径，保持原样；真实路径一律 JSON 字符串。
+            if path.starts_with('…') {
+                path
+            } else {
+                quote_search_path(&path)
+            }
+        })
+        .collect();
     let (output, byte_trunc) =
-        zeroth_tools::truncate_output(matches.join("\n"), TOOL_OUTPUT_MAX_BYTES);
+        zeroth_tools::truncate_output(rows.join("\n"), TOOL_OUTPUT_MAX_BYTES);
     ToolOutcome::ok(output).with_truncated(truncated || byte_trunc)
 }
 
@@ -355,7 +389,12 @@ pub fn run_grep(arguments: &str, work_dir: &Path, cancel: &CancelToken) -> ToolO
                     wanted.dedup();
                     let mut file_hits: Vec<String> = Vec::with_capacity(wanted.len());
                     for at in wanted {
-                        file_hits.push(format!("{rel}:{}:{}", at + 1, lines[at]));
+                        file_hits.push(format!(
+                            "{}:{}:{}",
+                            quote_search_path(rel),
+                            at + 1,
+                            lines[at]
+                        ));
                     }
                     if !file_hits.is_empty() {
                         found_hits.fetch_add(file_hits.len(), std::sync::atomic::Ordering::Relaxed);
@@ -517,7 +556,7 @@ mod tests {
             &cancel,
         );
         assert!(out.ok);
-        assert!(out.output.contains("src/lib.rs:1:pub fn Alpha() {}"));
+        assert!(out.output.contains("\"src/lib.rs\":1:pub fn Alpha() {}"));
         assert!(!out.output.contains("notes.txt"));
 
         let empty = run_grep(r#"{"pattern":""}"#, &dir.0, &cancel);
@@ -564,8 +603,8 @@ mod tests {
             &cancel,
         );
         assert!(full_grep.ok);
-        assert!(full_grep.output.contains("ignored/extra.rs:1:"));
-        assert!(full_grep.output.contains(".hidden/cfg.rs:1:"));
+        assert!(full_grep.output.contains("\"ignored/extra.rs\":1:"));
+        assert!(full_grep.output.contains("\".hidden/cfg.rs\":1:"));
     }
 
     #[test]
@@ -609,5 +648,82 @@ mod tests {
             "the shared row must appear once: {}",
             wide.output
         );
+    }
+
+    #[test]
+    fn glob_and_grep_quote_pathological_names_without_splitting_rows() {
+        let dir = TempDir::new("pathological");
+        fs::write(dir.0.join("a\nb.rs"), "one\nneedle\n").unwrap();
+        fs::write(dir.0.join("a:b.rs"), "one\nneedle\n").unwrap();
+        fs::write(dir.0.join("spoof:2:needle-fake.rs"), "one\nneedle\n").unwrap();
+        let cancel = CancelToken::new();
+
+        let glob = run_glob(r#"{"pattern":"**/*.rs"}"#, &dir.0, &cancel);
+        assert!(glob.ok, "{glob:?}");
+        assert_eq!(
+            glob.output.lines().count(),
+            3,
+            "each file is one row: {:?}",
+            glob.output
+        );
+        let mut names: Vec<String> = glob
+            .output
+            .lines()
+            .map(|row| {
+                let (path, rest) = zeroth_tools::split_quoted_path(row)
+                    .unwrap_or_else(|| panic!("unquoted glob row: {row:?}"));
+                assert!(rest.is_empty(), "glob row has a tail: {row:?}");
+                path
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a\nb.rs", "a:b.rs", "spoof:2:needle-fake.rs"]);
+
+        let grep = run_grep(r#"{"pattern":"needle"}"#, &dir.0, &cancel);
+        assert!(grep.ok, "{grep:?}");
+        assert_eq!(
+            grep.output.lines().count(),
+            3,
+            "each file is one row: {:?}",
+            grep.output
+        );
+        for row in grep.output.lines() {
+            let (path, rest) = zeroth_tools::split_quoted_path(row)
+                .unwrap_or_else(|| panic!("unquoted grep row: {row:?}"));
+            assert!(
+                matches!(
+                    path.as_str(),
+                    "a\nb.rs" | "a:b.rs" | "spoof:2:needle-fake.rs"
+                ),
+                "wrong decoded path: {row:?}"
+            );
+            assert!(rest.starts_with(":2:needle"), "wrong tail: {row:?}");
+        }
+    }
+
+    #[test]
+    fn a_glob_filter_sees_through_the_quoted_path() {
+        let dir = TempDir::new("quoted_glob");
+        fs::write(dir.0.join("a:b.rs"), "needle\n").unwrap();
+        fs::write(dir.0.join("skip.txt"), "needle\n").unwrap();
+        let cancel = CancelToken::new();
+        let out = run_grep(r#"{"pattern":"needle","glob":"*.rs"}"#, &dir.0, &cancel);
+        assert!(out.ok, "{out:?}");
+        assert_eq!(out.output.lines().count(), 1, "{}", out.output);
+        let (path, _) = zeroth_tools::split_quoted_path(out.output.trim()).expect("quoted");
+        assert_eq!(path, "a:b.rs");
+    }
+
+    #[test]
+    fn macos_normalizes_apfs_names_for_matching() {
+        if cfg!(target_os = "macos") {
+            assert!(glob_match("café.rs", "cafe\u{301}.rs"));
+            assert!(glob_match("cafe\u{301}.rs", "café.rs"));
+        } else {
+            assert!(
+                !glob_match("café.rs", "cafe\u{301}.rs"),
+                "Linux keeps NFC and NFD as different names"
+            );
+        }
     }
 }

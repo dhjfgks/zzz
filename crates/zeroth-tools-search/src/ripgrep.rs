@@ -32,6 +32,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use zeroth_model::cancel::CancelToken;
+use zeroth_tools::quote_search_path;
 
 /// 一次搜索最多读这么多输出字节；到顶就杀子进程。一个 20 KB 的行只需一条就
 /// 能吃掉 64 KB 的工具上限，所以这个数要比上限宽松，截断交给调用方按行做。
@@ -116,14 +117,15 @@ fn supports_no_require_git(rg: &Path) -> bool {
     })
 }
 
-/// 一次成功（退出码 0 或 1）的 `rg` 运行：标准输出的行。
+/// 一次成功（退出码 0 或 1）的 `rg` 运行：标准输出的原始字节。
 ///
 /// `None` 表示"这次交给原生路径"：没有 `rg`、被取消、或者 `rg` 自己报了错
 /// （退出码 2）。`Ok(空)` 则是"跑了，确实没有匹配"。
+///
+/// 保留字节而不是按行切开：`rg --null` 用 NUL 结束路径，文件名里的换行/回车
+/// 不会再被当成行边界（`docs/tools/search-output.md`）。
 struct Run {
-    lines: Vec<String>,
-    /// 因为到达 [`MAX_READ_BYTES`] 而被杀。
-    capped: bool,
+    bytes: Vec<u8>,
 }
 
 fn run(root: &Path, args: &[String], include_ignored: bool, cancel: &CancelToken) -> Option<Run> {
@@ -191,11 +193,45 @@ fn run(root: &Path, args: &[String], include_ignored: bool, cancel: &CancelToken
     if !matches!(status.code(), Some(0) | Some(1)) {
         return None;
     }
-    let text = String::from_utf8_lossy(&bytes);
-    Some(Run {
-        lines: text.lines().map(str::to_owned).collect(),
-        capped,
-    })
+    Some(Run { bytes })
+}
+
+/// `rg --files --null` 的输出：NUL 分隔的路径，路径里的换行不被切开。
+fn null_paths(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect()
+}
+
+/// `rg --null` 的输出：每条记录是 `path\0line:text\n`。NUL 之后到换行是
+/// `line:text`；路径里的换行不会提前结束记录。
+fn null_grep_rows(bytes: &[u8]) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let Some(nul) = bytes[at..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .map(|n| at + n)
+        else {
+            break;
+        };
+        let Some(newline) = bytes[nul + 1..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|n| nul + 1 + n)
+        else {
+            // 截断在记录中间：丢掉这半条。
+            break;
+        };
+        let path = String::from_utf8_lossy(&bytes[at..nul]);
+        let rest = String::from_utf8_lossy(&bytes[nul + 1..newline]);
+        rows.push(format!("{}:{rest}", quote_search_path(&path)));
+        at = newline + 1;
+    }
+    rows
 }
 
 /// 用 `rg` 列出 `root` 下的文件，路径相对 `root`。默认尊重 `.gitignore`、跳过隐藏
@@ -206,11 +242,13 @@ pub fn files(
     include_ignored: bool,
     cancel: &CancelToken,
 ) -> Option<Vec<String>> {
-    let run = run(root, &["--files".to_string()], include_ignored, cancel)?;
-    if run.capped {
-        // 文件多到读不完：调用方要的是"前 N 个"，这里截断即可。
-    }
-    let mut files: Vec<String> = run.lines;
+    let run = run(
+        root,
+        &["--files".to_string(), "--null".to_string()],
+        include_ignored,
+        cancel,
+    )?;
+    let mut files = null_paths(&run.bytes);
     files.sort();
     files.truncate(limit);
     Some(files)
@@ -238,6 +276,7 @@ pub fn grep(
         "--with-filename".to_string(),
         "--color=never".to_string(),
         "--no-messages".to_string(),
+        "--null".to_string(),
     ];
     if literal {
         args.push("--fixed-strings".to_string());
@@ -247,19 +286,20 @@ pub fn grep(
     }
     if context > 0 {
         // Context rows use a `-` field separator by default (`file-12-text`),
-        // which would break the `rel:line:text` shape every caller expects. Pin
-        // both separators to `:` so one file's rows stay uniform.
+        // which would break the `line:text` shape every caller expects. Pin
+        // both separators to `:` so one file's rows stay uniform. `--null`
+        // still terminates the path with NUL; without the group separator,
+        // every record is `path\0line:text`.
         args.push(format!("--context={context}"));
         args.push("--field-match-separator=:".to_string());
         args.push("--field-context-separator=:".to_string());
+        args.push("--no-group-separator".to_string());
     }
     // `--` 之后才是模式：模型写的模式以 `-` 开头也不会被当成参数。
     args.push("--".to_string());
     args.push(pattern.to_string());
     let run = run(root, &args, include_ignored, cancel)?;
-    // With context, rg separates non-contiguous groups with a `--` line; it is
-    // punctuation, not a match, and the callers count rows.
-    Some(run.lines.into_iter().filter(|line| line != "--").collect())
+    Some(null_grep_rows(&run.bytes))
 }
 
 #[cfg(test)]
@@ -312,8 +352,8 @@ mod tests {
         )
         .expect("rg ran");
         let joined = rows.join("\n");
-        assert!(joined.contains("src/a.rs:1:"), "{joined}");
-        assert!(joined.contains("fat.jsonl:1:"), "{joined}");
+        assert!(joined.contains("\"src/a.rs\":1:"), "{joined}");
+        assert!(joined.contains("\"fat.jsonl\":1:"), "{joined}");
         assert!(!joined.contains("build/gen.js"), "{joined}");
     }
 
@@ -335,7 +375,7 @@ mod tests {
         )
         .expect("rg ran");
         let joined = rows.join("\n");
-        assert!(joined.contains("lit.txt:1:a.b"), "{joined}");
+        assert!(joined.contains("\"lit.txt\":1:a.b"), "{joined}");
         assert!(
             !joined.contains("axb"),
             "a literal dot matched any character: {joined}"
@@ -385,8 +425,8 @@ mod tests {
         let rows =
             grep(dir.path(), "hit", true, false, true, 0, &CancelToken::new()).expect("rg ran");
         let joined = rows.join("\n");
-        assert!(joined.contains("build/gen.js:1:"), "{joined}");
-        assert!(joined.contains(".hidden/secret.rs:1:"), "{joined}");
+        assert!(joined.contains("\"build/gen.js\":1:"), "{joined}");
+        assert!(joined.contains("\".hidden/secret.rs\":1:"), "{joined}");
         assert!(!joined.contains(".git/"), "{joined}");
     }
 }

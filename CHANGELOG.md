@@ -9,12 +9,26 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Fixed
 
+- `glob` and `grep` write every path as a JSON string (`"src/main.rs":12:…`) and
+  parse `rg --null` internally, so a filename containing newlines, carriage
+  returns or colons can neither split a row nor forge a `file:line:` prefix.
+  The TUI unquotes paths for display and links; old unquoted output still parses.
+- On macOS, glob matching normalizes the pattern and walked path to NFC before
+  comparing, matching APFS's normalization-insensitive `read`/`open`: an NFC
+  pattern now finds an NFD on-disk name instead of reporting a different result
+  from the two tools.
+
 - A lone file path with spaces or non-ASCII characters now becomes one clickable
   link row instead of a few fragments: the whole line is the target, with spaces
   and UTF-8 bytes percent-encoded in its `file://` URI. A prose line that merely
   starts with a path still links only that token; a relative path still resolves
   against the session cwd, and a missing file still reports `file not found`
   when opened.
+
+### Changed
+
+- The agent prompt now states the shell rule for a path whose name begins with
+  `-`: write it as `./-name` or put `--` before the operand list.
 
 ### Added
 

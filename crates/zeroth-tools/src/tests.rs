@@ -2443,3 +2443,29 @@ fn the_search_descriptions_match_what_the_tools_do() {
         "glob no longer runs in-process; the description says it does: {glob}"
     );
 }
+
+#[test]
+fn search_paths_round_trip_through_json() {
+    for path in [
+        "src/main.rs",
+        "a:b.rs",
+        "a\nb.rs",
+        "a\rb.rs",
+        "tab\tname.rs",
+        "quote\".rs",
+        "back\\slash.rs",
+        "café.rs",
+        "emoji 🚀.rs",
+    ] {
+        let row = format!("{}:12:text", quote_search_path(path));
+        let (decoded, rest) = split_quoted_path(&row).expect("a quoted path");
+        assert_eq!(decoded, path);
+        assert_eq!(rest, ":12:text");
+    }
+}
+
+#[test]
+fn an_unquoted_row_is_not_a_quoted_path() {
+    assert!(split_quoted_path("src/main.rs:12:text").is_none());
+    assert!(split_quoted_path(r#""unterminated:12"#).is_none());
+}

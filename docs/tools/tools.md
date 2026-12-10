@@ -51,6 +51,9 @@ summary.rs`）生成：`● Bash(npm test)`、`● Read(src/main.rs)`、`● Edi
 
 ## 输出与上限
 
+- `glob`/`grep` 的路径统一是 JSON 字符串（`"src/main.rs"`，grep 为
+  `"src/main.rs":12:text`），换行/冒号等文件名不会拆行或伪造前缀；见
+  `docs/tools/search-output.md`。
 - 单次工具输出最多保留 **64 KiB**（`TOOL_OUTPUT_MAX_BYTES`）：长输出的开头与结尾都在，
   中间标出丢了多少（`docs/tools/bash-tools.md`）。
 - 搜索类每一行最多 **300 字符**（`TOOL_ROW_MAX_CHARS`），超出折成 `…`。这两个数在
