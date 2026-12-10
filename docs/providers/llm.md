@@ -29,11 +29,16 @@ api_base = "https://api.deepseek.com"
 
 | 专属的东西 | 位置 | 例子 |
 | --- | --- | --- |
-| 请求体的形状 | `body.rs`、`openai/`、`anthropic.rs`、`responses.rs` | Anthropic 的 `messages` 与它的 `system` 数组 |
+| 请求体的形状 | `wires.rs` 的 trait 实现：`openai.rs`、`anthropic.rs`、`responses.rs`、`ollama.rs` | Anthropic 的 `messages` 与它的 `system` 数组 |
 | 事件流的读法 | 同上 | SSE 帧、`output_item.done`、reasoning delta |
-| 拒绝的解释 | `advice.rs` | Anthropic 的额度用尽、Cline 的 key 无效 |
-| 模型目录与能力 | `models.rs` | 上下文长度、是否支持图片/推理 |
+| 拒绝的解释 | `advice.rs` + 各 wire 的 `explain` | Anthropic 的额度用尽、Cline 的 key 无效 |
+| 模型目录与能力 | `models.rs` + 各 wire 的 `models_url`/`parse_listing` | 上下文长度、是否支持图片/推理 |
 | 重试与退避 | `retry.rs` | 408/429/5xx 可重试 |
+
+所有 wire 专属行为都实现 `crate::wires::Wire`，注册表 `wires::of` 是仓库里**唯一**
+的 `match WireApi`。请求路径、accept 头、请求体、流解析、推理回放、鉴权头、目录
+地址与解析、base 归一化、失败提示都在 trait 上；新增 wire 时漏实现任何一项都会
+编译失败，而不是留一个静默的 `_ =>`。
 
 判据很简单：**只看 `api_base`/`wire`，不看 id。** 没有 "if provider == deepseek"
 这种分支——按 id 分叉会让"换个 id 指向同一个地址"立刻失效，也会让新增供应商必须
@@ -52,9 +57,11 @@ api_base = "https://api.deepseek.com"
    不按 id —— 参见 `is_cline_base`。
 6. **它的模型目录要单独拉** → `models.rs` 的拉取路径；模型条目的能力字段（`vision`、
    `reasoning`、`context_length`）由目录给出，代码只在缺失时用保守默认值。
-7. **它真的需要一个新的线格式** → 那是新文件 `wire_x.rs` + `WireApi` 的一个变体
-   （现有四个：Chat Completions、Responses、Anthropic、Ollama），而不是在现有几个
-   里加 `if`。
+7. **它真的需要一个新的线格式** → 新建 `wire_x.rs`，在里边实现
+   `crate::wires::Wire`（路径、请求体、流解析，其余用默认实现），再在
+   `WireApi` 加一个变体、在 `wires::of` 加一行。不需要碰 `auth.rs`、`models.rs`
+   或 `config.rs` 的分派。现有四个：Chat Completions、Responses、Anthropic、
+   Ollama。
 
 每一步都要有对应测试：`body.rs`/`openai/tests.rs` 有请求体断言，`advice.rs` 有按
 host 的用例，`models.rs` 有目录解析用例。
