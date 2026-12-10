@@ -1,0 +1,5 @@
+# 旧提交身份在 git log / shortlog / blame 中显示为当前维护者。
+# 只影响显示，不改写历史：提交的 SHA、author/committer 元数据都保持原样。
+dhjfgks <guqingying37@gmail.com> BlackCat <xynrin@outlook.com>
+dhjfgks <guqingying37@gmail.com> Black Cat <xynrin@outlook.com>
+dhjfgks <guqingying37@gmail.com> yxxbc <xynrin@163.com>
