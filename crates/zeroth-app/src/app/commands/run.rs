@@ -251,6 +251,13 @@ impl App {
                 self.open_context_usage();
                 Action::OpenContextUsage
             }
+            CommandEffect::Usage => {
+                // /usage 是同一类页面：盖在输入框上的只读账目。每个数字本来
+                // 就在 App 上（`usage_since_launch`），所以纯打开就是全部工作
+                // （docs/ui/usage.md）。
+                self.open_usage();
+                Action::OpenUsage
+            }
             CommandEffect::Init => {
                 // /init is submit_user_message(INIT_PROMPT): the canned
                 // prompt rides the normal Submit → start_turn path — echoed as

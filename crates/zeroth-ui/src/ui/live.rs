@@ -727,27 +727,27 @@ fn render_composer(
     Paragraph::new(lines).render(bx.text, buf);
 }
 
-/// What occupies the footer row: the Ctrl+R search line, the `!` shell hint,
-/// the primed-backtrack hint or the roster hint take the slot outright; the
-/// session context line otherwise (`docs/ui/footer.md`).
-fn footer_slot_line(app: &App, width: u16) -> Line<'static> {
+/// What occupies the footer rows: the Ctrl+R search line, the `!` shell hint,
+/// the primed-backtrack hint or the roster hint take the slot outright (one
+/// row); the session context line otherwise (two rows — location above,
+/// stats below). See `docs/ui/footer.md`.
+fn footer_slot_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     if let Some(search) = app.overlays.history_search.as_ref() {
-        search_line(search)
+        vec![search_line(search)]
     } else if app.shell_mode {
-        shell_mode_line()
+        vec![shell_mode_line()]
     } else if app.composer.backtrack.primed {
-        backtrack_hint_line()
+        vec![backtrack_hint_line()]
     } else if app.agent_selection().is_some() {
-        agent_hint_line(app)
+        vec![agent_hint_line(app)]
     } else {
-        footer_line(app, width)
+        footer_lines(app, width)
     }
 }
 
-/// The key the footer surface is cached on: every input `footer_line` reads —
-/// session facts, the thinking/speed labels, the gauge, the background count,
-/// the permission mode, and the slot-taking lines — plus the theme and width
-/// (the rect holds the width too, but the key keeps it explicit).
+/// 页脚表面缓存所用的指纹：`footer_lines` 读到的每一项——会话事实、思考/速度
+/// 档位标签、上下文占比、后台计数、权限模式，以及那些会占走槽位的行——再加上
+/// 主题与宽度（矩形本身也带着宽度，但指纹把它显式写出来）。
 fn footer_key(app: &App, width: u16) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -1274,6 +1274,14 @@ pub fn render_workspace_live_cached(
         super::context_usage_view::render_context_usage(body, buf, app);
         return SessionBarHits::default();
     }
+    // ……以及它的 `/usage` 兄弟：启动以来的账目，同样按行构建
+    // （`docs/ui/usage.md`）。
+    if app.menus.usage_page.is_some() {
+        let [strip, body] = view_split(page, super::usage_view::usage_menu_rows(app, page_width));
+        render_strip_above(strip, buf, app, stream_preview);
+        super::usage_view::render_usage_page(body, buf, app);
+        return SessionBarHits::default();
+    }
     // The ↓ background manager band replaces the composer (and the band/footer
     // slots below it) — but **not** the streaming strip: a running tool's live
     // cell, the status line, the queued messages and the toast keep their rows
@@ -1397,7 +1405,7 @@ pub fn render_workspace_live_cached(
             footer_area,
             footer_key(app, footer_area.width),
             |area, sbuf| {
-                Paragraph::new(footer_slot_line(app, area.width)).render(area, sbuf);
+                Paragraph::new(footer_slot_lines(app, area.width)).render(area, sbuf);
             },
         );
     }

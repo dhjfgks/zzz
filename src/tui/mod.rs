@@ -51,8 +51,7 @@
 //! | [`herdr`] | Telling the herdr pane this session runs in what it is doing: the loop-bottom sync into the library's tracker and worker, and the failed-turn hold (`docs/architecture/herdr.md`). |
 //! | [`history_store`] | The cross-session input history (`docs/input/history-persistence.md`). |
 //! | [`shell`] | The `!` command runner (`docs/input/shell-command.md`). |
-//! | [`usage`] | The `/usage` page's reads, one worker per subscription, its clock and its minute refresh (`docs/providers/usage.md`). |
-//! | [`workers`] | The off-thread file-search / clipboard / model-list / usage jobs. |
+//! | [`workers`] | The off-thread file-search / clipboard / model-list jobs. |
 //! | [`host`] | Clocks, dates, the OS string, ids — the raw impurities. |
 
 use std::path::PathBuf;

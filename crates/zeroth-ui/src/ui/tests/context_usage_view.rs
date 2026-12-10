@@ -823,11 +823,14 @@ fn the_usage_rows_report_the_providers_numbers() {
         "Cache hit",
         "83%",
         "31.6k read · 2.1k written",
-        "Since launch",
-        "1 request · 38.1k in · 1.2k out · 83% cached",
     ] {
         assert!(contains_text(&rendered, expect), "{expect:?}: {rendered:?}");
     }
+    // 启动以来的累计账目已经交给 `/usage`：同一份账只在一个页面出现。
+    assert!(
+        !contains_text(&rendered, "Since launch"),
+        "the ledger moved to /usage: {rendered:?}"
+    );
     // 计量条：填充格用成功绿，约 83%。
     let meter = painted
         .iter()
@@ -868,11 +871,6 @@ fn a_cache_share_short_of_whole_never_reads_as_all_or_none() {
             meter.contains(&format!("  {shown}")) && !meter.contains(wrong),
             "{meter:?}"
         );
-        let ledger = row(&rendered, "Since launch");
-        assert!(
-            ledger.contains(&format!("{shown} cached")) && !ledger.contains(wrong),
-            "{ledger:?}"
-        );
         // 矮页面里，占比搭在最后一次请求自己的行上。
         let short = (1..=TALL)
             .rev()
@@ -912,8 +910,10 @@ fn inside_an_agent_view_the_usage_rows_are_the_agents() {
     subject.open_agent_view("a1");
     subject.open_context_usage();
     let rendered = sheet_rows(&subject, 100);
-    assert!(contains_text(&rendered, "This agent"), "{rendered:?}");
+    assert!(contains_text(&rendered, "Last request"), "{rendered:?}");
     assert!(contains_text(&rendered, "5k in · 100 out"), "{rendered:?}");
+    // 累计账目属于 `/usage`，所以代理视图不再另起一行 “This agent” 的账。
+    assert!(!contains_text(&rendered, "This agent"), "{rendered:?}");
     assert!(!contains_text(&rendered, "Since launch"), "{rendered:?}");
 }
 
@@ -979,7 +979,6 @@ fn a_short_terminal_sheds_rows_and_keeps_the_title_the_highlight_and_the_hint() 
         );
         for (what, needle) in [
             ("the detail", "· 7 tools"),
-            ("since launch", "Since launch"),
             ("the meter", "Cache hit"),
             ("the model", "dummy_model_name"),
             ("the last request", "Last request"),
@@ -994,7 +993,7 @@ fn a_short_terminal_sheds_rows_and_keeps_the_title_the_highlight_and_the_hint() 
     }
     assert_eq!(
         dropped.join("|"),
-        "the detail|since launch|the meter|the model|the last request|the whole legend|the hint|the highlighted row",
+        "the detail|the meter|the model|the last request|the whole legend|the hint|the highlighted row",
         "what yields first"
     );
 }
@@ -1141,27 +1140,6 @@ fn a_short_page_keeps_the_fill_on_one_header_row() {
             .iter()
             .any(|l| plain(l).contains("dummy_model_name")),
         "the subtitle row is gone"
-    );
-}
-
-#[test]
-fn a_narrow_ledger_row_drops_its_cache_clause_whole() {
-    let mut subject = open_ui();
-    record_usage(&mut subject, cached_request());
-    let rendered = sheet_rows(&subject, 60);
-    let at = rendered
-        .iter()
-        .position(|t| t.contains("Since launch"))
-        .expect("the ledger row");
-    let ledger = &rendered[at];
-    assert!(
-        ledger.ends_with("1.2k out"),
-        "the clause that did not fit is left out, never cut: {ledger:?}"
-    );
-    let rendered = sheet_rows(&subject, 100);
-    assert!(
-        contains_text(&rendered, "1.2k out · 83% cached"),
-        "{rendered:?}"
     );
 }
 

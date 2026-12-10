@@ -9,6 +9,7 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use zeroth_model::types::SessionInfo;
 pub use zeroth_model::types::display_cwd;
 
 /// How many rows the pending messages occupy in the strip at `width`: the total
@@ -350,11 +351,12 @@ pub fn footer_rows(app: &App, _band_rows: u16) -> u16 {
     u16::from(app.host.session.is_some()) * footer_height(app)
 }
 
-/// The ambient session footer is one row: no session means no footer, and a
-/// session always gets the plain model/cwd/gauge chain.
+/// The ambient session footer is **two** rows (`docs/ui/footer.md`): the
+/// location line above (cwd, branch) and the stats line below (usage, cache,
+/// context share, model, permission mode). No session means no footer.
 #[must_use]
 pub fn footer_height(app: &App) -> u16 {
-    u16::from(app.host.session.is_some())
+    u16::from(app.host.session.is_some()) * 2
 }
 
 /// The primed-backtrack footer line : the
@@ -436,200 +438,180 @@ fn default_footer_cwd(cwd: &str) -> String {
     cwd.to_string()
 }
 
-fn build_footer_cwd(cwd: &str, max_cols: usize) -> Span<'static> {
-    let base = default_footer_cwd(cwd);
-    let shown = if cols(&base) > max_cols {
-        compact_cwd(&base, max_cols)
+/// 页脚的两行（`docs/ui/footer.md`）：上边一行是"我在哪"，下边一行是"花了多少"。
+///
+/// 从一行拆成两行，是因为一行永远不够：cwd、分支、模型、思考档位、
+/// 上下文占比、后台 shell、权限模式——七段挤在一行时，最左边的几段最先被
+/// 省略号吃掉，而它们恰好是眼睛最先要找的那两样。位置一行、指标一行之后，
+/// 左边不再需要压缩 cwd 来给模型腾地方。
+#[must_use]
+pub fn footer_lines(app: &App, width: u16) -> Vec<Line<'static>> {
+    footer_lines_leading(app, width, cols(FOOTER_INDENT))
+}
+
+/// [`footer_lines`] 的 `lead` 变体：图形终端上页脚徽标的宽度（`docs/ui/footer.md`），
+/// 内容因此从徽标右侧开始。徽标只移动起点，权限模式仍然贴终端右缘。
+#[must_use]
+pub fn footer_lines_leading(app: &App, width: u16, lead: usize) -> Vec<Line<'static>> {
+    let Some(session) = &app.host.session else {
+        // 会话信息还没注入（启动第一帧）：两行都不画，不留空白行垫高实时区。
+        return Vec::new();
+    };
+    vec![
+        footer_location_line(session, width, lead),
+        footer_stats_line(app, session, width, lead),
+    ]
+}
+
+/// 页脚第一行：`{cwd} ({分支}{*})`。两者都是位置，所以同一行；cwd 太长时
+/// 先压缩它自己（[`compact_cwd`]），不是把分支挤掉——分支比路径更容易
+/// 被认错。
+fn footer_location_line(session: &SessionInfo, width: u16, lead: usize) -> Line<'static> {
+    let dim = Style::new().fg(footer_color());
+    let mut spans = vec![Span::raw(" ".repeat(lead))];
+    let budget = (width as usize).saturating_sub(lead);
+    let base = default_footer_cwd(&session.cwd);
+    let tail = session
+        .git_branch
+        .as_deref()
+        .filter(|branch| !branch.is_empty())
+        .map(|branch| format!(" ({branch}{})", if session.git_dirty { "*" } else { "" }))
+        .unwrap_or_default();
+    let room = budget.saturating_sub(cols(&tail)).max(8);
+    let shown = if cols(&base) > room {
+        compact_cwd(&base, room)
     } else {
         base
     };
-    Span::styled(shown, Style::new().fg(footer_cwd_color()))
+    spans.push(Span::styled(shown, Style::new().fg(footer_cwd_color())));
+    if !tail.is_empty() {
+        spans.push(Span::styled(
+            tail,
+            Style::new().fg(footer_qualifier_color()),
+        ));
+    }
+    if spans.iter().map(|s| cols(&s.content)).sum::<usize>() >= width as usize {
+        return Line::from(truncate_spans(spans, width as usize, dim));
+    }
+    Line::from(spans)
 }
 
-#[must_use]
-pub fn footer_line(app: &App, width: u16) -> Line<'static> {
-    footer_line_leading(app, width, cols(FOOTER_INDENT))
-}
-
-/// [`footer_line`] with the chain starting `lead` columns in — the crest
-/// footer logo's width on a graphic terminal (`docs/ui/footer.md`), so the
-/// model chain sits to the **right** of the logo. The full `width` is still
-/// the budget (the logo only shifts the start; the right-pinned permission
-/// mode keeps the terminal's right edge), so the logo never squeezes the
-/// provider/model/cwd/gauge out of the row — narrow terminals only truncate
-/// as they always did.
-#[must_use]
-pub fn footer_line_leading(app: &App, width: u16, lead: usize) -> Line<'static> {
-    let Some(session) = &app.host.session else {
-        return Line::default();
-    };
+/// 页脚第二行：左边是上下文占比与后台 shell，右边是模型与档位，权限模式
+/// 贴右缘。
+///
+/// 启动以来的 token 与缓存账目**不在这里**：那是按需信息，归 `/usage` 页
+/// （`docs/ui/usage.md`）。常驻行只留读正文时就决定行为的那几段。
+/// 左段整段装不下时**整段丢**，不留 `34.5` 这种半个数。
+fn footer_stats_line(app: &App, session: &SessionInfo, width: u16, lead: usize) -> Line<'static> {
     let dim = Style::new().fg(footer_color());
     let model_style = Style::new().fg(footer_model_color());
     let qualifier = Style::new().fg(footer_qualifier_color());
-    // The permission mode is pinned flush at the row's RIGHT edge — its own
-    // zone, like the transcript separator's right-aligned percentage, not
-    // another ` · ` segment — so however long the model/cwd/gauge chain
-    // grows, the ellipsis truncation below eats the left content and never
-    // the one segment with a safety meaning (docs/state/permissions.md). Its
-    // columns (plus a gap) come off the chain's budget up front. Absent
-    // while permissions are disabled: nothing asks, and a mode would be a
-    // lie. Its colour warms with what the mode runs unasked — manual dim,
-    // edit blue, auto amber, master red (`footer_mode_color`).
-    let mode = app.permission_mode();
-    let reserved = mode.map_or(0, |mode| cols(mode.display_label()) + FOOTER_MODE_GAP);
-    // The model segment names the conversation on screen: inside a subagent's
-    // session view, a type pinned to another model shows that model — and no
-    // thinking mode, which the launch dropped along with the session's model
-    // (`docs/agents/subagents.md`) — while an inheriting type keeps the session's
-    // pair (`docs/agents/agent-context-gauge.md`).
-    // 品牌只在空屏之外出现在状态条上；空屏的 welcome 已经有字标/壁纸，
-    // 不重复第二遍。Inline 模式下 banner 已经带品牌，同样只在有历史后
-    // 让状态条接棒。
-    // 工作态不再挂品牌：`◈ Zeroth` 不含任何会话信息，品牌只在欢迎屏（F9）出现，
-    // 省下的列给 cwd（`docs/ui/redesign.md` §1.11）。
-    let mut segments = Vec::new();
-    let model = match app.viewed_agent_model() {
-        Some(pinned) => {
-            let model = vec![
-                Span::styled("✻ ", model_style),
-                Span::styled(pinned.to_string(), model_style),
-            ];
-            model
-        }
-        None => {
-            let mut model = Vec::with_capacity(4);
-            // 底部统一使用 `✻` 前导图标 + 模型名。
-            model.push(Span::styled("✻ ", model_style));
-            let shown = if session.provider.is_empty() {
-                session.model.clone()
-            } else {
-                model_suffix(&session.model).to_string()
-            };
-            model.push(Span::styled(shown, model_style));
-            if let Some(mode) = app.thinking.as_ref().and_then(|thinking| thinking.mode) {
-                model.push(Span::styled(format!(" {}", mode.label()), qualifier));
-            }
-            // The selected speed tier follows the thinking mode — `fast` —
-            // and standard shows nothing (docs/providers/fast-mode.md).
-            if let Some(tier) = app.speed.as_ref().and_then(|speed| speed.selected()) {
-                model.push(Span::styled(format!(" {}", tier.label()), qualifier));
-            }
-            model
-        }
-    };
-    segments.extend(model);
-    let cwd_index = segments.len() + 1;
-    segments.extend([
-        Span::styled(FOOTER_SEPARATOR.to_string(), dim),
-        Span::styled(
-            default_footer_cwd(&session.cwd),
-            Style::new().fg(footer_cwd_color()),
-        ),
-    ]);
-    // Git 分支与脏状态：`· ⎇ main*`
-    if let Some(branch) = session.git_branch.as_deref().filter(|b| !b.is_empty()) {
-        let dirty = if session.git_dirty { "*" } else { "" };
-        segments.push(Span::styled(FOOTER_SEPARATOR.to_string(), dim));
-        segments.push(Span::styled(format!("⎇ {branch}{dirty}"), qualifier));
-    }
-    // 上下文占用进度条：`· ▰▰▰▱▱▱ 34%`
-    if let Some((used, window)) = app.context_gauge()
-        && window > 0
-    {
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )]
-        let pct = ((used as f64 * 100.0) / window as f64)
-            .round()
-            .clamp(0.0, 100.0) as u64;
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )]
-        let filled = ((used as f64 * 6.0) / window as f64)
-            .round()
-            .clamp(0.0, 6.0) as usize;
-        let bar = format!("{}{} {pct}%", "▰".repeat(filled), "▱".repeat(6 - filled));
-        segments.push(Span::styled(FOOTER_SEPARATOR.to_string(), dim));
-        segments.push(Span::styled(
-            bar,
-            Style::new().fg(footer_gauge_color(
-                used,
-                window,
-                app.context_usage_threshold(),
-            )),
-        ));
-    }
-    // 运行中的 background shell 计数：紧跟在上下文条后面（“用量旁边”）。
-    //
-    // 这里而不是 agent 条，是因为**多一行就是一次跳屏**：shell 一启动，整条
-    // 对话就被顶上去一行，读的人会丢位置（上报的“跳屏幕”）。计数属于"现在有
-    // 什么在跑"的既有事实，footer 已经有这一段位置，何必再开一行。
-    {
-        let shells = app.background().len();
-        if shells > 0 {
-            let plural = if shells == 1 { "" } else { "s" };
-            let style = if app.background_focused() {
-                Style::new().fg(footer_focus_fg()).bg(footer_focus_bg())
-            } else {
-                dim
-            };
-            segments.push(Span::styled(FOOTER_SEPARATOR.to_string(), dim));
-            segments.push(Span::styled(format!("{shells} shell{plural}"), style));
-        }
-    }
 
-    // The draft's keys depend on the conversation on screen. Attachments and
-    // local shell drafts cannot steer a model request, so keep their ambient
-    // footer instead of advertising a delivery route they cannot take.
+    // 可转向草稿：左段换成提示，模型链不画；权限模式仍然贴右缘——草稿
+    // 正在排队不该把“现在会怎么执行”藏起来（`docs/input/queue.md`）。
     let steerable = if app.viewed_agent().is_some() {
         app.viewed_agent_running()
     } else {
         app.turn_steerable()
     };
     if steerable && !app.editor.input.is_empty() && !app.shell_mode && app.images.is_empty() {
-        segments = vec![Span::styled(
-            zeroth_state::i18n::ui::footer_steer_queue_hint(),
-            dim,
-        )];
+        let mut spans = vec![
+            Span::raw(" ".repeat(lead)),
+            Span::styled(zeroth_state::i18n::ui::footer_steer_queue_hint(), dim),
+        ];
+        if let Some(mode) = app.permission_mode() {
+            let label = mode.display_label();
+            let used: usize = spans.iter().map(|s| cols(&s.content)).sum();
+            let pad = (width as usize).saturating_sub(used + cols(label));
+            if pad > 0 {
+                spans.push(Span::raw(" ".repeat(pad)));
+            }
+            spans.push(Span::styled(
+                label.to_string(),
+                Style::new().fg(footer_mode_color(mode)),
+            ));
+        }
+        return Line::from(spans);
     }
-    let mut budget = (width as usize).saturating_sub(lead + reserved);
-    let total: usize = segments.iter().map(|s| cols(&s.content)).sum();
-    if total > budget
-        && let Some(cwd_span) = segments.get_mut(cwd_index)
-    {
-        let excess = total.saturating_sub(budget);
-        let target_cols = cols(&cwd_span.content).saturating_sub(excess).max(8);
-        *cwd_span = build_footer_cwd(&session.cwd, target_cols);
-    }
-    let mut spans = vec![Span::raw(" ".repeat(lead))];
-    if segments.iter().map(|s| cols(&s.content)).sum::<usize>() <= budget {
-        spans.extend(segments);
-    } else {
-        // Overflow: keep whole leading segments while they fit, cut the first
-        // that doesn't, and close with the ellipsis.
-        budget = budget.saturating_sub(cols(STATUS_ELLIPSIS));
-        for segment in segments {
-            let w = cols(&segment.content);
-            if w <= budget {
-                budget -= w;
-                spans.push(segment);
+
+    // 权限模式贴右缘，先把它和空隙从预算里扣掉：它是唯一带安全含义的
+    // 一段，省略号不能吃（`docs/state/permissions.md`）。
+    let mode = app.permission_mode();
+    let reserved = mode.map_or(0, |mode| cols(mode.display_label()) + FOOTER_MODE_GAP);
+
+    // 右段：`✻ 模型 [思考档位] [速度档位]`。子代理会话视图显示那个代理
+    // 钉住的模型，且不带思考档位（launch 时已经和会话模型一起丢掉了，
+    // `docs/agents/subagents.md`）。
+    let mut right: Vec<Span<'static>> = vec![Span::styled("✻ ", model_style)];
+    match app.viewed_agent_model() {
+        Some(pinned) => right.push(Span::styled(pinned.to_string(), model_style)),
+        None => {
+            let shown = if session.provider.is_empty() {
+                session.model.clone()
             } else {
-                let cut = truncate_cols(&segment.content, budget);
-                if !cut.is_empty() {
-                    spans.push(Span::styled(cut, segment.style));
-                }
-                break;
+                model_suffix(&session.model).to_string()
+            };
+            right.push(Span::styled(shown, model_style));
+            if let Some(thinking) = app.thinking.as_ref().and_then(|thinking| thinking.mode) {
+                right.push(Span::styled(format!(" {}", thinking.label()), qualifier));
+            }
+            if let Some(tier) = app.speed.as_ref().and_then(|speed| speed.selected()) {
+                right.push(Span::styled(format!(" {}", tier.label()), qualifier));
             }
         }
-        spans.push(Span::styled(STATUS_ELLIPSIS.to_string(), dim));
     }
-    // Seat the mode flush against the right edge: pad the gap the reservation
-    // held back (at least [`FOOTER_MODE_GAP`]), then the label in its
-    // mode's colour.
+
+    // 左段只回答“这一趟的上下文还剩多少”。启动以来的 token 与缓存账目
+    // 在 `/usage`：常驻区不再和按需页重复同一份数字（`docs/ui/usage.md`）。
+    let mut left: Vec<Span<'static>> = Vec::new();
+    if let Some((used, window)) = app.context_gauge()
+        && window > 0
+    {
+        left.push(context_span(app, used, window));
+    }
+    // 后台 shell 计数跟在这一行末尾，而不是另起一行：多一行就是一次跳屏
+    // （用户报告的"跳屏幕"），而计数属于"现在有什么在跑"的既有事实。
+    let shells = app.background().len();
+    if shells > 0 {
+        let plural = if shells == 1 { "" } else { "s" };
+        let style = if app.background_focused() {
+            Style::new().fg(footer_focus_fg()).bg(footer_focus_bg())
+        } else {
+            dim
+        };
+        left.push(Span::styled(format!("{shells} shell{plural}"), style));
+    }
+
+    let budget = (width as usize).saturating_sub(lead + reserved);
+    let mut right_width: usize = right.iter().map(|s| cols(&s.content)).sum();
+    // 右段自己就超宽时先截它——不能让模型名把行尾顶出屏幕。
+    if right_width > budget {
+        right = truncate_spans(right, budget, dim);
+        right_width = right.iter().map(|s| cols(&s.content)).sum();
+    }
+    let room = budget.saturating_sub(right_width);
+
+    let mut spans = vec![Span::raw(" ".repeat(lead))];
+    let mut used = 0usize;
+    for span in left {
+        let width_cols = cols(&span.content);
+        let gap = usize::from(used > 0);
+        if used + gap + width_cols > room {
+            break;
+        }
+        if gap > 0 {
+            spans.push(Span::raw(" "));
+        }
+        used += gap + width_cols;
+        spans.push(span);
+    }
+    // 右段靠右：pad 到"整行减去权限模式与它前面的空隙"。
+    let target = (width as usize).saturating_sub(reserved + right_width);
+    let pad = target.saturating_sub(lead + used);
+    if pad > 0 {
+        spans.push(Span::raw(" ".repeat(pad)));
+    }
+    spans.extend(right);
     if let Some(mode) = mode {
         let label = mode.display_label();
         let used: usize = spans.iter().map(|s| cols(&s.content)).sum();
@@ -643,6 +625,58 @@ pub fn footer_line_leading(app: &App, width: u16, lead: usize) -> Line<'static> 
         ));
     }
     Line::from(spans)
+}
+
+/// 上下文占比：`34.5%/200k (auto)`。没有格子——六格装不下一位小数，而
+/// 一个 34% 在六格里会落成 33%，格子于是和数字互相否认。颜色承担全部
+/// 状态：阈值与自动压缩走同一个函数，越线就变暖。
+fn context_span(app: &App, used: u64, window: u64) -> Span<'static> {
+    #[allow(clippy::cast_precision_loss)]
+    let percent = (used as f64 * 100.0) / window as f64;
+    let auto = if app.auto_compact_enabled() {
+        " (auto)"
+    } else {
+        ""
+    };
+    let window_label = compact_count(window);
+    Span::styled(
+        format!("{percent:.1}%/{window_label}{auto}"),
+        Style::new().fg(footer_gauge_color(
+            used,
+            window,
+            app.context_usage_threshold(),
+        )),
+    )
+}
+
+/// `u64` 计数转成页脚用的量级缩写（`8.1k`、`1.2M`）。
+fn compact_count(count: u64) -> String {
+    format_token_count(usize::try_from(count).unwrap_or(usize::MAX))
+}
+
+/// 把 span 序列截到 `width` 列，末段补 `…`。只用在页脚第一行：那里整段
+/// 省略比留下半个路径诚实。
+fn truncate_spans(spans: Vec<Span<'static>>, width: usize, tail: Style) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for span in spans {
+        let span_cols = cols(&span.content);
+        if used + span_cols <= width {
+            used += span_cols;
+            out.push(span);
+            continue;
+        }
+        let cut = truncate_cols(
+            &span.content,
+            width.saturating_sub(used + cols(STATUS_ELLIPSIS)),
+        );
+        if !cut.is_empty() {
+            out.push(Span::styled(cut, span.style));
+        }
+        out.push(Span::styled(STATUS_ELLIPSIS.to_string(), tail));
+        return out;
+    }
+    out
 }
 
 /// How many rows the transient toast reserves above the box: 0 when none is

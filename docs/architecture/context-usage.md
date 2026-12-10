@@ -2,7 +2,9 @@
 
 `/context` 是一页**只读的账本**：下一次请求会带上的每个字节，按类别分账，加上
 provider 报告的用量与自动压缩的余量。它不改变任何状态，可以在回合中途打开，打开
-期间**实时**刷新。实现分层：形状在 `crates/zeroth-model/src/context_usage.rs`
+期间**实时**刷新。启动以来的累计账目是另一个问题，归 `/usage`
+（`docs/ui/usage.md`）；本页只留最后一次请求与它的缓存命中。实现分层：形状在
+`crates/zeroth-model/src/context_usage.rs`
 （渲染器只依赖它，不依赖引擎），计数在 `crates/zeroth-kernel/src/context_usage.rs`
 （`breakdown`），活页状态在 `crates/zeroth-app/src/app/context_usage.rs`，绘制在
 `crates/zeroth-ui/src/ui/context_usage_view.rs`。

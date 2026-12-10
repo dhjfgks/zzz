@@ -89,6 +89,7 @@ impl App {
             && !self.modal_open()
             && self.overlays.agent_view.is_none()
             && self.menus.context_usage.is_none()
+            && self.menus.usage_page.is_none()
             && self.has_backtrack_target()
     }
 

@@ -60,6 +60,7 @@ mod tips;
 mod tool;
 mod tool_group;
 mod transcript;
+mod usage_view;
 mod view_flow;
 mod wrap;
 

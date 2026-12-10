@@ -46,6 +46,7 @@ mod tool_group;
 mod tools;
 mod turn;
 mod types;
+mod usage;
 mod views;
 
 pub(super) fn key(code: KeyCode) -> KeyEvent {

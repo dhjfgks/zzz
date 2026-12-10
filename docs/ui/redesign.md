@@ -314,10 +314,11 @@ composer 之上的一列最多容纳 **3 行常驻信息**，其余按需出现�
 | tip | 状态行下方，见 §1.12 | 1 行 |
 | 离线/搜索/回溯提示 | 各自占用 strip 或 footer 槽 | 1 行 |
 
-底部状态条（F5）只保留**四项**，顺序固定：
+底部状态条（F5）占**两行**——位置在上，上下文与模型在下（`docs/ui/footer.md`）：
 
 ```
-✻ model [mode] [fast] · cwd · ⎇ branch*    ▰▰▰ 34%    完全放行
+~/Codes/zeroth-remake (main*)
+9.7%/272k (auto) 2 shells                                          ✻ deepseek-v4.1 medium   auto
 ```
 
 - **`◈ Zeroth` 品牌从工作态 footer 移除**：它没有任何会话信息，只在欢迎屏
@@ -339,7 +340,8 @@ composer 之上的一列最多容纳 **3 行常驻信息**，其余按需出现�
 | `shift+tab` 权限 | footer 右缘的权限模式标签本身 | `TIPS` 里的 `Press shift+tab to switch …` |
 | `ctrl+t` thinking | footer 模型旁的 thinking 模式 | `TIPS` 里的 `Press ctrl+t to change how hard …` |
 | `ctrl+o` 看全部 | 工具脚注（C6） | `TIPS[1]` `Press ctrl+o to see the whole transcript …` |
-| context 用量 | footer gauge（`▰▰▰ 34%`） | `TIPS` 里再讲 `/compact` 的那条只在接近预算时出现，不轮播 |
+| context 用量 | footer 的占比（`9.7%/272k`） | `TIPS` 里再讲 `/compact` 的那条只在接近预算时出现，不轮播 |
+| 启动以来的 token/缓存账 | `/usage` 页（`docs/ui/usage.md`） | 工作态 footer 的 `↑ ↓ R W CH%`（现在只在按需页出现） |
 | 品牌 `◈ Zeroth` | 欢迎屏（F9） | 工作态 footer |
 
 - **`TIPS` 目录去重**：`crates/zeroth-model/src/tips.rs::TIPS` 中，凡是解释
@@ -509,10 +511,11 @@ footprint 需要在 kitty/iTerm 真机上补测。
   palette / `@` / skills 与 shortcuts 都用满 band 宽度；
   `/settings`、`/model`、`/theme`、`/skills`、`/hooks` 等 composer-replacing 页面
   也用满宽度；Ctrl+O 标题改成普通 `Transcript`。
-- ✅ P5：状态条是分段的一行——`◈ Zeroth` 品牌（空屏/空历史不重复）、`✻` 模型
-  + thinking/speed 后缀、cwd（窄屏压缩成 `…/tail`）、`⎇ branch*`、六格 context
-  bar、shell 计数、右缘 pinned mode；溢出先压 cwd，再整段省略，mode 永不丢。
-  UI 测试 70 条 footer/live 全绿；smoke 51 已跟到新 bar。
+- ✅ P5：状态条是两行——第一行 cwd（窄屏压缩成 `…/tail`）与 `(branch*)`；第二行
+  上下文占比、`(auto)`、shell 计数，靠右是 `✻` 模型 + thinking/speed 后缀，右缘
+  pinned mode。启动以来的 token/缓存账目后来移进 `/usage`（`docs/ui/usage.md`），
+  常驻行只剩读书时就影响决策的字段。溢出先压 cwd，再整段丢左段，mode 永不丢。
+  UI 测试 76 条 footer 全绿；smoke 51 已跟到新布局。
 - ✅ 主题：默认 `Theme::Zeroth`（品牌 cyan `#7FE9F5`、紫罗兰 `#C7A6FF`、深靛 ground；
   代码 Dracula）；原 Catppuccin Mocha 条目由它接替，仍是 11 套主题。
 - ✅ show_image：全屏滚动对话也放图；`read` 的图片保持文本。删除了 `image_lines`

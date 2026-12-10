@@ -253,7 +253,7 @@ pub fn command_description(name: &str) -> Option<&'static str> {
         "bug" => "报告 bug —— 在 yxxbc/zeroth 开一个脱敏 issue",
         "compact" => "总结对话，释放上下文空间",
         "context" => "查看上下文窗口里有什么",
-        "usage" => "查看订阅的用量上限",
+        "usage" => "查看本次会话的 token 与缓存用量",
         "resume" => "接续一段已保存的对话",
         "cd" => "把会话移到另一个工作目录",
         "model" => "切换当前模型",

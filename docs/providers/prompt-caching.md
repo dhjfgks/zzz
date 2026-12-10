@@ -45,9 +45,9 @@ DeepSeek 顶层的 `prompt_cache_hit_tokens`、Kimi 的顶层 `cached_tokens`、
 Venice/Anthropic 形状的 `cache_read_input_tokens`（`crates/zeroth-model/src/events.rs`
 的 `TokenUsage`）。它流进：
 
-- 页脚 gauge 与 `/context` 的 **Cache hit** 表（`docs/architecture/context-usage.md`）；
+- `/context` 的 **Cache hit** 表与 `/usage` 的缓存行（`docs/ui/usage.md`）；
 - 回合摘要里 `↑` 的统计（缓存读算进输入，但要能分出来）；
-- `UsageLedger` 的累计（**Since launch** / **This agent** 行）。
+- `UsageLedger` 的累计（`/usage` 页的账目）。
 
 实测（记录在 `cache.rs` 的模块注释里）：在 OpenRouter 的 Anthropic 路由上，带断点
 的第二个请求整段前缀从缓存读取，输入价格约为原来的十分之一。

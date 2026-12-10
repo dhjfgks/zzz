@@ -91,6 +91,7 @@ mod export;
 mod look;
 mod theme;
 mod tips;
+mod usage;
 mod views;
 
 pub mod looping;
@@ -159,6 +160,7 @@ pub use self::tools::{
 pub use self::turn::{
     CONNECTION_LOST_NOTICE, INTERRUPT_NOTICE, InterruptedTurn, SHELL_VERB, StreamError,
 };
+pub use self::usage::UsagePage;
 
 // Screen-sized pickers and menus.
 pub use self::backtrack::{Backtrack, CHECKPOINT_RESTORED_NOTICE, CHECKPOINT_REWOUND_NOTICE};
@@ -419,8 +421,8 @@ pub struct App {
     /// The chosen colour theme, mirrored into the ambient palette
     /// (`docs/ui/theme.md`).
     theme: Theme,
-    /// Every usage frame since the process started, from the main session and
-    /// all subagents — the `/context` page's **Since launch** row.
+    /// 进程启动以来的全部用量帧——来自主会话与所有子代理，是 `/usage`
+    /// 页的账目（`docs/ui/usage.md`）。
     usage_since_launch: zeroth_model::context_usage::UsageLedger,
     /// The open `/secrets` page, `None` when closed; values are always masked
     /// (`docs/state/secrets.md`).

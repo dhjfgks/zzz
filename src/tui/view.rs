@@ -1367,6 +1367,10 @@ fn live_region_height(app: &App, screen: ratatui::layout::Rect) -> u16 {
     if let Some(height) = ui::context_usage_height(app, page_width, screen.height) {
         return height;
     }
+    // 只读 `/usage` 页面，同上（docs/ui/usage.md）。
+    if let Some(height) = ui::usage_page_height(app, page_width, screen.height) {
+        return height;
+    }
     if let Some(height) = ui::background_view_height(app, page_width, screen.height) {
         return height;
     }

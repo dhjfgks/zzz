@@ -85,6 +85,10 @@ impl App {
             if self.menus.context_usage.is_some() {
                 return self.on_key_context_usage(key);
             }
+            // …the read-only `/usage` page (`docs/ui/usage.md`)…
+            if self.menus.usage_page.is_some() {
+                return self.on_key_usage(key);
+            }
             // …the `/secrets` form, which edits its own text rather than the
             // composer's (`docs/state/secrets.md`)…
             if self.secrets_page.is_some() {

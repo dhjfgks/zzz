@@ -319,6 +319,14 @@ impl Session<'_> {
                 // Esc/Ctrl+C 关闭了页面：没有需要回收的内容；该区域
                 // 会在下一次绘制时折叠回 composer。
             }
+            Action::OpenUsage => {
+                // 纯粹的打开已经发生；账目每帧从 App 重读，边界没有要抓取
+                // 的东西（docs/ui/usage.md）。
+            }
+            Action::CloseUsage => {
+                // Esc/Ctrl+C 关闭了页面：没有需要回收的内容；该区域
+                // 会在下一次绘制时折叠回 composer。
+            }
             Action::OpenExportPicker => {
                 // 纯粹的打开已经发生（这些行是 const——
                 // 没有要抓取或注入的内容）；after_key 会调度帧
@@ -815,6 +823,8 @@ impl Session<'_> {
             View::Conversation if self.conversation.app.menus.export_picker.is_some() => {}
             // ……`/context` 页面也没有（docs/architecture/context-usage.md）。
             View::Conversation if self.conversation.app.menus.context_usage.is_some() => {}
+            // ……`/usage` 页面也没有（docs/ui/usage.md）。
+            View::Conversation if self.conversation.app.menus.usage_page.is_some() => {}
             // `/secrets` 表单接受粘贴——凭据被粘贴的次数远多于
             // 手动输入——粘贴进入其聚焦字段，绝不会进入
             // 下面的 composer 草稿（docs/state/secrets.md）。

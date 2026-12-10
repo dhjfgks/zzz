@@ -327,6 +327,13 @@ pub enum Action {
     /// `App::menus.context_usage` is already cleared; the loop repaints the
     /// collapsed region.
     CloseContextUsage,
+    /// `/usage`：打开只读账目页——启动以来的每次请求，输入、输出、缓存读/写
+    /// 与命中率，全部按 provider 上报的数字。它和 `/context` 一样回合中途也
+    /// 能开，只替换输入框；数字本来就在 `App` 上（`docs/ui/usage.md`）。
+    OpenUsage,
+    /// 用量页被关掉（Esc 或 Ctrl+C）：`App::menus.usage_page` 已经清空，
+    /// 循环重绘折叠后的区域。
+    CloseUsage,
     /// `/export`: open the read-only export page — the conversation as
     /// plain text, to the clipboard or a file. Like `/donate` it works
     /// mid-turn — it only replaces the composer. The loop has nothing to

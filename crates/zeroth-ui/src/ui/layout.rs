@@ -778,6 +778,7 @@ pub fn cursor_visible(app: &App) -> bool {
         || app.menus.donate_picker.is_some()
         || app.menus.export_picker.is_some()
         || app.menus.context_usage.is_some()
+        || app.menus.usage_page.is_some()
         || app.panels.background_view.is_some();
     if menu_only {
         return false;
@@ -1008,6 +1009,10 @@ pub fn cursor_position(area: Rect, app: &App) -> (u16, u16) {
     }
     if app.menus.context_usage.is_some() {
         let lines = super::context_usage_view::context_usage_lines(app, area.width, area.height);
+        return menu_marker_seat(&lines, area);
+    }
+    if app.menus.usage_page.is_some() {
+        let lines = super::usage_view::usage_view_lines(app, area.width);
         return menu_marker_seat(&lines, area);
     }
     // `/secrets`：列表落在高亮 `❯` 上，表单落在聚焦字段 —— 即构建器报告的

@@ -91,6 +91,7 @@ mod tips;
 mod tool;
 mod tool_group;
 mod transcript;
+mod usage_view;
 mod view_flow;
 mod web_fetch;
 mod wrap;
@@ -123,8 +124,8 @@ pub use self::export_view::{
     export_picker_height, export_text, export_view_lines, render_export_picker,
 };
 pub use self::footer::{
-    backtrack_hint_line, display_cwd, footer_height, footer_line, footer_line_leading, footer_rows,
-    queued_lines, queued_rows, search_line, shell_mode_line, toast_line, toast_rows,
+    backtrack_hint_line, display_cwd, footer_height, footer_lines, footer_lines_leading,
+    footer_rows, queued_lines, queued_rows, search_line, shell_mode_line, toast_line, toast_rows,
 };
 pub use self::header::{
     header_lines, header_lines_plain, notice_card_lines, startup_notice_lines,
@@ -190,6 +191,7 @@ pub use self::transcript::{
     expanded_item_lines, render_tool_view, tool_view_body_rows, tool_view_max_scroll,
     tool_view_max_scroll_for, transcript_lines, transcript_selection,
 };
+pub use self::usage_view::{render_usage_page, usage_page_height, usage_view_lines};
 pub use self::view_flow::{ViewFlow, view_body_skip, view_flow, view_flow_signature};
 pub use self::wrap::wrap_text;
 

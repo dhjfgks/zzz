@@ -985,8 +985,6 @@ pub const CONTEXT_USAGE_PART_BAR_MAX: usize = 12;
 /// The usage section's row labels — the provider's own numbers.
 pub const CONTEXT_USAGE_LAST_REQUEST: &str = "Last request";
 pub const CONTEXT_USAGE_CACHE_HIT: &str = "Cache hit";
-pub const CONTEXT_USAGE_SINCE_LAUNCH: &str = "Since launch";
-pub const CONTEXT_USAGE_THIS_AGENT: &str = "This agent";
 
 /// The gap after the usage section's labels.
 pub const CONTEXT_USAGE_LABEL_GAP: &str = "   ";
@@ -994,6 +992,50 @@ pub const CONTEXT_USAGE_LABEL_GAP: &str = "   ";
 /// The usage section before any frame arrived (the offline dummy never
 /// sends one).
 pub const CONTEXT_USAGE_NO_USAGE: &str = "no usage reported yet";
+
+// --- 只读的 /usage 页（docs/ui/usage.md）。同一个框架转向另一个问题：
+// /context 问“现在的窗口被什么占着”，/usage 问“这个进程启动以来花了多少”。 ---
+
+/// 页面标题。
+pub const USAGE_TITLE: &str = "Usage";
+
+/// 标题下的暗色说明：这些是谁的请求，以及 input 与缓存行的关系——否则
+/// `Input` 和 `Cache read` 看起来像重复计数。
+pub const USAGE_BLURB: &str = "Every request since launch — main session and subagents. \
+Input is billed prompt tokens; the cache rows are parts of it.";
+
+/// 暗色的按键提示——页面的全部语法。
+pub const USAGE_HINT: &str = "esc close";
+
+/// 账目的标题行，请求数跟在旁边。
+pub const USAGE_SINCE_LAUNCH: &str = "Since launch";
+
+/// 账目的行标签。
+pub const USAGE_INPUT: &str = "Input";
+pub const USAGE_OUTPUT: &str = "Output";
+pub const USAGE_CACHE_READ: &str = "Cache read";
+pub const USAGE_CACHE_WRITE: &str = "Cache write";
+pub const USAGE_CACHE_HIT: &str = "Cache hit";
+
+/// `/usage` 上缓存计量条的格数（`/context` 的条按可用空间伸缩；这一页固定
+/// 宽度，让各行对齐）。
+pub const USAGE_METER_CELLS: usize = 12;
+
+/// 缓存占比较整后的百分数，但绝不说谎说满或全无：会进位成 100% 的写
+/// `>99%`，会舍成 0% 的写 `<1%`。两个用量页共用这套措辞。
+#[must_use]
+pub fn usage_cache_percent(share: f64) -> String {
+    let percent = share * 100.0;
+    let rounds_to_none = share > 0.0 && percent < 0.5;
+    let rounds_to_all = share < 1.0 && percent >= 99.5;
+    if rounds_to_none {
+        "<1%".to_string()
+    } else if rounds_to_all {
+        ">99%".to_string()
+    } else {
+        format!("{percent:.0}%")
+    }
+}
 
 /// The cache meter's cells, and its shortest and longest run.
 pub const CONTEXT_USAGE_METER_FILL: &str = "█";

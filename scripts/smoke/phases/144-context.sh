@@ -21,14 +21,15 @@ smoke_begin
 #   (b) ↓ walks the rows and each selection's breakdown names its costs;
 #   (c) Ctrl+D shows the raw context above the page, Esc returns to the page,
 #       and a second Esc closes it to the composer and footer;
-#   (d) with two turns done, the usage rows show the last request's tokens,
-#       the provider's cache share and the running session total; Ctrl+O over
+#   (d) with two turns done, the usage rows show the last request's tokens
+#       and the provider's cache share; the lifetime ledger lives on /usage
+#       (since launch, input/output, cache rows and the share); Ctrl+O over
 #       the page returns to it on Esc (no rewind armed); a 9-row pane windows
 #       the legend around its highlight without flowing; a long third reply
 #       grows the conversation's run on the bar (its cells in the accent,
 #       counted from raw SGR bytes) to its own share of the window, no matter
 #       how many slivers precede it; and /clear drops the last-request row
-#       while the since-launch total remains;
+#       while /usage still counts every request;
 # then against the offline dummy:
 #   (e) /context opens during a turn with the status line above it, and the
 #       page re-counts as the turn streams beneath.
@@ -189,7 +190,8 @@ for raw in sys.stdin:
 
 # ---- (a) the palette lists /context, and it opens before any turn ----
 launch -c "$CTX_DIR" "$SESS144" 110 40 "$CTX_APP"
-wait_for 10 "$SESS144" -F "stub-model · ~/ctx" || fail "the stub provider's model never reached the footer"
+wait_for 10 "$SESS144" -F "✻ stub-model" || fail "the stub provider's model never reached the footer"
+wait_for 10 "$SESS144" -F "~/ctx" || fail "the footer's location line never showed the stub cwd"
 
 type_text "$SESS144" "/cont"
 palette="$(wait_pane 5 "$SESS144" -F "Show what fills the context window")" ||
@@ -216,7 +218,8 @@ expect_has "$opening" -E "System tools · [0-9]+ tools" "the selected slice's de
 expect_has "$opening" -E "bash +[0-9.]+k?" "the tool detail does not list bash's schema cost"
 expect_has "$opening" -F "Last request" "the usage rows are missing"
 expect_has "$opening" -F "no usage reported yet" "the usage rows claim a request before any was made"
-expect_lacks "$opening" -F "stub-model · ~/ctx" "the footer is still showing under the page"
+expect_lacks "$opening" -F "✻ stub-model" "the footer's stats line is still showing under the page"
+expect_lacks "$opening" -F "~/ctx" "the footer's location line is still showing under the page"
 
 # ---- (b) ↓ walks the rows, each selection's parts beside it ----
 if page="$(select_row "$SESS144" "Project docs")"; then
@@ -246,7 +249,7 @@ page_back="$(wait_pane 5 "$SESS144" -F "Context usage")" || fail "Esc from Ctrl+
 dump "back from Ctrl+D" "$page_back"
 
 keys "$SESS144" Escape
-closed="$(wait_pane 5 "$SESS144" -F "stub-model · ~/ctx")" || fail "Esc did not close the page back to the composer"
+closed="$(wait_pane 5 "$SESS144" -F "✻ stub-model")" || fail "Esc did not close the page back to the composer"
 dump "the page closed" "$closed"
 expect_lacks "$closed" -F "Context usage" "the page is still on screen after Esc"
 
@@ -257,13 +260,32 @@ submit "$SESS144" "second question"
 wait_summaries 20 "$SESS144" 2 -S -200 >/dev/null || fail "the second turn against the stub never settled"
 
 submit "$SESS144" "/context"
-usage="$(wait_pane 5 "$SESS144" -F "Since launch")" || fail "the reopened page has no Since launch row"
-dump "the page after two turns" "$usage"
+usage="$(wait_pane 5 "$SESS144" -F "Context usage")" || fail "the reopened /context page did not open"
+dump "the context page after two turns" "$usage"
 expect_has "$usage" -E "Last request +[0-9.]+k? in · 42 out" "the last request's tokens in/out are missing"
 expect_has "$usage" -E "Cache hit +[█░]+ +86%" "the cache-hit meter does not show the provider's 86%"
-expect_has "$usage" -E "Since launch +2 requests · [0-9.]+k? in · 84 out" "the running total does not add both requests"
+expect_lacks "$usage" -F "Since launch" "the lifetime ledger is still on /context (it belongs to /usage)"
 expect_lacks "$usage" -F "no usage reported yet" "the usage rows still read as empty after two requests"
 expect_has "$usage" -E "■ Messages +[0-9.]+k?" "the Messages row is missing after two turns"
+keys "$SESS144" Escape
+wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close /context"
+
+# /usage owns the lifetime ledger: both requests, the provider's cache rows
+# and the aggregate share.
+submit "$SESS144" "/usage"
+ledger="$(wait_pane 5 "$SESS144" -F "Since launch")" || fail "/usage did not open the ledger"
+dump "the usage page after two turns" "$ledger"
+expect_has "$ledger" -F "Since launch · 2 requests" "the ledger does not count both requests"
+expect_has "$ledger" -E "Input +[0-9.]+k?" "the ledger has no input total"
+expect_has "$ledger" -E "Output +84" "the ledger's output total is not 42 + 42"
+expect_has "$ledger" -E "Cache read +[0-9.]+k?" "the ledger has no cache-read total"
+expect_has "$ledger" -E "Cache hit +[█░]+ +[0-9]+%" "the ledger has no cache-hit row"
+keys "$SESS144" Escape
+wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close /usage"
+
+# Back on /context: the overlay and resize checks below need the page open.
+submit "$SESS144" "/context"
+wait_for 5 "$SESS144" -F "Context usage" || fail "/context did not reopen for the overlay check"
 
 # An overlay above the page is a look, not a rewind: with user messages
 # present, Esc must come back to the page rather than arm Esc-Esc.
@@ -286,9 +308,9 @@ expect_has "$short" -E "❯ (■|□|╱) " "the short page lost its highlighted
 expect_has "$short" -F "↑↓ select" "the short page lost its hint"
 
 tmux resize-window -t "$SESS144" -x 110 -y 40
-wait_for 5 "$SESS144" -F "Since launch" || fail "the page did not grow back with the pane"
+wait_for 5 "$SESS144" -F "Context usage" || fail "the page did not grow back with the pane"
 keys "$SESS144" Escape
-wait_for 5 "$SESS144" -F "stub-model · ~/ctx" || fail "Esc did not close the reopened page"
+wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close the reopened page"
 
 # The bar reflects the conversation: a long reply must expand the Messages
 # run — its cells in Zeroth's sky accent — to its fair share of the 200k
@@ -313,7 +335,7 @@ if [ -z "$got_cells" ] || [ "$got_cells" -lt $((want_cells - 1)) ] || [ "$got_ce
 fi
 
 keys "$SESS144" Escape
-wait_for 5 "$SESS144" -F "stub-model · ~/ctx" || fail "Esc did not close the page after the long answer"
+wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close the page after the long answer"
 
 # The last request described the conversation that /clear deletes; the
 # session's spend must survive.
@@ -323,11 +345,21 @@ poll 5 conversation_gone || fail "/clear did not clear the conversation"
 
 submit "$SESS144" "/context"
 cleared="$(wait_pane 5 "$SESS144" -F "Context usage")" || fail "/context did not open after /clear"
-dump "the page after /clear" "$cleared"
+dump "the context page after /clear" "$cleared"
 expect_has "$cleared" -F "no usage reported yet" "the last request outlived the conversation /clear removed"
-expect_has "$cleared" -E "Since launch +3 requests" "/clear reset the total since launch"
+expect_lacks "$cleared" -F "Since launch" "the lifetime ledger is still on /context"
 keys "$SESS144" Escape
-wait_for 5 "$SESS144" -F "stub-model · ~/ctx" || fail "Esc did not close the page after /clear"
+wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close /context after /clear"
+
+# The conversation /clear deleted is gone, but the process's spend is not:
+# /usage still counts all three requests.
+submit "$SESS144" "/usage"
+cleared_ledger="$(wait_pane 5 "$SESS144" -F "Since launch")" || fail "/usage did not open after /clear"
+dump "the usage page after /clear" "$cleared_ledger"
+expect_has "$cleared_ledger" -F "Since launch · 3 requests" "/clear reset the total since launch"
+expect_has "$cleared_ledger" -E "Input +[0-9.]+k?" "the ledger lost its input total after /clear"
+keys "$SESS144" Escape
+wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close /usage after /clear"
 tmux kill-session -t "$SESS144" 2>/dev/null
 
 # ---- (e) the dummy, mid-turn: the status line above, the page live ----
@@ -349,5 +381,5 @@ settled_tokens="$(legend_tokens "$settled_page" "Messages")"
 expect_ne "$settled_tokens" "$mid_tokens" "the page did not re-count the conversation as the turn streamed"
 
 keys "$SESS144D" Escape
-wait_for 5 "$SESS144D" -F "dummy_model_name ·" || fail "Esc did not close the page after the dummy's turn"
+wait_for 5 "$SESS144D" -F "✻ dummy_model_name" || fail "Esc did not close the page after the dummy's turn"
 tmux kill-session -t "$SESS144D" 2>/dev/null

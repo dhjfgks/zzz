@@ -11,8 +11,8 @@
 //! - 一份**图例**——色块、标签、token 数与份额，各列对齐——高亮行的**明细**
 //!   （它的组成部分，从大到小，各配一条以最大者为刻度的条）宽终端上列在右侧，
 //!   窄终端上放在下方；
-//! - **服务端**报回来的数：最后一次请求、它的缓存命中率（以计量条表示），以及
-//!   启动以来的全部请求（子 agent 视图里则是该 agent 自己的）。
+//! - **服务端**报回来的数：最后一次请求与它的缓存命中率（以计量条表示）。
+//!   启动以来的累计账目在 `/usage`（`docs/ui/usage.md`）。
 //!
 //! [`context_usage_lines`] 逐行拼出整个带框页面，高度因此由内容决定、就是
 //! `lines.len()`——终端太矮时，取它那几级短页中第一个放得下的。
@@ -24,7 +24,7 @@ use super::wrap::{clamp_spans, cols, ellipsize, wrap_text};
 use super::*;
 
 use zeroth_app::app::{ContextUsagePage, ContextUsageRow};
-use zeroth_model::context_usage::{Category, Part, Slice, UsageLedger, cache_share};
+use zeroth_model::context_usage::{Category, Part, Slice, cache_share};
 use zeroth_model::events::TokenUsage;
 use zeroth_model::tools::PathDisplay;
 
@@ -38,8 +38,6 @@ struct UsageGauge<'a> {
     total: u64,
     model: Option<String>,
     last: Option<TokenUsage>,
-    ledger: UsageLedger,
-    ledger_label: &'static str,
     agent: bool,
     /// 会话的文件路径显示规则，文档类路径按它展示。
     paths: &'a PathDisplay,
@@ -63,13 +61,9 @@ impl<'a> UsageGauge<'a> {
                 .or(session_model),
             None => session_model,
         };
-        let (last, ledger, ledger_label) = match run {
-            Some(run) => (run.last_usage, run.usage, CONTEXT_USAGE_THIS_AGENT),
-            None => (
-                app.last_usage(),
-                app.usage_since_launch(),
-                CONTEXT_USAGE_SINCE_LAUNCH,
-            ),
+        let last = match run {
+            Some(run) => run.last_usage,
+            None => app.last_usage(),
         };
         let total = u64::try_from(page.breakdown.total()).unwrap_or(u64::MAX);
         Some(Self {
@@ -80,8 +74,6 @@ impl<'a> UsageGauge<'a> {
             total,
             model,
             last,
-            ledger,
-            ledger_label,
             agent: run.is_some(),
             paths: app.path_display(),
         })
@@ -139,21 +131,6 @@ fn share_text(part: u64, whole: u64) -> String {
         "<0.1%".to_string()
     } else {
         format!("{percent:.1}%")
-    }
-}
-
-/// 缓存占比取整后的百分数，但绝不说谎说满或全无：会进位成 100% 的写 `>99%`,
-/// 会舍成 0% 的写 `<1%`。
-fn cache_percent(share: f64) -> String {
-    let percent = share * 100.0;
-    let rounds_to_none = share > 0.0 && percent < 0.5;
-    let rounds_to_all = share < 1.0 && percent >= 99.5;
-    if rounds_to_none {
-        "<1%".to_string()
-    } else if rounds_to_all {
-        ">99%".to_string()
-    } else {
-        format!("{percent:.0}%")
     }
 }
 
@@ -847,23 +824,18 @@ fn legend_window(
 /// 用量区保留多少。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UsageRoom {
-    /// 最后一次请求、缓存计量条，以及累计账目。
-    Whole,
     /// 最后一次请求与缓存计量条。
-    Reduced,
+    Full,
     /// 只剩最后一次请求，缓存份额挤在同一行里。
     Minimal,
 }
 
-/// **服务端**报回来的数，列在各自的标签之下：最后一次请求的输入与输出、缓存
-/// 命中（成功绿计量条，旁边是读入与写出的计数），以及累计账目——启动以来的
-/// 每次请求，或所查看 agent 自己的。尚未收到任何一帧时，用一个暗色行说明。
+/// **服务端**报回来的数，列在各自的标签之下：最后一次请求的输入与输出，以及
+/// 缓存命中（成功绿计量条，旁边是读入与写出的计数）。启动以来的累计账目
+/// 属于 `/usage`（`docs/ui/usage.md`），两个页面各答一个问题。尚未收到任何
+/// 一帧时，用一个暗色行说明。
 fn provider_usage(gauge: &UsageGauge<'_>, width: u16, room: UsageRoom) -> Vec<Line<'static>> {
-    let labels = [
-        CONTEXT_USAGE_LAST_REQUEST,
-        CONTEXT_USAGE_CACHE_HIT,
-        gauge.ledger_label,
-    ];
+    let labels = [CONTEXT_USAGE_LAST_REQUEST, CONTEXT_USAGE_CACHE_HIT];
     let label_w = labels.iter().map(|label| cols(label)).max().unwrap_or(0);
     let value_room = (width as usize)
         .saturating_sub(cols(MODEL_INDENT) + label_w + cols(CONTEXT_USAGE_LABEL_GAP));
@@ -884,7 +856,7 @@ fn provider_usage(gauge: &UsageGauge<'_>, width: u16, room: UsageRoom) -> Vec<Li
             {
                 spans.push(Span::styled(" · ", dim));
                 spans.push(Span::styled(
-                    cache_percent(share),
+                    usage_cache_percent(share),
                     Style::new().fg(ai_color()),
                 ));
                 spans.push(Span::styled(usage_cached_label(), dim));
@@ -898,22 +870,6 @@ fn provider_usage(gauge: &UsageGauge<'_>, width: u16, room: UsageRoom) -> Vec<Li
                 rows.push(spans);
             }
         }
-    }
-    if room == UsageRoom::Whole && gauge.ledger.requests > 0 {
-        // 整句缓存子句要么完整呈现，要么整句舍去，绝不从中间切断。
-        let fits = |spans: &[Span<'static>]| {
-            spans.iter().map(|span| cols(&span.content)).sum::<usize>() <= width as usize
-        };
-        let build = |with_cache| {
-            let mut spans = labelled(gauge.ledger_label, label_w);
-            spans.extend(ledger_values(&gauge.ledger, with_cache));
-            spans
-        };
-        let mut spans = build(true);
-        if !fits(&spans) {
-            spans = build(false);
-        }
-        rows.push(spans);
     }
     rows.into_iter()
         .map(|spans| clamp_spans(spans, width as usize))
@@ -945,7 +901,7 @@ fn in_out(input: u64, output: u64) -> Vec<Span<'static>> {
 /// 长度按手里的 `room`——先舍掉尾部的计数，放得下时计量条不短于
 /// [`CONTEXT_USAGE_METER_MIN`]。
 fn meter(share: f64, last: &TokenUsage, room: usize) -> Vec<Span<'static>> {
-    let percent = cache_percent(share);
+    let percent = usage_cache_percent(share);
     let mut halves = Vec::new();
     if last.cached > 0 {
         halves.push(usage_cache_read(&token_text(last.cached)));
@@ -993,24 +949,6 @@ fn meter_fit(room: usize, percent_w: usize, trailer_w: usize) -> (usize, bool) {
             false,
         )
     }
-}
-
-/// 累计账目：`{n} requests · {input} in · {output} out · {share}% cached`——
-/// 仅当 `with_cache` 要求时才带缓存子句。
-fn ledger_values(ledger: &UsageLedger, with_cache: bool) -> Vec<Span<'static>> {
-    let dim = Style::new().fg(model_meta_color());
-    let bright = Style::new().fg(ai_color());
-    let mut spans = vec![
-        Span::styled(ledger.requests.to_string(), bright),
-        Span::styled(usage_request_separator(ledger.requests), dim),
-    ];
-    spans.extend(in_out(ledger.input, ledger.output));
-    if with_cache && let Some(share) = ledger.cache_share() {
-        spans.push(Span::styled(" · ", dim));
-        spans.push(Span::styled(cache_percent(share), bright));
-        spans.push(Span::styled(usage_cached_label(), dim));
-    }
-    spans
 }
 
 /// 把各块拼成带框页面：顶横线、块与块之间恰一个空行（谁都不贴横线——
@@ -1063,28 +1001,23 @@ impl Stage {
 }
 
 /// 整页放不下时依次退让的梯级：明细的部分（先让图例下方的明细变现，再整个
-/// 走）、累计账目、缓存计量条（份额改挤在最后一行请求里）、标尺与模型名
-/// （标题与占用率并成一行）、最后是用量行。
-const LADDER: [Stage; 7] = [
+/// 走）、缓存计量条（份额改挤在最后一行请求里）、标尺与模型名（标题与占用率
+/// 并成一行），最后是用量行。
+const LADDER: [Stage; 6] = [
     Stage {
         compact: false,
         detail: DetailRoom::Whole,
-        usage: Some(UsageRoom::Whole),
+        usage: Some(UsageRoom::Full),
     },
     Stage {
         compact: false,
         detail: DetailRoom::Compact,
-        usage: Some(UsageRoom::Whole),
+        usage: Some(UsageRoom::Full),
     },
     Stage {
         compact: false,
         detail: DetailRoom::Beside,
-        usage: Some(UsageRoom::Whole),
-    },
-    Stage {
-        compact: false,
-        detail: DetailRoom::Beside,
-        usage: Some(UsageRoom::Reduced),
+        usage: Some(UsageRoom::Full),
     },
     Stage {
         compact: false,

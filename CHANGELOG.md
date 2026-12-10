@@ -9,6 +9,12 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Added
 
+- `/usage` opens a read-only ledger of every request since launch — requests,
+  input/output, cache reads/writes and the cache share, as the provider reported
+  them. The footer's second row keeps only the context gauge and the background
+  shell count; the lifetime tally moved to this page, and `/context` dropped its
+  `Since launch` row so the same ledger has one home.
+
 - The input box keeps a text selection: drag inside it to select, `Cmd+A` (or
   `Ctrl+Shift+A` where the terminal does not forward `Cmd`), and typing or
   `Backspace` replaces the selected run in one step.

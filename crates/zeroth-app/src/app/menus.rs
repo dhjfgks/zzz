@@ -16,4 +16,5 @@ pub struct Menus {
     pub donate_picker: Option<DonatePicker>,
     pub export_picker: Option<ExportPicker>,
     pub context_usage: Option<ContextUsagePage>,
+    pub usage_page: Option<UsagePage>,
 }

@@ -224,6 +224,14 @@ fn visible_page(app: &App, width: u16, term_height: u16) -> Option<FlowPage> {
             term_height,
         ));
     }
+    if app.menus.usage_page.is_some() {
+        // `/usage` 的账目只在用量帧到达时变化；按行签名让每一帧都便宜，
+        // 变化时只重建一次（`docs/ui/usage.md`）。
+        return Some(FlowPage::framed(
+            super::usage_view::usage_view_lines(app, width),
+            term_height,
+        ));
+    }
     if let Some(view) = &app.panels.background_view {
         // ↓ 管理器面板，渲染优先级排最后。它的**详情**页是实时跟踪的：
         // 运行时在推进，输出框在填充，`Showing N lines` 标题随之更新，全都

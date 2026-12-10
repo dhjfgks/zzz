@@ -10,11 +10,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::events::TokenUsage;
 
-/// Accumulated provider usage frames: the number of requests that reported
-/// usage together with input, output and cache totals, feeding the page's
-/// **Since launch** and **This agent** rows. Only real figures are stored; a
-/// backend that reports none (such as the offline dummy) yields an empty
-/// ledger rather than an estimate.
+/// 累计的 provider 用量帧：上报过用量的请求数，以及输入、输出与缓存合计，
+/// 喂给 `/usage` 页的账目（`docs/ui/usage.md`）。只存真实数字；不报用量的
+/// 后端（例如离线演示）得到空账目，而不是估算值。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UsageLedger {
     /// How many requests reported usage.

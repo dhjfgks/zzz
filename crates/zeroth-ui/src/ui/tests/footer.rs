@@ -16,6 +16,23 @@ use std::path::Path;
 use zeroth_app::app::Theme;
 use zeroth_state::i18n::{Lang, with_lang};
 
+// --- 页脚两行的测试助手（`docs/ui/footer.md`） ---
+
+/// 页脚整块的纯文本，两行按行连接。断言"某段出现在页脚里"时用它——
+/// 段落从第一行搬到第二行，不该让一条 `contains` 断言失败。
+fn footer_all(ui: &App, width: u16) -> String {
+    footer_lines(ui, width)
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 页脚最后一行（指标行）：贴右缘、最后一段这一类断言看它。
+fn footer_last(ui: &App, width: u16) -> Line<'static> {
+    footer_lines(ui, width).pop().unwrap_or_default()
+}
+
 // --- live-region layout: single source of truth ---
 
 #[test]
@@ -76,17 +93,17 @@ fn the_footer_pins_the_permission_mode_at_the_right_edge() {
     // shape: nothing asks, so a perm would be a lie.
     let mut ui = App::new();
     ui.set_session_info("kimi-k3", "~/Codes/rust/project/zeroth");
-    let shown = plain(&footer_line(&ui, 120));
+    let shown = footer_all(&ui, 120);
     assert!(
         !shown.contains("manual"),
         "no perm injected → no segment: {shown}"
     );
     ui.set_permission_mode(Some(zeroth_model::permission::PermissionMode::Manual));
-    let rendered = footer_line(&ui, 120);
+    let rendered = footer_last(&ui, 120);
     let shown = plain(&rendered);
     assert!(
-        shown.starts_with("  ✻ kimi-k3 · …/zeroth"),
-        "the left chain keeps its shape, the brand mark first: {shown}"
+        shown.contains("✻ kimi-k3"),
+        "the stats line names the model: {shown}"
     );
     assert!(shown.ends_with("manual"), "{shown}");
     assert_eq!(cols(&shown), 120, "flush at the right edge: {shown:?}");
@@ -103,9 +120,13 @@ fn the_footer_pins_the_permission_mode_at_the_right_edge() {
         (zeroth_model::permission::PermissionMode::Master, "master"),
     ] {
         ui.set_permission_mode(Some(perm));
-        let shown = plain(&footer_line(&ui, 120));
-        assert!(shown.ends_with(label), "{shown}");
-        assert_eq!(cols(&shown), 120);
+        let lines = footer_lines(&ui, 120);
+        let stats = plain(lines.last().expect("the stats line"));
+        assert!(stats.ends_with(label), "{stats}");
+        for line in &lines {
+            let shown = plain(line);
+            assert!(cols(&shown) <= 120, "fits the width: {shown:?}");
+        }
     }
 }
 
@@ -126,7 +147,7 @@ fn each_permission_mode_warms_with_what_it_runs_unasked() {
         (PermissionMode::Master, error_color()),
     ] {
         ui.set_permission_mode(Some(perm));
-        let rendered = footer_line(&ui, 80);
+        let rendered = footer_last(&ui, 80);
         let piece = rendered.spans.last().expect("the perm piece");
         assert_eq!(piece.content, perm.label());
         assert_eq!(piece.style.fg, Some(color), "{perm:?}");
@@ -155,19 +176,21 @@ fn each_permission_mode_warms_with_what_it_runs_unasked() {
 
 #[test]
 fn a_narrow_footer_truncates_the_left_content_never_the_mode() {
-    // The reservation comes off the left chain's budget, so the cwd gets the
-    // `…` cut while the right-edge perm survives whole, a gap still between
-    // them.
+    // 权限模式的那一列先扣出预算，所以左边内容吃 `…` 截断，贴右缘的
+    // 权限模式整段活下来，两者之间还留一格空隙（`docs/state/permissions.md`）。
     let mut ui = App::new();
     ui.set_session_info(
         "a-rather-long-model-name",
         "~/a/deeply/nested/working/directory",
     );
     ui.set_permission_mode(Some(zeroth_model::permission::PermissionMode::Edit));
-    let shown = plain(&footer_line(&ui, 40));
-    assert_eq!(cols(&shown), 40, "{shown:?}");
-    assert!(shown.ends_with(" edit"), "the perm survives whole: {shown}");
-    assert!(shown.contains('…'), "the left content gave way: {shown}");
+    let lines = footer_lines(&ui, 40);
+    assert_eq!(lines.len(), 2, "the footer is two rows");
+    let stats = plain(&lines[1]);
+    assert_eq!(cols(&stats), 40, "{stats:?}");
+    assert!(stats.ends_with(" edit"), "the perm survives whole: {stats}");
+    let location = plain(&lines[0]);
+    assert!(location.contains('…'), "the path gave way: {location}");
 }
 
 // --- the footer context meter (docs/architecture/compact.md) ---
@@ -185,15 +208,15 @@ fn the_footer_shows_the_context_gauge_when_the_window_is_known() {
         cache_write: 0,
         ..zeroth_model::events::TokenUsage::default()
     });
-    let shown = plain(&footer_line(&ui, 120));
-    assert!(shown.contains("▱▱▱▱▱▱ 6%"), "{shown}");
+    let shown = footer_all(&ui, 120);
+    assert!(shown.contains("6.0%/300k"), "{shown}");
 }
 
 #[test]
-fn the_footer_keeps_the_raw_cache_tally_out_of_the_compact_row() {
-    // The compact status row shows the bar and the percentage only; the raw
-    // `R… CH…%` tally stays in `/usage` and Ctrl+O, where the reader asked
-    // for it (docs/providers/prompt-caching.md).
+fn the_footer_leaves_the_token_ledger_to_the_usage_page() {
+    // 页脚第二行只回答“这一趟花了多少上下文”；启动以来的 token 与缓存
+    // 账目归 `/usage` 页（`docs/ui/usage.md`）。同一份数字不再在常驻区
+    // 和按需页各说一次。
     let mut ui = App::new();
     ui.set_session_info("deepseek-v4-pro", "~/x");
     ui.set_context_window(Some(1_000_000));
@@ -204,16 +227,18 @@ fn the_footer_keeps_the_raw_cache_tally_out_of_the_compact_row() {
         cached: 800,
         ..zeroth_model::events::TokenUsage::default()
     });
-    let shown = plain(&footer_line(&ui, 120));
-    assert!(shown.contains("▱▱▱▱▱▱ 0%"), "{shown}");
-    assert!(!shown.contains("R800"), "no raw read tally: {shown}");
-    assert!(!shown.contains("CH"), "no raw cache share: {shown}");
+    let shown = footer_all(&ui, 120);
+    assert!(!shown.contains("↑1k"), "no lifetime input: {shown}");
+    assert!(!shown.contains("R800"), "no cache read: {shown}");
+    assert!(!shown.contains("CH80.0%"), "no cache share: {shown}");
+    assert!(shown.contains("0.1%/1M"), "the gauge stays: {shown}");
 }
 
 #[test]
-fn the_footer_gauge_humanizes_the_used_tokens_beside_the_window() {
-    // The live context is a six-cell bar plus the percentage — the raw
-    // numerator and window stay in `/usage`.
+fn the_footer_gauge_humanizes_the_window_beside_the_share() {
+    // 上下文那一格是 `占比/窗口`：一位小数 + 量级缩写。原来的六格条去掉了
+    // ——六格装不下一小数，而且 34% 在六格里会落成 33%，格子于是和数字
+    // 互相否认（`docs/ui/footer.md`）。
     let mut ui = App::new();
     ui.set_session_info("deepseek-v3.2", "~/Codes/tmp");
     ui.set_context_window(Some(160_000));
@@ -225,14 +250,13 @@ fn the_footer_gauge_humanizes_the_used_tokens_beside_the_window() {
         cache_write: 0,
         ..zeroth_model::events::TokenUsage::default()
     });
-    let shown = plain(&footer_line(&ui, 120));
-    assert!(shown.contains("▱▱▱▱▱▱ 1%"), "{shown}");
+    let shown = footer_all(&ui, 120);
+    assert!(shown.contains("0.8%/160k"), "{shown}");
 }
 
 #[test]
 fn the_footer_gauge_shows_a_small_context_bare() {
-    // A tiny fresh context still gets the same six-cell bar and a whole
-    // percentage, never a raw-token fraction.
+    // 很小的新上下文同样是一个一位小数的占比，从来不是原始 token 分数。
     let mut ui = App::new();
     ui.set_session_info("deepseek-v3.2", "~/Codes/tmp");
     ui.set_context_window(Some(160_000));
@@ -244,15 +268,15 @@ fn the_footer_gauge_shows_a_small_context_bare() {
         cache_write: 0,
         ..zeroth_model::events::TokenUsage::default()
     });
-    let shown = plain(&footer_line(&ui, 120));
-    assert!(shown.contains("▱▱▱▱▱▱ 1%"), "{shown}");
+    let shown = footer_all(&ui, 120);
+    assert!(shown.contains("0.5%/160k"), "{shown}");
 }
 
 #[test]
 fn the_footer_omits_the_gauge_without_a_window() {
     let mut ui = App::new();
     ui.set_session_info("some-model", "~/x");
-    let shown = plain(&footer_line(&ui, 120));
+    let shown = footer_all(&ui, 120);
     assert!(!shown.contains('%'), "{shown}");
 }
 
@@ -278,7 +302,7 @@ fn the_footer_gauge_turns_amber_then_red_as_the_window_fills() {
             cache_write: 0,
             ..zeroth_model::events::TokenUsage::default()
         });
-        let rendered = footer_line(&ui, 120);
+        let rendered = footer_last(&ui, 120);
         let meter = rendered
             .spans
             .iter()
@@ -315,17 +339,17 @@ fn an_agent_session_view_gauges_that_agents_own_context() {
             ..zeroth_model::events::TokenUsage::default()
         }),
     );
-    let main = plain(&footer_line(&ui, 120));
-    assert!(main.contains("▱▱▱▱▱▱ 2%"), "{main}");
+    let main = footer_all(&ui, 120);
+    assert!(main.contains("2.4%/1M"), "{main}");
     ui.set_agent_context_window(Some(1_000_000));
     ui.open_agent_view("a1");
-    let view = plain(&footer_line(&ui, 120));
-    assert!(view.contains("▱▱▱▱▱▱ 6%"), "the agent's own: {view}");
-    assert!(!view.contains("23.7k"), "never the lead's: {view}");
+    let view = footer_all(&ui, 120);
+    assert!(view.contains("6.5%/1M"), "the agent's own: {view}");
+    assert!(!view.contains("2.4%/1M"), "never the lead's: {view}");
     // Back in the main view the lead's meter is back.
     ui.close_agent_view();
-    let back = plain(&footer_line(&ui, 120));
-    assert!(back.contains("▱▱▱▱▱▱ 2%"), "{back}");
+    let back = footer_all(&ui, 120);
+    assert!(back.contains("2.4%/1M"), "{back}");
 }
 
 #[test]
@@ -350,7 +374,7 @@ fn an_agent_pinned_to_another_model_names_it_in_its_views_footer() {
     ui.start_agent_group(false, &[spec("a1", "Review the diff", false)]);
     ui.set_agent_model(Some("deepseek-v3.2".to_string()));
     ui.open_agent_view("a1");
-    let view_line = footer_line(&ui, 120);
+    let view_line = footer_last(&ui, 120);
     let pinned_span = view_line
         .spans
         .iter()
@@ -362,14 +386,14 @@ fn an_agent_pinned_to_another_model_names_it_in_its_views_footer() {
         "the pinned model wears the model colour"
     );
     let view = plain(&view_line);
-    assert!(view.starts_with("  ✻ deepseek-v3.2 · ~"), "{view}");
+    assert!(view.contains("✻ deepseek-v3.2"), "{view}");
     assert!(
         !view.contains("medium"),
         "no perm beside a pinned model: {view}"
     );
     ui.set_agent_model(None);
-    let inherit = plain(&footer_line(&ui, 120));
-    assert!(inherit.starts_with("  ✻ kimi-k3 medium · ~"), "{inherit}");
+    let inherit = footer_all(&ui, 120);
+    assert!(inherit.contains("✻ kimi-k3 medium"), "{inherit}");
 }
 
 // --- message queue (docs/input/queue.md) ---
@@ -693,9 +717,9 @@ fn queued_lines_list_the_whole_backlog_uncapped() {
 }
 
 #[test]
-fn footer_rows_is_zero_without_session_info_and_one_with_it() {
-    assert_eq!(footer_rows(&App::new(), 0), 0, "no session info → no row");
-    assert_eq!(footer_rows(&with_session(), 0), 1);
+fn footer_rows_is_zero_without_session_info_and_two_with_it() {
+    assert_eq!(footer_rows(&App::new(), 0), 0, "no session info → no rows");
+    assert_eq!(footer_rows(&with_session(), 0), 2, "location + stats");
 }
 
 #[test]
@@ -703,21 +727,36 @@ fn footer_rows_keeps_its_row_under_an_open_band() {
     // The band sits above the composer; the status bar stays on the last
     // row, so the model/perm never disappear while a palette or `?` band is
     // open.
-    assert_eq!(footer_rows(&with_session(), 3), 1);
+    assert_eq!(footer_rows(&with_session(), 3), 2);
 }
 
 #[test]
 fn footer_line_names_the_model_in_the_accent_and_the_cwd_in_green() {
-    let rendered = footer_line(&with_session(), 60);
-    assert_eq!(plain(&rendered), "  ✻ dummy_model_name · ~/zeroth");
-    // spans = [indent, ✻, model, separator, cwd] — the model and its
-    // `✻` mark in the accent, the path in green, the separator dim, the
-    // indent unstyled (docs/ui/footer.md).
-    assert_eq!(rendered.spans[0].style.fg, None);
-    assert_eq!(rendered.spans[1].style.fg, Some(footer_model_color()));
-    assert_eq!(rendered.spans[2].style.fg, Some(footer_model_color()));
-    assert_eq!(rendered.spans[3].style.fg, Some(footer_color()));
-    assert_eq!(rendered.spans[4].style.fg, Some(footer_cwd_color()));
+    let lines = footer_lines(&with_session(), 60);
+    assert_eq!(lines.len(), 2, "location above, stats below");
+    // 第一行：路径穿绿色。
+    assert_eq!(plain(&lines[0]), "  ~/zeroth");
+    assert_eq!(lines[0].spans[1].style.fg, Some(footer_cwd_color()));
+    // 第二行还没有用量，所以只有靠右的 `✻ 模型`；
+    // spans = [indent, ✻, model] —— 标识与名字都穿模型色。
+    let rendered = &lines[1];
+    assert!(
+        plain(rendered).ends_with("✻ dummy_model_name"),
+        "{:?}",
+        plain(rendered)
+    );
+    let mark = rendered
+        .spans
+        .iter()
+        .find(|s| s.content == "✻ ")
+        .expect("the model mark");
+    assert_eq!(mark.style.fg, Some(footer_model_color()));
+    let model = rendered
+        .spans
+        .iter()
+        .find(|s| s.content == "dummy_model_name")
+        .expect("the model name");
+    assert_eq!(model.style.fg, Some(footer_model_color()));
     // Every skin paints the two apart from each other and from the dim.
     for skin in Theme::ALL {
         with_theme(skin, || {
@@ -730,11 +769,12 @@ fn footer_line_names_the_model_in_the_accent_and_the_cwd_in_green() {
 
 #[test]
 fn footer_line_truncates_with_an_ellipsis_when_narrow() {
-    let rendered = footer_line(&with_session(), 20);
-    let shown = plain(&rendered);
-    assert!(cols(&shown) <= 20, "fits the width: {shown:?}");
-    assert!(shown.ends_with('…'), "cut is visible: {shown:?}");
-    assert!(shown.starts_with("  ✻ dummy_model"), "head kept: {shown:?}");
+    for line in footer_lines(&with_session(), 15) {
+        let shown = plain(&line);
+        assert!(cols(&shown) <= 15, "fits the width: {shown:?}");
+    }
+    let stats = plain(&footer_last(&with_session(), 15));
+    assert!(stats.ends_with('…'), "the model name gives way: {stats:?}");
 }
 
 #[test]
@@ -752,8 +792,12 @@ fn footer_line_shows_the_thinking_mode_beside_the_model() {
         },
         ThinkingMode::Effort(ReasoningEffort::Medium),
     )));
-    let rendered = footer_line(&ui, 60);
-    assert_eq!(plain(&rendered), "  ✻ dummy_model_name medium · ~/zeroth");
+    let rendered = footer_last(&ui, 60);
+    assert!(
+        plain(&rendered).ends_with("✻ dummy_model_name medium"),
+        "{:?}",
+        plain(&rendered)
+    );
     // The perm wears the status rendered's thinking colour, so the effort and
     // the `Thinking for` clause it buys read as one fact.
     let perm = rendered
@@ -763,12 +807,18 @@ fn footer_line_shows_the_thinking_mode_beside_the_model() {
         .expect("the perm piece");
     assert_eq!(perm.style.fg, Some(footer_qualifier_color()));
     assert_eq!(footer_qualifier_color(), status_thinking_color());
-    assert_eq!(rendered.spans[1].style.fg, Some(footer_model_color()));
+    let model = rendered
+        .spans
+        .iter()
+        .find(|s| s.content == "dummy_model_name")
+        .expect("the model name");
+    assert_eq!(model.style.fg, Some(footer_model_color()));
     // Off is a perm too — the user must see thinking is disabled.
     ui.thinking.as_mut().unwrap().mode = Some(ThinkingMode::Off);
-    assert_eq!(
-        plain(&footer_line(&ui, 60)),
-        "  ✻ dummy_model_name off · ~/zeroth"
+    assert!(
+        footer_all(&ui, 60).ends_with("✻ dummy_model_name off"),
+        "{:?}",
+        footer_all(&ui, 60)
     );
 }
 
@@ -1065,19 +1115,18 @@ fn the_footer_appends_the_running_shell_count() {
     // （`docs/ui/redesign.md` §1.11）。
     let mut ui = App::new();
     ui.set_session_info("kimi-k2", "~/repo");
-    assert_eq!(
-        plain(&footer_line(&ui, 80)).trim_end(),
-        "  ✻ kimi-k2 · ~/repo"
-    );
+    assert!(!footer_all(&ui, 80).contains("shell"), "no shells yet");
     ui.bg_started("bash_1", "ping x.com", None, true, None);
-    assert_eq!(
-        plain(&footer_line(&ui, 80)).trim_end(),
-        "  ✻ kimi-k2 · ~/repo · 1 shell"
+    assert!(
+        plain(&footer_last(&ui, 80)).contains("1 shell"),
+        "{:?}",
+        footer_all(&ui, 80)
     );
     ui.bg_started("bash_2", "ping y.com", None, true, None);
-    assert_eq!(
-        plain(&footer_line(&ui, 80)).trim_end(),
-        "  ✻ kimi-k2 · ~/repo · 2 shells"
+    assert!(
+        plain(&footer_last(&ui, 80)).contains("2 shells"),
+        "{:?}",
+        footer_all(&ui, 80)
     );
 }
 
@@ -1089,10 +1138,10 @@ fn the_fullscreen_footer_carries_the_shell_count_beside_the_gauge() {
     ui.set_fullscreen(true);
     ui.set_session_info("kimi-k2", "~/repo");
     ui.bg_started("bash_1", "ping x.com", None, true, None);
-    assert_eq!(
-        plain(&footer_line(&ui, 80)).trim_end(),
-        "  ✻ kimi-k2 · ~/repo · 1 shell",
-        "the fullscreen footer carries the count"
+    let stats = plain(&footer_last(&ui, 80));
+    assert!(
+        stats.contains("1 shell"),
+        "the fullscreen footer carries the count: {stats:?}"
     );
 }
 
@@ -1105,7 +1154,7 @@ fn the_fullscreen_footer_lights_up_for_a_shell() {
     ui.bg_started("bash_1", "ping x.com", None, true, None);
     use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
     ui.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let focused = footer_line(&ui, 80);
+    let focused = footer_last(&ui, 80);
     assert!(
         plain(&focused).contains("1 shell"),
         "the footer lost the segment: {:?}",
@@ -1210,16 +1259,17 @@ fn footer_line_shows_the_speed_tier_beside_the_thinking_mode() {
     )));
     let fast = ServiceTier::new("priority", "Fast", "1.5x speed, increased usage");
     ui.set_speed(SpeedState::new(vec![fast], None));
-    assert_eq!(
-        plain(&footer_line(&ui, 60)),
-        "  ✻ dummy_model_name medium · ~/zeroth",
-        "standard: no tier word"
+    assert!(
+        footer_all(&ui, 60).ends_with("✻ dummy_model_name medium"),
+        "standard: no tier word: {:?}",
+        footer_all(&ui, 60)
     );
     ui.speed.as_mut().unwrap().toggle("priority");
-    let rendered = footer_line(&ui, 60);
-    assert_eq!(
-        plain(&rendered),
-        "  ✻ dummy_model_name medium fast · ~/zeroth"
+    let rendered = footer_last(&ui, 60);
+    assert!(
+        plain(&rendered).ends_with("✻ dummy_model_name medium fast"),
+        "{:?}",
+        plain(&rendered)
     );
     // Both qualifiers — what Ctrl+T and the tier's command turn — wear one
     // colour beside the model's.
@@ -1233,9 +1283,10 @@ fn footer_line_shows_the_speed_tier_beside_the_thinking_mode() {
     }
     // Without a thinking perm the tier still follows the model name.
     ui.set_thinking(None);
-    assert_eq!(
-        plain(&footer_line(&ui, 60)),
-        "  ✻ dummy_model_name fast · ~/zeroth"
+    assert!(
+        footer_all(&ui, 60).ends_with("✻ dummy_model_name fast"),
+        "{:?}",
+        footer_all(&ui, 60)
     );
     // Whatever tier a record lists wears its own name there — the word is
     // the selection's label, so a new tier needs nothing of the footer.
@@ -1247,9 +1298,10 @@ fn footer_line_shows_the_speed_tier_beside_the_thinking_mode() {
         ],
         Some("ultrafast".to_string()),
     ));
-    assert_eq!(
-        plain(&footer_line(&ui, 60)),
-        "  ✻ dummy_model_name ultrafast · ~/zeroth"
+    assert!(
+        footer_all(&ui, 60).ends_with("✻ dummy_model_name ultrafast"),
+        "{:?}",
+        footer_all(&ui, 60)
     );
 }
 
@@ -1260,11 +1312,16 @@ fn the_footer_marks_the_model_and_shows_its_suffix() {
     let mut ui = App::new();
     ui.set_session_info("deepseek/deepseek-v4.1-flash", "~/x");
     ui.set_session_provider("magpie");
-    let rendered = footer_line(&ui, 120);
+    let rendered = footer_last(&ui, 120);
     let shown = plain(&rendered);
     assert!(
-        shown.starts_with("  ✻ deepseek-v4.1-flash · ~/x"),
+        shown.contains("✻ deepseek-v4.1-flash"),
         "the suffix, not the wire id: {shown}"
+    );
+    assert!(
+        footer_all(&ui, 120).contains("~/x"),
+        "the location line: {:?}",
+        footer_all(&ui, 120)
     );
     assert!(!shown.contains("[magpie]"), "no provider bracket: {shown}");
     let mark = rendered
@@ -1288,9 +1345,9 @@ fn the_footer_uses_one_model_mark_for_every_provider() {
     ui.set_session_info("deepseek/deepseek-v4.1-flash", "~/x");
     for provider in ["openrouter", "opencode_go", "ollama", "my_gateway"] {
         ui.set_session_provider(provider);
-        let shown = plain(&footer_line(&ui, 120));
+        let shown = footer_all(&ui, 120);
         assert!(
-            shown.starts_with("  ✻ deepseek-v4.1-flash · ~/x"),
+            shown.contains("✻ deepseek-v4.1-flash"),
             "{provider}: {shown}"
         );
     }
@@ -1303,8 +1360,9 @@ fn an_unknown_provider_needs_no_bracket() {
     let mut ui = App::new();
     ui.set_session_info("my-finetune-v3", "~/x");
     ui.set_session_provider("my_gateway");
-    let shown = plain(&footer_line(&ui, 120));
-    assert!(shown.starts_with("  ✻ my-finetune-v3 · ~/x"), "{shown}");
+    let shown = footer_all(&ui, 120);
+    assert!(shown.contains("✻ my-finetune-v3"), "{shown}");
+    assert!(shown.contains("~/x"), "{shown}");
     assert!(!shown.contains('['), "no bracket: {shown}");
 }
 
@@ -1315,8 +1373,8 @@ fn the_footer_falls_back_from_a_model_family_to_the_provider_mark() {
     let mut ui = App::new();
     ui.set_session_info("my-finetune-v3", "~/x");
     ui.set_session_provider("ollama");
-    let shown = plain(&footer_line(&ui, 120));
-    assert!(shown.starts_with("  ✻ my-finetune-v3 · ~/x"), "{shown}");
+    let shown = footer_all(&ui, 120);
+    assert!(shown.contains("✻ my-finetune-v3"), "{shown}");
 }
 
 #[test]
@@ -1365,11 +1423,17 @@ fn a_running_agent_labels_its_own_pending_sets() {
 fn a_mid_turn_text_draft_explains_steering_and_queueing() {
     let mut ui = App::new();
     ui.set_session_info("model", "~/repo");
+    ui.set_permission_mode(Some(zeroth_model::permission::PermissionMode::Edit));
     ui.begin_stream();
     ui.editor.input.insert_str("change direction");
-    assert!(plain(&footer_line(&ui, 80)).contains("Enter steers · Tab queues"));
+    let hint = footer_all(&ui, 80);
+    assert!(hint.contains("Enter steers · Tab queues"), "{hint}");
+    // 提示占左段，模型链让位，但权限模式仍在右缘——草稿在排队不该把
+    // “现在会怎么执行”藏起来。
+    assert!(!hint.contains("✻ model"), "the model makes way: {hint}");
+    assert!(hint.ends_with("edit"), "the mode stays: {hint}");
     ui.editor.input.clear();
-    assert!(!plain(&footer_line(&ui, 80)).contains("Enter steers"));
+    assert!(!footer_all(&ui, 80).contains("Enter steers"));
 }
 
 #[test]
@@ -1383,9 +1447,9 @@ fn footer_compacts_deep_cwd_to_keep_footer_concise() {
         output: 100,
         ..zeroth_model::events::TokenUsage::default()
     });
-    let rendered = plain(&footer_line(&ui, 60));
+    let rendered = footer_all(&ui, 60);
     assert!(rendered.contains("…/zeroth"), "{rendered:?}");
-    assert!(rendered.contains("▱▱▱▱▱▱ 1%"), "{rendered:?}");
+    assert!(rendered.contains("1.2%/1M"), "{rendered:?}");
 }
 
 #[test]
@@ -1403,11 +1467,10 @@ fn footer_line_matches_compact_status_layout() {
     ui.bg_started("bash_2", "sleep 2", None, true, None);
     ui.set_permission_mode(Some(zeroth_model::permission::PermissionMode::Auto));
 
-    let rendered = plain(&footer_line(&ui, 90));
-    assert!(
-        rendered.starts_with("  ✻ deepseek-v4.1 · …/zeroth-remake · ⎇ main* · ▰▰▰▱▱▱ 50%"),
-        "{rendered:?}"
-    );
+    let rendered = footer_all(&ui, 90);
+    assert!(rendered.contains("…/zeroth-remake (main*)"), "{rendered:?}");
+    assert!(rendered.contains("50.0%/100"), "{rendered:?}");
+    assert!(rendered.contains("2 shells"), "{rendered:?}");
     assert!(rendered.ends_with("auto"), "{rendered:?}");
 }
 
@@ -1499,8 +1562,8 @@ fn the_footer_is_model_cwd_branch_gauge_and_mode_only() {
     ui.set_git_status(Some("main".to_string()), true);
     ui.set_context_window(Some(100));
     ui.bg_started("bash_1", "sleep 1", None, true, None);
-    let rendered = plain(&footer_line(&ui, 90)).trim_end().to_string();
-    for present in ["✻ deepseek-v4.1", "~/repo", "⎇ main*", "▱▱▱▱▱▱"] {
+    let rendered = footer_all(&ui, 90);
+    for present in ["✻ deepseek-v4.1", "~/repo (main*)", "0.0%/100", "1 shell"] {
         assert!(
             rendered.contains(present),
             "missing {present}: {rendered:?}"
@@ -1510,8 +1573,8 @@ fn the_footer_is_model_cwd_branch_gauge_and_mode_only() {
         !rendered.contains("◈ Zeroth"),
         "the brand is back: {rendered:?}"
     );
-    // 四段固定项 + shell 计数：计数据点在上下文条之后，不新开一行。
-    assert_eq!(rendered.matches(" · ").count(), 4, "{rendered:?}");
+    // 两行：位置在上，用量在下；没有第三行。
+    assert_eq!(rendered.lines().count(), 2, "{rendered:?}");
     assert!(
         ui.fullscreen(),
         "the four-segment rule is the fullscreen one"

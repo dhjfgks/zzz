@@ -70,6 +70,7 @@ impl App {
             && self.menus.donate_picker.is_none()
             && self.menus.export_picker.is_none()
             && self.menus.context_usage.is_none()
+            && self.menus.usage_page.is_none()
             && self.secrets_page.is_none()
             && self.menus.skills_menu.is_none()
             && self.menus.hooks_menu.is_none()

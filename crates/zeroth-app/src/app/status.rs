@@ -109,7 +109,7 @@ impl App {
         // …` cells trade their token estimate for the provider's own
         // `reasoning_tokens` (docs/ui/thinking-stream.md).
         self.snap_round_reasoning(usage.reasoning);
-        // The `/context` page's Last request and Since launch rows
+        // `/context` 的 Last request 行与 `/usage` 的账目
         // (docs/architecture/context-usage.md).
         self.context.last_usage = Some(*usage);
         self.usage_since_launch.record(usage);
@@ -281,7 +281,7 @@ impl App {
     /// running cell they keep visible above themselves stays hintless while
     /// one is open (`docs/tools/background.md`, `docs/providers/llm.md`, `docs/tools/skills.md`,
     /// `docs/ui/mascot.md`, `docs/ui/spinner.md`, `docs/ui/theme.md`, `docs/ui/donate.md`,
-    /// `docs/state/secrets.md`, `docs/ui/export.md`, `docs/providers/usage.md`).
+    /// `docs/state/secrets.md`, `docs/ui/export.md`, `docs/ui/usage.md`).
     #[must_use]
     pub fn background_hint_elapsed(&self) -> Option<Duration> {
         if self.interactions.permission.is_some()
@@ -297,6 +297,7 @@ impl App {
             || self.secrets_page.is_some()
             || self.menus.export_picker.is_some()
             || self.menus.context_usage.is_some()
+            || self.menus.usage_page.is_some()
         {
             return None;
         }

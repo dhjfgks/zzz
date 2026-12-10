@@ -232,8 +232,8 @@ impl App {
         self.context.last_usage
     }
 
-    /// All usage frames accumulated since launch — main session and every
-    /// subagent — backing the page's **Since launch** row.
+    /// 启动以来的全部用量帧——主会话与每个子代理——支撑 `/usage` 的账目
+    /// （`docs/ui/usage.md`）。
     #[must_use]
     pub const fn usage_since_launch(&self) -> UsageLedger {
         self.usage_since_launch

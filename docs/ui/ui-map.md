@@ -32,7 +32,7 @@
 | F2 | Conversation | 对话流 | 中间主区域，所有消息 | `crates/zeroth-ui/src/ui/conversation.rs` | done：用满宽度 |
 | F3 | Composer | 输入框 | 底部两条横线之间，带 `❯` | `src/tui/view.rs`、`crates/zeroth-ui/src/ui/live.rs` | done：用满宽度 |
 | F4 | Live Strip | 运行状态行 | composer 上方：spinner、token、thinking；常驻最多 3 行，见 `redesign.md` §1.11 | `crates/zeroth-ui/src/ui/status.rs`、`ui/layout.rs` | keep → P11 精简 |
-| F5 | Status Bar | 底部状态条 | 屏幕最后一行；定稿四项 `model · cwd · branch · gauge` + 右缘权限模式，工作态去品牌 | `crates/zeroth-ui/src/ui/footer.rs` | ◐ P11 精简 |
+| F5 | Status Bar | 底部状态条 | 屏幕最底两行；位置一行，上下文 gauge / shell 计数 / 模型链一行，右缘权限模式 | `crates/zeroth-ui/src/ui/footer.rs` | ◐ P11 精简：累计账目移入 `/usage` |
 | F6 | Scrollbar | 滚动条 | 对话区最右一列 | `crates/zeroth-ui/src/ui/scrollbar.rs` | done：贴屏幕右缘 |
 | F7 | Session Bar | agent 标签条 | composer 上方，仅在 agent 存在时；`N shells` 与 `↓ to manage` 归这里，footer 不再重复 | `crates/zeroth-ui/src/ui/session_bar.rs` | new role：接替侧栏；P11/P12 收纳 shell 计数 |
 | F8 | Sidebar | 右侧栏 | 已删除 | — | **cut** |
@@ -108,6 +108,7 @@ C11 取代 C7：一个回合有工具时，摘要行就是回合总结（不再�
 | O4 | Permission Modal | 权限确认 | 工具需要批准时，替换 live region | `crates/zeroth-ui/src/ui/permission_view.rs` | sheet：用满宽度 |
 | O5 | Transcript | 完整记录 | `Ctrl+O` | `crates/zeroth-ui/src/ui/transcript.rs` | change：全屏记录 |
 | O6 | Resume | 恢复会话 | `/resume` | `crates/zeroth-ui/src/ui/resume_view.rs` | full-screen page |
+| O11 | Usage | 用量账目 | `/usage` | `crates/zeroth-ui/src/ui/usage_view.rs` | **new**：启动以来的 token/缓存账（`docs/ui/usage.md`） |
 | O7 | Agent View | 子代理页 | 打开一个 agent 的会话 | `crates/zeroth-ui/src/ui/agent.rs` | keep |
 | O8 | Diff View | 差异页 | `/diff` | `crates/zeroth-ui/src/ui/diff_view.rs` | keep |
 | O9 | Login | 登录 | `/login` | `crates/zeroth-ui/src/ui/login_view.rs` | keep |

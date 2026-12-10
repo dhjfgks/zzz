@@ -126,6 +126,10 @@ pub enum CommandEffect {
     /// the cache. Works **mid-turn** like `/donate` — it only replaces the
     /// composer, and it is live. See `docs/architecture/context-usage.md`.
     Context,
+    /// 打开只读的 `/usage` 页：启动以来的每次请求——输入、输出、缓存读/写
+    /// 与命中率，按 provider 上报的数字。它和 `/context` 一样回合中途也能开，
+    /// 只替换输入框。见 `docs/ui/usage.md`。
+    Usage,
     /// Move the session's **working directory** — `/cd <path>`, the path the
     /// user typed. The tools and the `!` shell run in the new directory from
     /// the next call on, and the footer follows; the conversation, its model,
@@ -357,6 +361,13 @@ pub const COMMANDS: &[SlashCommand] = &[
         "context",
         "Show what fills the context window",
         CommandEffect::Context,
+    ),
+    // 窗口的两个只读页挨在一起：先看占用（`/context`），再看总账
+    // （`/usage`）——`docs/ui/usage.md`。
+    SlashCommand::builtin(
+        "usage",
+        "Show this session's token and cache totals",
+        CommandEffect::Usage,
     ),
     SlashCommand::builtin("resume", "Resume a saved chat", CommandEffect::Resume),
     // The directory the tools run in — session-only cousin of `-C`,
