@@ -16,6 +16,14 @@ use std::path::Path;
 use zeroth_app::app::Theme;
 use zeroth_state::i18n::{Lang, with_lang};
 
+/// 一条等待投递的转向消息；footer 只读它的文本，id 在这里无关。
+fn pending_steer(text: &str) -> zeroth_state::steer::SteerEntry {
+    zeroth_state::steer::SteerEntry {
+        id: 0,
+        text: text.to_string(),
+    }
+}
+
 // --- 页脚两行的测试助手（`docs/ui/footer.md`） ---
 
 /// 页脚整块的纯文本，两行按行连接。断言"某段出现在页脚里"时用它——
@@ -402,7 +410,7 @@ fn an_agent_pinned_to_another_model_names_it_in_its_views_footer() {
 fn steered_messages_show_above_the_box_until_the_turn_takes_them() {
     // Pending shown keeps the user-message styling under its current-turn label.
     let mut ui = App::new();
-    ui.steered.push_back("also check the tests".to_string());
+    ui.steered.push_back(pending_steer("also check the tests"));
     assert_eq!(queued_rows(&ui, 40), 3, "the label, the message, the keys");
     assert!(
         plain(&queued_lines(&ui, 40)[1]).contains("❯ also check the tests"),
@@ -415,7 +423,7 @@ fn steered_messages_lead_the_follow_up_turns() {
     // They belong to the turn already running, so they are what happens next
     // — a Tab follow-up comes after, divided by the usual blank row.
     let mut ui = App::new();
-    ui.steered.push_back("now".to_string());
+    ui.steered.push_back(pending_steer("now"));
     ui.composer.queued.push_back(batch(&["later"]));
     let rows: Vec<String> = queued_lines(&ui, 40).iter().map(plain).collect();
     assert_eq!(
@@ -475,7 +483,7 @@ fn an_agent_session_view_with_nothing_queued_reserves_no_rows() {
     ui.begin_stream();
     ui.start_agent_group(false, &[spec("a1", "Fetch Manila weather", false)]);
     ui.composer.queued.push_back(batch(&["a main follow-up"]));
-    ui.steered.push_back("and a steered one".to_string());
+    ui.steered.push_back(pending_steer("and a steered one"));
     ui.open_agent_view("a1");
     assert_eq!(queued_rows(&ui, 40), 0, "the main session's stay off it");
 }
@@ -1380,7 +1388,7 @@ fn the_footer_falls_back_from_a_model_family_to_the_provider_mark() {
 #[test]
 fn pending_sets_name_their_target_turns_without_changing_message_rows() {
     let mut ui = App::new();
-    ui.steered.push_back("now".into());
+    ui.steered.push_back(pending_steer("now"));
     ui.composer.queued.push_back(batch(&["later"]));
     ui.composer.queued.push_back(batch(&["last"]));
     let rows: Vec<_> = queued_lines(&ui, 40).iter().map(plain).collect();
@@ -1404,7 +1412,7 @@ fn a_running_agent_labels_its_own_pending_sets() {
     let mut ui = App::new();
     ui.begin_stream();
     ui.start_agent_group(false, &[spec("a1", "Task", false)]);
-    ui.steered.push_back("main only".into());
+    ui.steered.push_back(pending_steer("main only"));
     ui.queue_agent_chat("a1", "agent now");
     ui.open_agent_view("a1");
     ui.queue_agent_followup("agent later");
@@ -1502,7 +1510,7 @@ fn the_steer_row_names_the_tool_the_elapsed_and_the_interrupt_cost() {
     let mut ui = App::new();
     running(&mut ui, "Write", "notes.md");
     ui.set_command_elapsed(Some(std::time::Duration::from_secs(12)));
-    ui.steered.push_back("先别写了".to_string());
+    ui.steered.push_back(pending_steer("先别写了"));
     let rows: Vec<String> = with_lang(Lang::Zh, || {
         queued_lines(&ui, 80).iter().map(plain).collect()
     });
@@ -1521,7 +1529,7 @@ fn the_steer_row_names_the_tool_the_elapsed_and_the_interrupt_cost() {
 fn a_read_only_tool_says_it_is_safe_to_interrupt() {
     let mut ui = App::new();
     running(&mut ui, "Read", "src/main.rs");
-    ui.steered.push_back("换个文件".to_string());
+    ui.steered.push_back(pending_steer("换个文件"));
     let row = with_lang(Lang::Zh, || steer_row(&ui));
     assert!(row.contains("可随时打断"), "{row}");
     assert!(!row.contains("半写"), "{row}");
@@ -1532,7 +1540,7 @@ fn a_backgroundable_command_is_not_advertised_as_destructive() {
     // Ctrl+B 能把命令转后台：这时立刻发送不损失任何东西，等待行不该吓人。
     let mut ui = App::new();
     running(&mut ui, "Bash", "cargo build");
-    ui.steered.push_back("别的".to_string());
+    ui.steered.push_back(pending_steer("别的"));
     let row = with_lang(Lang::Zh, || steer_row(&ui));
     assert!(row.contains("转后台继续跑"), "{row}");
     assert!(!row.contains("半写"), "{row}");
@@ -1543,7 +1551,7 @@ fn the_steer_row_falls_back_to_the_plain_label_with_nothing_running() {
     // 说得出「在等谁」才配写等待行；没有正在跑的调用就用旧的静态标签，
     // 也不挂那一行快捷键。
     let mut ui = App::new();
-    ui.steered.push_back("now".to_string());
+    ui.steered.push_back(pending_steer("now"));
     let rows: Vec<String> = with_lang(Lang::Zh, || {
         queued_lines(&ui, 80).iter().map(plain).collect()
     });

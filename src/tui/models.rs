@@ -1642,7 +1642,13 @@ impl ModelSession {
             .filter(ModelConfig::is_usable)
             .map(|cfg| {
                 let model = cfg.model.clone();
-                let mut backend = LlmBackend::for_compact(cfg, self.system_prompt.clone());
+                let mut backend = LlmBackend::for_compact(cfg, self.system_prompt.clone())
+                    // 摘要回合的请求同样要量（`ZEROTH_TIMING`）：它上传整份
+                    // 待压缩上下文，是最容易变成 MB 级的一次请求
+                    // （`docs/providers/request-size.md`）。
+                    .with_request_observer(|bytes| {
+                        crate::tui::timing::note("request.context-bytes", bytes);
+                    });
                 // compact 事件（docs/tools/hooks.md）：PreCompact 的上下文
                 // 成为额外的摘要指令，PostCompact 听到
                 // 摘要——通过 wrapper 实现，因此普通的会话

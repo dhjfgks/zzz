@@ -57,13 +57,19 @@ fn enter_while_streaming_does_not_submit() {
     app.editor.input = TextArea::from_text("hello");
     app.begin_stream();
     let action = app.on_key(press(KeyCode::Enter));
-    assert_eq!(action, Action::Steer("hello".to_string()));
+    assert!(
+        matches!(&action, Action::Steer(entry) if entry.text == "hello"),
+        "the text is handed over for steering: {action:?}"
+    );
     assert_eq!(
         app.editor.input.text(),
         "",
         "the composer is consumed into the running turn"
     );
-    assert_eq!(app.steered.front(), Some(&"hello".to_string()));
+    assert_eq!(
+        app.steered.front().map(|entry| entry.text.as_str()),
+        Some("hello")
+    );
     assert!(app.composer.queued.is_empty(), "it is not a follow-up turn");
 }
 
@@ -550,7 +556,12 @@ fn enter_mid_turn_steers_in_order_and_batches_only_if_unread() {
     app.on_key(press(KeyCode::Enter));
     app.editor.input = TextArea::from_text("second");
     app.on_key(press(KeyCode::Enter));
-    assert_eq!(app.steered, ["first", "second"], "FIFO, oldest first");
+    let texts: Vec<&str> = app
+        .steered
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["first", "second"], "FIFO, oldest first");
     app.reclaim_steered();
     assert_eq!(
         app.composer.queued.len(),
@@ -575,7 +586,12 @@ fn an_enter_after_a_tab_goes_to_the_running_turn_not_the_follow_up() {
         [batch(&["b"])],
         "the follow-up is untouched"
     );
-    assert_eq!(app.steered, ["c"]);
+    let texts: Vec<&str> = app
+        .steered
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["c"]);
 }
 
 #[test]

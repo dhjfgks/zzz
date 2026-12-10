@@ -14,6 +14,16 @@ pub struct SessionSnippet {
     pub text: String,
 }
 
+/// 一次正文搜索在某个会话里的命中：0 条不算命中，所以只有真正匹配到的会话
+/// 才出现在 `content_hits` 里。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContentHit {
+    /// 该会话正文里命中查询词的消息条数。
+    pub count: usize,
+    /// 首条命中的片段，已压平空白并截断，供列表行右侧展示。
+    pub snippet: String,
+}
+
 /// `/resume` 选择器的一行摘要：要恢复的 rollout 文件路径、两个排序键（以“距今秒数”
 /// 表示，在打开选择器时冻结）、录制时的 `cwd`、项目归属标识、模型、消息数与预览内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

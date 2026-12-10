@@ -4977,6 +4977,22 @@ mod web_fetch {
     }
 
     #[test]
+    fn a_web_fetch_header_links_the_exact_url_even_when_it_is_ellipsized() {
+        // The fetch layer passes punctuation through; the header must carry the
+        // same target, not a `find_urls`-trimmed display fragment.
+        let url = "https://httpbin.org/anything/a(b),c.";
+        let request = tool("WebFetch", url, ToolStatus::Ok, &fetched_body("page"));
+        for width in [140, 30] {
+            let rendered = collapsed(&request, width);
+            let target = rendered[0]
+                .spans
+                .iter()
+                .find_map(|span| zeroth_text::links::style_link(&span.style));
+            assert_eq!(target.as_deref(), Some(url), "width {width}: {rendered:?}");
+        }
+    }
+
+    #[test]
     fn a_web_fetch_cell_shows_its_url_alone_and_counts_what_it_hid() {
         // 边界段落随 `tool.output` 交给模型，并留在 Ctrl+O 里；折叠单元格只有
         // URL，下方一行 `⎿` 说明 Ctrl+O 后面还有多少行/字符 —— 而不是把转录每次

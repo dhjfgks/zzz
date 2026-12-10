@@ -31,6 +31,30 @@ fn the_default_viewport_is_the_screen_owning_one() {
 }
 
 #[test]
+fn a_resize_to_the_same_geometry_is_not_a_resize() {
+    // 终端会因为与布局无关的原因重报当前尺寸：切回一个标签页、窗口重新
+    // 显示、tmux 重新附着。把这种重报当成 resize 会作废 diff 基线，于是
+    // 每次切回来都整屏重绘一遍——看起来就是屏幕一跳。
+    let mut term = InlineViewport::headless();
+    let Rect { width, height, .. } = term.screen();
+    assert!(!term.resized(width, height));
+    assert!(!term.width_changed());
+}
+
+#[test]
+fn only_a_width_change_asks_for_a_reflow() {
+    // 换行只由宽度决定：行数变化的标签页、拖动的窗口底边、出现又消失的
+    // tab 栏都只改高度，scrollback 里已提交的行仍然成立，不该被清屏重排。
+    let mut term = InlineViewport::headless();
+    let Rect { width, height, .. } = term.screen();
+    assert!(term.resized(width, height + 3));
+    assert!(!term.width_changed(), "高度变化不需要重排");
+    term.resized(width, height);
+    assert!(term.resized(width + 4, height));
+    assert!(term.width_changed(), "宽度变化必须重排");
+}
+
+#[test]
 fn a_headless_viewport_paints_nothing_and_keeps_nothing() {
     // docs/cli/headless.md：会话完整地运行于其上——每次绘制都是成功的空操作，
     // 提交在入队时即被丢弃，因此长时间运行永远不会堆积没人会看到的行。

@@ -67,13 +67,13 @@ expect_lacks "$SEARCH_ACCEPT" -F "reverse-i-search:" "accepting with Enter did n
 if [ "$(count_msg_lines "$SEARCH_ACCEPT" "alpha bravo")" != "2" ]; then
 	fail "the accepted match did not stay in the composer as a draft"
 fi
-expect_has "$SEARCH_ACCEPT" -F "dummy_model_name ·" "the session footer did not return once the search closed"
+expect_has "$SEARCH_ACCEPT" -F "✻ dummy_model_name" "the session footer did not return once the search closed"
 expect_has "$SEARCH_NOMATCH" -F "no match" "a hopeless query does not show 'no match'"
 if [ "$(count_msg_lines "$SEARCH_NOMATCH" "alpha bravo")" != "2" ]; then
 	fail "the draft was not restored while the query has no match"
 fi
 expect_lacks "$SEARCH_CANCEL" -F "reverse-i-search:" "Esc did not close the search"
-expect_has "$SEARCH_CANCEL" -F "dummy_model_name ·" "the app quit on Esc instead of only closing the search"
+expect_has "$SEARCH_CANCEL" -F "✻ dummy_model_name" "the app quit on Esc instead of only closing the search"
 if [ "$(count_msg_lines "$SEARCH_CANCEL" "alpha bravo")" != "2" ]; then
 	fail "Esc-cancel did not keep the restored draft"
 fi

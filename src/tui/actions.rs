@@ -163,16 +163,33 @@ impl Session<'_> {
             // 在这里推入它，才会把它放到后端面前，后端会在下一个轮次
             // 边界取走它，并以
             // `StreamEvent::Steered` 回答。
-            Action::Steer(text) => self.conversation.steer.push(&text),
+            Action::Steer(entry) => self.conversation.steer.push(entry.id, &entry.text),
             // Alt+Up 越过空的后续队列，触达已交给运行中回合的消息：
             // 只有共享队列知道该回合是否已读取其中一条，所以由它回答。
             // 仍在等待 → 回到 composer。已读取 → 没有可编辑的内容；
             // 回退逻辑发现队列为空（这就是本分支运行的原因），
             // 于是什么也不做，这是诚实的结果。
             Action::ReclaimSteered => match self.conversation.steer.take_last() {
-                Some(text) => self.conversation.app.recall_steered(&text),
+                Some(entry) => self.conversation.app.recall_steered(&entry),
                 None => self.conversation.app.recall_last_queued(),
             },
+            // `/queue` 的逐条取消/召回：先按稳定 id 从共享队列移除；删不到
+            // 说明后端已经 `take` 走、模型读到了（docs/input/queue.md）。
+            Action::CancelSteer { id } => {
+                if self.conversation.steer.remove(id).is_some() {
+                    self.conversation.app.cancel_steer(id);
+                } else {
+                    self.conversation.app.steer_already_delivered();
+                }
+            }
+            Action::RecallSteer { id } => match self.conversation.steer.remove(id) {
+                Some(entry) => self.conversation.app.recall_steered(&entry),
+                None => self.conversation.app.steer_already_delivered(),
+            },
+            Action::ClearSteers => {
+                self.conversation.steer.clear();
+                self.conversation.app.clear_steers();
+            }
             // agent 会话视图内同样的拉回操作，作用于该
             // agent 自己的循环（docs/input/queue.md）。没有 `recall_last_queued`
             // 回退：按键分支已经尝试过该 agent 的后续队列，
@@ -214,6 +231,7 @@ impl Session<'_> {
             Action::ToggleContextDebug => self.toggle_context_debug()?,
             Action::ConfirmBacktrack => self.confirm_backtrack()?,
             Action::OpenResumePicker => self.open_resume_picker()?,
+            Action::SearchSessions(query) => self.search_sessions(&query)?,
             Action::CloseResumePicker => self.close_resume_picker()?,
             Action::ResumeSession(path) => self.resume_session(path)?,
             Action::ResolvePermission { request, decision } => {
@@ -339,6 +357,10 @@ impl Session<'_> {
             Action::Export(target) => self.export_conversation(target),
             Action::OpenHooksMenu => self.open_hooks_menu(),
             Action::OpenSkillsMenu => self.open_skills_menu(),
+            Action::OpenQueueMenu => {
+                // 纯粹的打开已经发生；after_key 会调度帧
+                // （docs/input/queue.md）。
+            }
             Action::CloseSkillsMenu => {
                 // Esc/Ctrl+C 关闭了菜单：没有需要回收的内容；该区域
                 // 会在下一次绘制时折叠回 composer。
@@ -767,14 +789,20 @@ impl Session<'_> {
     /// 只按新尺寸重绘（重排会写入备用屏幕）。
     fn on_resize(&mut self, width: u16, height: u16) -> std::io::Result<()> {
         let size_changed = self.screen.resized(width, height);
-        if size_changed && self.conversation.app.nav.view == View::Conversation {
+        // 只有宽度改变才需要重排。换行只由宽度决定，所以高度变化（切到一个
+        // 行数不同的标签页、拖动窗口底边、tab 栏出现又消失都会发生）不需要
+        // 清屏重排：把 scrollback 里已提交的行留在原处，就地重绘 live region
+        // 即可。内联模式下清屏重排是 `3J` + 整段重印，读的人会丢位置——这
+        // 正是"切回终端时屏幕一跳"的来源。
+        let reflow_needed = self.screen.width_changed() || self.screen.is_full();
+        if size_changed && reflow_needed && self.conversation.app.nav.view == View::Conversation {
             self.view.full_tab_press = None;
             // 打开的权限提示下方发生 resize 时，会随这次
             // purge 重新安置；重排自身会记录它（`term.take_modal_scrolled`），
             // 因此提示关闭时也会 purge 重建，而不是让框体搁浅
             // （docs/state/permissions.md）。
             self.repaint_active_view()?;
-        } else if size_changed {
+        } else if size_changed && reflow_needed {
             // 在 overlay 下内联视图无法重排（那会写入
             // 备用屏幕）——记住在返回时执行 purge 重建，而不是
             // 通常的原地覆盖。overlay 下方打开的提示会由

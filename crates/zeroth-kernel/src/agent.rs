@@ -392,6 +392,313 @@ pub struct ParallelTools<'a> {
     pub workers: usize,
 }
 
+/// transcript 上"行动检查"提示的标题（`docs/architecture/unfinished-replies.md`）。
+const ACTION_CHECK_LABEL: &str = "Action check";
+/// transcript 上"承诺了却没动手"续写的标题。
+const STALLED_LABEL: &str = "No action yet";
+/// 模型承诺动手、却没有调用任何 `edit`/`write` 就结束回合时，它读到的话。
+/// 标记为 `[system]`，与派生上下文标记应用通知的方式一致。
+const STALLED_NOTE: &str = "[system] Your last message ended the turn without an `edit` or \
+     `write`, after the user asked for a change. If the work is not done, call `edit` or `write` \
+     now; if it is done, state what changed. Do not promise future work.";
+
+/// 主对话的主动行为守卫。只读不动作、承诺后结束，是模型在长上下文里最常见的
+/// 两种停滞；确定性的一条提示比提示词里的又一条规则更能把它们打断。
+///
+/// 只在 [`run_agent_parallel`]（主对话后端）启用；subagent 走 [`run_agent`]，
+/// 它的 explore 类报告本来就不该被逼着改文件，compact 的摘要回合同理。
+///
+/// 用户中途插话优先：每条 steer 会覆盖 [`last_request`](Self::last_request)
+/// 并重置只读预算；在"承诺后结束"的守卫要追加合成提示之前，先投递排队的用户
+/// 消息——用户的话比守卫的提示更该被读到，而且它通常已经说明下一步。
+#[derive(Debug, Clone, Default)]
+pub struct ActionGuard {
+    enabled: bool,
+    /// 最近一条用户请求：回合开始时是 prompt，之后每条 steer 覆盖它。
+    last_request: String,
+    /// 本回合是否真的调用过 `edit`/`write`。一旦为真，所有推动都停止。
+    changed: bool,
+    /// 本回合调用过多少次 `read`/`grep`/`glob`。
+    explore_calls: usize,
+    /// 本回合有多少个工具轮次没有包含 `edit`/`write`（含 bash 轮）。
+    no_edit_rounds: usize,
+    /// 已经发过哪一档行动检查（0/6/12），避免每轮重复。
+    last_note_at: usize,
+    /// 本回合已经追加过多少次"承诺后结束"的续写。
+    stalled_continuations: usize,
+}
+
+impl ActionGuard {
+    /// 关闭的守卫：subagent、compact 和不需要猜意图的嵌入器。
+    #[must_use]
+    pub fn off() -> Self {
+        Self::default()
+    }
+
+    /// 主对话的守卫；`prompt` 是用户这一回合的原始请求。
+    #[must_use]
+    pub fn new(prompt: &str) -> Self {
+        Self {
+            enabled: true,
+            last_request: prompt.to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// 用户真的说话了（prompt 或 steer）：后续判断以这条为准，只读预算重来。
+    fn on_user_input(&mut self, text: &str) {
+        self.last_request = text.to_string();
+        self.explore_calls = 0;
+        self.no_edit_rounds = 0;
+        self.last_note_at = 0;
+        self.stalled_continuations = 0;
+    }
+
+    /// 记一轮工具调用。`allowed` 是本轮真正获准运行的调用（已达上限而没跑的
+    /// 不在此列）。
+    fn record_round(&mut self, calls: &[ToolCallRequest]) {
+        if !self.enabled {
+            return;
+        }
+        let mut edited = false;
+        for call in calls {
+            match call.name.to_ascii_lowercase().as_str() {
+                "edit" | "write" => edited = true,
+                "read" | "grep" | "glob" => self.explore_calls += 1,
+                _ => {}
+            }
+        }
+        if edited {
+            self.changed = true;
+            self.no_edit_rounds = 0;
+        } else {
+            self.no_edit_rounds += 1;
+        }
+    }
+
+    /// 该发一条行动检查了吗？在 6 与 12 两个阈值各发一次；已经改过文件就不发。
+    fn note_due(&mut self) -> Option<usize> {
+        if !self.enabled || self.changed {
+            return None;
+        }
+        let threshold = if self.explore_calls >= 16 || self.no_edit_rounds >= 12 {
+            12
+        } else if self.explore_calls >= 8 || self.no_edit_rounds >= 6 {
+            6
+        } else {
+            0
+        };
+        (threshold > self.last_note_at).then(|| {
+            self.last_note_at = threshold;
+            threshold
+        })
+    }
+
+    /// 这次"完成"是不是一次没有动作的停滞？用户要的是修改、回合里没有任何
+    /// `edit`/`write`，而且模型要么明确承诺了动作，要么在多次只读之后用一句
+    /// 很短的话收尾。带问号的回答是在等用户，不算停滞。
+    fn completion_stalls(&self, text: &str) -> bool {
+        if !self.enabled || self.changed {
+            return false;
+        }
+        if text.contains('?') || text.contains('？') {
+            return false;
+        }
+        if !looks_like_change_request(&self.last_request) {
+            return false;
+        }
+        promised_action(text)
+            || ((self.explore_calls >= 6 || self.no_edit_rounds >= 4)
+                && text.chars().count() <= 240)
+    }
+}
+
+/// 行动检查的用户消息正文。
+fn action_check_note(guard: &ActionGuard) -> String {
+    format!(
+        "[system] You have made {} read-only calls across {} tool rounds this turn without \
+         changing a file. If the task needs a change, make the first edit now with `edit` or \
+         `write`; if it is informational, answer it. Never end a turn with a promise to act.",
+        guard.explore_calls, guard.no_edit_rounds
+    )
+}
+
+/// 模型是否正在说"我接下来要动手"（而不是在报告已经做完的事）。
+///
+/// 只是启发式：谓词只在"本回合没有 edit/write"的前提下使用，且用来给模型
+/// 一次明确的续写机会，不会凭它判定任务失败。中英文各一组标记 + 动作词。
+fn promised_action(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    const EN_MARKERS: [&str; 9] = [
+        "i'll",
+        "i will",
+        "let me",
+        "i'm going to",
+        "i am going to",
+        "now i",
+        "next i",
+        "then i",
+        "first i",
+    ];
+    const EN_ACTIONS: [&str; 15] = [
+        "fix",
+        "edit",
+        "change",
+        "update",
+        "implement",
+        "patch",
+        "write",
+        "add",
+        "remove",
+        "apply",
+        "refactor",
+        "run",
+        "test",
+        "continue",
+        "start",
+    ];
+    const ZH_MARKERS: [&str; 11] = [
+        "这就",
+        "现在",
+        "马上",
+        "接下来",
+        "直接",
+        "开始",
+        "动手",
+        "在改",
+        "来改",
+        "去改",
+        "落代码",
+    ];
+    const ZH_ACTIONS: [&str; 10] = [
+        "改", "修", "写", "实现", "加", "删", "更新", "调整", "处理", "动手",
+    ];
+    (EN_MARKERS.iter().any(|marker| lower.contains(marker))
+        && EN_ACTIONS.iter().any(|action| lower.contains(action)))
+        || (ZH_MARKERS.iter().any(|marker| text.contains(marker))
+            && ZH_ACTIONS.iter().any(|action| text.contains(action)))
+}
+
+/// 用户这条请求像是在要一次修改吗？用于判断"没动手"是不是真的停滞；信息性
+/// 问题（"为什么…"、"trace … without modifying"）与明确的否定（"先别改，
+/// 解释一下"）都不该被推动去改文件。
+fn looks_like_change_request(text: &str) -> bool {
+    const ZH_NEGATIONS: [&str; 14] = [
+        "别改",
+        "不要改",
+        "不用改",
+        "先别",
+        "别动",
+        "不要动",
+        "先不要",
+        "无需",
+        "先不",
+        "不改",
+        "别修",
+        "不要修",
+        "不用修",
+        "别动代码",
+    ];
+    if ZH_NEGATIONS.iter().any(|negation| text.contains(negation)) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    const EN_NEGATIONS: [&str; 10] = [
+        "don't change",
+        "do not change",
+        "don't fix",
+        "do not fix",
+        "don't edit",
+        "do not edit",
+        "without changing",
+        "without modifying",
+        "no need to change",
+        "not to change",
+    ];
+    if EN_NEGATIONS.iter().any(|negation| lower.contains(negation)) {
+        return false;
+    }
+    const EN: [&str; 18] = [
+        "fix",
+        "implement",
+        "refactor",
+        "update",
+        "change",
+        "add",
+        "remove",
+        "delete",
+        "rename",
+        "create",
+        "write",
+        "build",
+        "patch",
+        "debug",
+        "optimize",
+        "optimise",
+        "improve",
+        "enhance",
+    ];
+    if EN.iter().any(|word| contains_word(&lower, word)) {
+        return true;
+    }
+    const ZH: [&str; 18] = [
+        "修", "改", "实现", "添加", "增加", "删除", "移除", "优化", "增强", "重构", "处理", "调整",
+        "更新", "创建", "写", "补上", "加上", "去掉",
+    ];
+    ZH.iter().any(|word| text.contains(word))
+}
+
+/// ASCII 词的边界匹配：`add` 不该命中 `address`，`fix` 不该命中 `prefix`。
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    haystack.match_indices(needle).any(|(start, _)| {
+        let before = haystack[..start].chars().next_back();
+        let after = haystack[start + needle.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// 本轮边界投递的内容；`last_user` 是最后一条真正的用户消息（通知不算）。
+#[derive(Default)]
+struct Delivered {
+    any: bool,
+    last_user: Option<String>,
+}
+
+/// 把 `pending_inputs` 里的内容折进上下文，返回是否投递了东西。通知在前、
+/// 用户消息在后——用户刚说的话必须是模型最后读到的
+/// （`docs/input/queue.md`）。
+fn deliver_pending(
+    pending_inputs: &mut impl FnMut() -> Vec<PendingInput>,
+    messages: &mut Vec<ChatMessage>,
+    tx: &UnboundedSender<StreamEvent>,
+) -> Delivered {
+    let (notices, steered): (Vec<_>, Vec<_>) = pending_inputs()
+        .into_iter()
+        .partition(|input| matches!(input, PendingInput::Notice { .. }));
+    let mut delivered = Delivered::default();
+    for input in notices.into_iter().chain(steered) {
+        delivered.any = true;
+        match input {
+            // 被保留的 notice cell 也落在这里，即模型读到它的地方——
+            // 而不是 TUI 最先到达的某个工具边界
+            // （docs/tools/background.md）。
+            PendingInput::Notice { seq, text } => {
+                let _ = tx.send(StreamEvent::NoticeDelivered { seq });
+                messages.push(ChatMessage::user(&text));
+            }
+            // 用户输入框上方排队的行会在模型真正拿到文本的那一刻
+            // 变成真正的气泡（docs/input/queue.md）。
+            PendingInput::User(text) => {
+                let _ = tx.send(StreamEvent::Steered { text: text.clone() });
+                messages.push(ChatMessage::user(&text));
+                delivered.last_user = Some(text);
+            }
+        }
+    }
+    delivered
+}
+
 /// 驱动一个 agentic 回合直至完成，发送终止性的 `StreamDone` /
 /// `Error`（取消时什么也不发）以及每个工具的 `ToolStart`/`ToolEnd`
 /// 事件。对 `round`（一次流式请求）、`execute`（运行一个工具）和
@@ -476,6 +783,7 @@ pub fn run_agent(
         approve,
         hooks,
         session_command,
+        ActionGuard::off(),
         None,
     );
 }
@@ -499,6 +807,7 @@ pub fn run_agent_parallel(
     approve: impl FnMut(&ToolCallRequest, bool) -> Approval,
     hooks: &dyn HookSink,
     session_command: &dyn Fn(&str) -> Option<String>,
+    guard: ActionGuard,
     tools: ParallelTools<'_>,
 ) {
     run_agent_inner(
@@ -513,6 +822,7 @@ pub fn run_agent_parallel(
         approve,
         hooks,
         session_command,
+        guard,
         Some(tools),
     );
 }
@@ -530,6 +840,7 @@ fn run_agent_inner(
     mut approve: impl FnMut(&ToolCallRequest, bool) -> Approval,
     hooks: &dyn HookSink,
     session_command: &dyn Fn(&str) -> Option<String>,
+    mut guard: ActionGuard,
     parallel: Option<ParallelTools<'_>>,
 ) {
     let mut used_calls = 0usize;
@@ -548,25 +859,11 @@ fn run_agent_inner(
         // 通知在前，用户自己的消息在后：完成 note 是一条*结果*，
         // 属于它紧随的工具结果，而用户刚说的内容是
         // 对话中最新的东西，必须是模型最后读到的。
-        let (notices, steered): (Vec<_>, Vec<_>) = pending_inputs()
-            .into_iter()
-            .partition(|input| matches!(input, PendingInput::Notice { .. }));
-        for input in notices.into_iter().chain(steered) {
-            match input {
-                // 被保留的 notice cell 也落在这里，即模型读到它的地方——
-                // 而不是 TUI 最先到达的某个工具边界
-                // （docs/tools/background.md）。
-                PendingInput::Notice { seq, text } => {
-                    let _ = tx.send(StreamEvent::NoticeDelivered { seq });
-                    messages.push(ChatMessage::user(&text));
-                }
-                // 用户输入框上方排队的行会在模型真正拿到文本的那一刻
-                // 变成真正的气泡（docs/input/queue.md）。
-                PendingInput::User(text) => {
-                    let _ = tx.send(StreamEvent::Steered { text: text.clone() });
-                    messages.push(ChatMessage::user(&text));
-                }
-            }
+        let delivered = deliver_pending(&mut pending_inputs, messages, tx);
+        if let Some(text) = delivered.last_user {
+            // 用户插话就是一条新指令：只读预算从这里重新算，免得守卫拿
+            // 插话之前的探索次数去催模型。
+            guard.on_user_input(&text);
         }
         let outcome = if let Some(pruned) = prune_old_tool_results(messages) {
             round(&pruned)
@@ -664,6 +961,51 @@ fn run_agent_inner(
                         continue;
                     }
                     send_hook_report(tx, verdict.report);
+                }
+                // Esc / Ctrl+Enter 落在这一轮结束时：回合静默停止，不追加
+                // 任何守卫提示，也不把排队的转向消息塞进一个已经取消的回合
+                // ——它们留给边界的回收路径（docs/input/queue.md）。
+                if cancel.is_cancelled() {
+                    return;
+                }
+                // 主对话的行为守卫（subagent/compact 关闭）：用户要的是修改，
+                // 本回合却没有任何 edit/write，而模型在承诺动手（或多次只读后
+                // 用一句很短的话收尾）——再给它一轮，并把"承诺后结束"挑明。
+                if guard.completion_stalls(&text) {
+                    // 先把这条回答放进上下文：无论随后是用户的消息接手，还是
+                    // 我们追问，模型都该看到自己刚说过什么。
+                    let mut assistant = ChatMessage::new("assistant", &text);
+                    assistant.provider_reasoning = provider_reasoning;
+                    messages.push(assistant);
+                    // 取消可能在推送之后才落地：这时直接返回，排队的转向
+                    // 消息仍由边界回收。
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    // 用户在最后一轮流式期间插进来的话优先于合成提示：投递
+                    // 它、让下一轮回答它，而不是拿守卫的话盖过去
+                    // （docs/input/queue.md）。
+                    let delivered = deliver_pending(&mut pending_inputs, messages, tx);
+                    if delivered.any {
+                        if let Some(text) = delivered.last_user {
+                            guard.on_user_input(&text);
+                        }
+                        continue;
+                    }
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    if guard.stalled_continuations == 0 {
+                        guard.stalled_continuations += 1;
+                        let _ = tx.send(StreamEvent::HookNote {
+                            label: STALLED_LABEL.to_string(),
+                            text: STALLED_NOTE.to_string(),
+                            report: None,
+                        });
+                        messages.push(ChatMessage::user(STALLED_NOTE));
+                        continue;
+                    }
+                    // 已经追问过一次；这次让回合结束，用户可以用消息再推。
                 }
                 let _ = tx.send(StreamEvent::StreamDone);
                 return;
@@ -1202,6 +1544,29 @@ fn run_agent_inner(
                     let _ = tx.send(StreamEvent::Error(message));
                     return;
                 }
+                // 行动检查：连续多个工具轮都没有 edit/write 时，给模型一条
+                // 独立的 [system] 提示——不是接在巨大工具输出的尾巴上。
+                if !cancel.is_cancelled() {
+                    guard.record_round(allowed);
+                    // 用户可能在工具运行期间又敲了一条：在行动检查之前把它
+                    // 投递进来。新指令重新开始只读预算，所以这条检查不会
+                    // 拿着插话之前的探索次数去催改。
+                    if guard.enabled {
+                        let delivered = deliver_pending(&mut pending_inputs, messages, tx);
+                        if let Some(text) = delivered.last_user {
+                            guard.on_user_input(&text);
+                        }
+                    }
+                    if !cancel.is_cancelled() && guard.note_due().is_some() {
+                        let note = action_check_note(&guard);
+                        let _ = tx.send(StreamEvent::HookNote {
+                            label: ACTION_CHECK_LABEL.to_string(),
+                            text: note.clone(),
+                            report: None,
+                        });
+                        messages.push(ChatMessage::user(&note));
+                    }
+                }
             }
         }
     }
@@ -1606,15 +1971,19 @@ fn tool_start_event(
 const KEEP_RECENT_TOOL_ROUNDS: usize = 5;
 /// 再往前这么多轮仍保留头尾：它们是"刚才的工作"，细节还有用。
 const NEAR_TOOL_ROUNDS: usize = 20;
-/// 所有工具输出总字节数超过该预算时，才启动早期工具结果折叠。
+/// 所有工具输出**与工具参数**的总字节数超过该预算时，才启动早期折叠。
 ///
 /// 为什么按**体积**而不是按轮数：每次请求都要把整份上下文发上去，`cached`
 /// 只省模型侧的 prefill，**不省上传**。一次 2.8 MB 的请求在 2 Mbit/s 的上行上
 /// 就是 11 秒的"没有反应"——用户量到的 10 秒正是这个，不是 provider 慢
 /// （同一会话的用量记录里 99% 的输入命中缓存）。折叠把最老的输出降到几百字节，
 /// 上传量落到几百 KB。
+///
+/// 参数也必须计入：`write`/`edit` 的整份文件内容、bash heredoc 都存在
+/// assistant 消息的 `tool_calls[].arguments` 里，它们和结果一样每轮重发。
+/// 只看结果时，"结果很小、参数很大"的会话永远不会触发折叠。
 const TOTAL_TOOL_BYTES_BUDGET: usize = 48 * 1024;
-/// 折叠早期工具结果时保留的头部字节数（近层）。
+/// 折叠早期工具结果与参数时保留的头部字节数（近层）。
 const NEAR_TOOL_HEAD_BYTES: usize = 512;
 /// 折叠早期工具结果时保留的尾部字节数（近层）。
 const NEAR_TOOL_TAIL_BYTES: usize = 256;
@@ -1622,21 +1991,40 @@ const NEAR_TOOL_TAIL_BYTES: usize = 256;
 const FAR_TOOL_HEAD_BYTES: usize = 160;
 /// 更老的层不留尾巴——尾巴属于"刚才"。
 const FAR_TOOL_TAIL_BYTES: usize = 0;
+/// 折叠工具参数时，短于该长度的字符串原样保留：路径、命令名这些不占体积，
+/// 改掉只会让模型更难把调用和结果对上。
+const ARGUMENT_FOLD_MIN_BYTES: usize = 256;
 
-/// 对早期轮次中体积过大的工具输出做头尾折叠，仅用于本次请求视图，
-/// 不修改持久化与回放用的原始 `messages`。
+/// 对早期轮次中体积过大的工具输出、工具参数与 Chat 推理做折叠，仅用于本次
+/// 请求视图，不修改持久化与回放用的原始 `messages`。
 ///
 /// 分层按**距末尾的轮数**取样，而不是按体积挑：折叠集合必须随上下文增长单调
 /// 扩张，否则同一个老条目有时折叠、有时不折叠，前缀缓存每次都要重算
 /// （`docs/providers/prompt-caching.md`）。最近 [`KEEP_RECENT_TOOL_ROUNDS`] 轮原样；
 /// 再往前到 [`NEAR_TOOL_ROUNDS`] 轮留头尾；更老的只留开头。
+///
+/// 参数折叠会保持 JSON 合法（只折其中的长字符串值），因为 Anthropic 的
+/// `tool_use.input` 直接解析它；非法 JSON 会静默退化成 `{}`。推理只清 Chat 的
+/// `Text`/`Details`：Anthropic 的签名块与 Responses 的加密条目必须原样回放，
+/// 丢掉会断掉签名链。
 fn prune_old_tool_results(messages: &[ChatMessage]) -> Option<Vec<ChatMessage>> {
     let total_tool_bytes: usize = messages
         .iter()
-        .filter(|m| m.role == "tool")
-        .filter_map(|m| match &m.content {
-            zeroth_providers::wire::MessageContent::Text(t) => Some(t.len()),
-            _ => None,
+        .map(|message| {
+            let output = if message.role == "tool" {
+                match &message.content {
+                    zeroth_providers::wire::MessageContent::Text(text) => text.len(),
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            let arguments: usize = message
+                .tool_calls
+                .iter()
+                .map(|call| call.function.arguments.as_str().len())
+                .sum();
+            output.saturating_add(arguments)
         })
         .sum();
     if total_tool_bytes <= TOTAL_TOOL_BYTES_BUDGET {
@@ -1656,29 +2044,104 @@ fn prune_old_tool_results(messages: &[ChatMessage]) -> Option<Vec<ChatMessage>> 
     let keep_cutoff = round_starts[rounds - KEEP_RECENT_TOOL_ROUNDS];
     let mut cloned: Option<Vec<ChatMessage>> = None;
     for (idx, msg) in messages[..keep_cutoff].iter().enumerate() {
-        if msg.role != "tool" {
-            continue;
-        }
-        let zeroth_providers::wire::MessageContent::Text(text) = &msg.content else {
-            continue;
-        };
         let (head, tail) = if idx < near_cutoff {
             (FAR_TOOL_HEAD_BYTES, FAR_TOOL_TAIL_BYTES)
         } else {
             (NEAR_TOOL_HEAD_BYTES, NEAR_TOOL_TAIL_BYTES)
         };
-        let folded = fold_tool_text(text, head, tail);
-        if folded.len() >= text.len() {
+        if msg.role == "tool" {
+            let zeroth_providers::wire::MessageContent::Text(text) = &msg.content else {
+                continue;
+            };
+            let folded = fold_tool_text(text, head, tail);
+            if folded.len() >= text.len() {
+                continue;
+            }
+            let list = cloned.get_or_insert_with(|| messages.to_vec());
+            list[idx].content = zeroth_providers::wire::MessageContent::Text(folded);
             continue;
         }
-        let list = cloned.get_or_insert_with(|| messages.to_vec());
-        list[idx].content = zeroth_providers::wire::MessageContent::Text(folded);
+        // 工具参数：只折 JSON 里的长字符串值，保留对象结构与短字段。
+        for (call_index, call) in msg.tool_calls.iter().enumerate() {
+            let arguments = call.function.arguments.as_str();
+            // 绝大多数调用是路径与小命令：连解析都省掉，折叠只处理大参数。
+            if arguments.len() < ARGUMENT_FOLD_MIN_BYTES {
+                continue;
+            }
+            let Some(folded) = fold_tool_arguments(arguments, head, tail) else {
+                continue;
+            };
+            let list = cloned.get_or_insert_with(|| messages.to_vec());
+            list[idx].tool_calls[call_index].function.arguments = folded.into();
+        }
+        // 同一回合内回放的 Chat 推理：老的清掉；必须回放的块保留。
+        if msg.provider_reasoning.as_ref().is_some_and(|reasoning| {
+            matches!(
+                reasoning.replay,
+                ReasoningReplay::Text(_) | ReasoningReplay::Details(..)
+            )
+        }) {
+            let list = cloned.get_or_insert_with(|| messages.to_vec());
+            list[idx].provider_reasoning = None;
+        }
     }
     cloned
 }
 
 /// 按 UTF-8 字符边界截取工具文本的头尾，并在中间标明省略字节数。
 fn fold_tool_text(text: &str, head_bytes: usize, tail_bytes: usize) -> String {
+    fold_text(text, head_bytes, tail_bytes, "earlier tool output")
+}
+
+/// 折叠工具参数里的长字符串值，保留对象结构与短字段。
+///
+/// 参数是 JSON 文本（`write`/`edit` 的整份内容、bash heredoc 都在这里），
+/// Anthropic 的 `tool_use.input` 会直接解析它，所以折叠必须保持合法 JSON：
+/// 只折其中的长字符串，路径、命令名等短字段原样留着。
+fn fold_tool_arguments(arguments: &str, head_bytes: usize, tail_bytes: usize) -> Option<String> {
+    let mut value: serde_json::Value = serde_json::from_str(arguments).ok()?;
+    if !fold_json_strings(&mut value, head_bytes, tail_bytes) {
+        return None;
+    }
+    let folded = serde_json::to_string(&value).ok()?;
+    (folded.len() < arguments.len()).then_some(folded)
+}
+
+/// 递归折叠 JSON 里的长字符串；返回是否真的折了。
+fn fold_json_strings(value: &mut serde_json::Value, head_bytes: usize, tail_bytes: usize) -> bool {
+    match value {
+        serde_json::Value::String(text) => {
+            if text.len() < ARGUMENT_FOLD_MIN_BYTES {
+                return false;
+            }
+            let folded = fold_text(text, head_bytes, tail_bytes, "earlier tool arguments");
+            if folded.len() >= text.len() {
+                return false;
+            }
+            *text = folded;
+            true
+        }
+        serde_json::Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                // 每一项都要访问（后面的长字符串也要折），不能用 `any` 的短路。
+                changed |= fold_json_strings(item, head_bytes, tail_bytes);
+            }
+            changed
+        }
+        serde_json::Value::Object(map) => {
+            let mut changed = false;
+            for item in map.values_mut() {
+                changed |= fold_json_strings(item, head_bytes, tail_bytes);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// 按 UTF-8 字符边界截取 `text` 的头尾，并在中间标明省略的字节数与来源。
+fn fold_text(text: &str, head_bytes: usize, tail_bytes: usize, what: &str) -> String {
     let mut head_end = head_bytes.min(text.len());
     while head_end > 0 && !text.is_char_boundary(head_end) {
         head_end -= 1;
@@ -1692,7 +2155,7 @@ fn fold_tool_text(text: &str, head_bytes: usize, tail_bytes: usize) -> String {
     }
     let omitted = tail_start - head_end;
     format!(
-        "{}\n... [omitted {omitted} bytes from earlier tool output] ...\n{}",
+        "{}\n... [omitted {omitted} bytes from {what}] ...\n{}",
         &text[..head_end],
         &text[tail_start..]
     )

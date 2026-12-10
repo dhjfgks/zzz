@@ -274,6 +274,15 @@ impl LlmBackend {
         self
     }
 
+    /// 每次真实请求发出前回调其精确的请求体字节数 —— 边界层的
+    /// `ZEROTH_TIMING` 探针（`docs/providers/request-size.md`）。库本身不写
+    /// 日志；测试与嵌入器不调用它就保持零开销。
+    #[must_use]
+    pub fn with_request_observer(mut self, observer: impl Fn(u64) + Send + Sync + 'static) -> Self {
+        self.client = self.client.with_request_observer(observer);
+        self
+    }
+
     /// 附加 subagent **定义** —— `agents/*.md` 类型
     /// （`docs/agents/subagents.md`）。与 [`with_agents`](Self::with_agents)
     /// 不同，它自身不启用任何东西：它是启动时解析 `subagent_type` 所依据的
@@ -992,6 +1001,13 @@ impl ReplySource for LlmBackend {
                     .map_or(4, |cores| cores.get())
                     .clamp(2, 8),
             };
+            // 行为守卫只属于主对话：compact 的摘要回合与 subagent 不该被
+            // 猜着去改文件（docs/architecture/unfinished-replies.md）。
+            let guard = if compact {
+                agent::ActionGuard::off()
+            } else {
+                agent::ActionGuard::new(&prompt)
+            };
             agent::run_agent_parallel(
                 &tx,
                 &cancel,
@@ -1160,7 +1176,12 @@ impl ReplySource for LlmBackend {
                             text: note.context,
                         })
                         .collect();
-                    pending.extend(steer.take().into_iter().map(agent::PendingInput::User));
+                    pending.extend(
+                        steer
+                            .take()
+                            .into_iter()
+                            .map(|entry| agent::PendingInput::User(entry.text)),
+                    );
                     pending
                 },
                 |calls| {
@@ -1251,6 +1272,7 @@ impl ReplySource for LlmBackend {
                                 .and_then(|registry| registry.description(id))
                         })
                 },
+                guard,
                 parallel_tools,
             );
         })

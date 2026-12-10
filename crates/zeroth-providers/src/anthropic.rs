@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::reasoning::ThinkingMode;
 use super::{CacheControl, ChatMessage, ContentPart, MessageContent};
-use crate::config::ModelConfig;
+use crate::config::{AuthScheme, ModelConfig};
 use crate::openai::Delta;
 use crate::wire::{AnthropicThinkingBlock, ProviderReasoning, ReasoningReplay, ToolCallSpec};
 use zeroth_model::events::{TokenUsage, ToolCallFragment};
@@ -918,6 +918,142 @@ impl super::body::BodySource for RequestSource {
         super::body::write_json_streaming(out, &body)
     }
 }
+// ---------------------------------------------------------------------------
+// 线格式注册与流解析
+// ---------------------------------------------------------------------------
+
+/// Anthropic Messages wire 的零尺寸注册实现。
+pub(crate) struct AnthropicWire;
+
+impl crate::wires::Wire for AnthropicWire {
+    fn path(&self) -> &'static str {
+        "/messages"
+    }
+
+    fn body(
+        &self,
+        cfg: &ModelConfig,
+        tools: &[Value],
+        messages: Vec<ChatMessage>,
+    ) -> crate::Result<(crate::body::BodyReader, u64)> {
+        crate::body::streamed_request(RequestSource::new(cfg.clone(), tools.to_vec(), messages))
+    }
+
+    fn replay(
+        &self,
+        cfg: &ModelConfig,
+        outcome: &mut crate::openai::StreamOutcome,
+    ) -> Option<crate::wire::ProviderReasoning> {
+        use crate::wire::{
+            AnthropicThinkingBlock, ProviderReasoning, ReasoningReplay, ReasoningRoute,
+            ReasoningRouteKey,
+        };
+        let stored = outcome.anthropic_thinking.take()?;
+        let useful: Vec<AnthropicThinkingBlock> = stored
+            .into_iter()
+            .filter(|block| match block {
+                AnthropicThinkingBlock::Thinking { signature, .. } => !signature.is_empty(),
+                AnthropicThinkingBlock::Redacted { data } => !data.is_empty(),
+            })
+            .collect();
+        if useful.is_empty() {
+            return None;
+        }
+        Some(ProviderReasoning {
+            route: ReasoningRoute::Anthropic(ReasoningRouteKey::for_config(cfg)),
+            replay: ReasoningReplay::AnthropicBlocks(useful.into()),
+        })
+    }
+
+    fn drain(
+        &self,
+        rx: &std::sync::mpsc::Receiver<crate::Result<Vec<u8>>>,
+        cancel: &zeroth_model::cancel::CancelToken,
+        on_delta: &mut dyn FnMut(crate::openai::Delta),
+    ) -> crate::Result<crate::openai::StreamOutcome> {
+        drain_anthropic(rx, cancel, on_delta)
+    }
+
+    fn key_header(&self) -> Option<&'static str> {
+        Some("x-api-key")
+    }
+
+    fn models_url(&self, base: &str) -> String {
+        // Anthropic 默认每页 **20** 个，会静默截断目录；1000 是接口上限。
+        format!("{}/models?limit=1000", base.trim_end_matches('/'))
+    }
+
+    fn explain(
+        &self,
+        cfg: &ModelConfig,
+        base: &str,
+        error: crate::wire::LlmError,
+    ) -> crate::wire::LlmError {
+        // 粘贴的 Anthropic key 会遇到同一类拒绝，只是少了登录专属的那些；
+        // advice 模块按状态码和 code 区分，一个模块服务两种场景。
+        if cfg.auth == AuthScheme::ApiKey
+            && let crate::wire::LlmError::Api { status, body } = &error
+            && let Some(advice) = crate::advice::anthropic_advice(*status, body)
+        {
+            return crate::wire::LlmError::Api {
+                status: *status,
+                body: advice,
+            };
+        }
+        crate::wires::generic_explain(cfg, base, error)
+    }
+}
+
+/// 消费一条 **Anthropic** Messages 流。分帧与取消节奏和其他 drain 相同；
+/// 把一帧折叠成一圈是 [`MessageAccumulator`] 的职责，与字节循环分开，
+/// 好让它像纯的逐帧解析器一样可测。
+pub(crate) fn drain_anthropic(
+    rx: &std::sync::mpsc::Receiver<crate::Result<Vec<u8>>>,
+    cancel: &zeroth_model::cancel::CancelToken,
+    mut on_delta: impl FnMut(crate::openai::Delta),
+) -> crate::Result<crate::openai::StreamOutcome> {
+    use crate::openai::{SseStep, in_band_failure, pump_lines, sse_data};
+
+    let mut acc = MessageAccumulator::default();
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    pump_lines(rx, cancel, &mut |line: &[u8]| {
+        let Ok(frame) = std::str::from_utf8(line) else {
+            return SseStep::Continue;
+        };
+        // `event:` 行和载荷里的 `type` 说的是同一件事，所以只读 `data` ——
+        // 少一个两边可能不一致的地方。
+        let Some(data) = sse_data(frame) else {
+            return SseStep::Continue;
+        };
+        match acc.on_frame(data) {
+            Step::Delta(delta) => {
+                text.push_str(&delta.response);
+                reasoning.push_str(&delta.reasoning);
+                on_delta(delta);
+                SseStep::Continue
+            }
+            Step::Continue => SseStep::Continue,
+            Step::Done => SseStep::Done,
+            Step::Failed(message) => in_band_failure(message),
+        }
+    })?;
+    let thinking = acc.thinking_blocks().to_vec();
+    let (tool_calls, finish_reason, usage) = acc.finish();
+    let mut outcome = crate::openai::StreamOutcome {
+        text: crate::thinking::ChatStreamResult {
+            response: text,
+            reasoning,
+        },
+        tool_calls,
+        finish_reason,
+        usage,
+        ..crate::openai::StreamOutcome::default()
+    };
+    outcome.anthropic_thinking = (!thinking.is_empty()).then_some(thinking);
+    Ok(outcome)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

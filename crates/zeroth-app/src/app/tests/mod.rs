@@ -31,6 +31,7 @@ mod looping;
 mod model_picker;
 mod permission;
 mod queue;
+mod queue_menu;
 mod reasoning;
 mod resume;
 mod secrets;

@@ -318,10 +318,14 @@ wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close the reopene
 # prompt, project doc, listings) each take one visible cell from free space;
 # previously the conversation paid for all of them and ended up cells short.
 submit "$SESS144" "a long answer please"
-wait_summaries 30 "$SESS144" 3 -S -2000 >/dev/null || fail "the long answer from the stub never settled"
+if ! long_shot="$(wait_summaries 45 "$SESS144" 3 -S -2000)"; then
+	note "summary rows after the long answer: $(printf '%s\n' "$long_shot" | grep -cE "^$SUMMARY_RE")"
+	dump "the pane when the long answer timed out" "$(printf '%s\n' "$long_shot" | tail -50)"
+	fail "the long answer from the stub never settled"
+fi
 
 submit "$SESS144" "/context"
-long_page="$(wait_pane 5 "$SESS144" -F "Since launch")" || fail "/context did not reopen after the long answer"
+long_page="$(wait_pane 5 "$SESS144" -F "Context usage")" || fail "/context did not reopen after the long answer"
 dump "the page after a long answer" "$long_page"
 msg_tokens="$(legend_tokens "$long_page" "Messages")"
 want_cells="$(awk -v t="$msg_tokens" 'BEGIN {

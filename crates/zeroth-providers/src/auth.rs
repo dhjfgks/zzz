@@ -11,7 +11,7 @@
 //! See `docs/providers/llm.md` and `docs/providers/local-models.md`.
 
 use super::Result;
-use crate::config::{AuthScheme, ModelConfig, WireApi};
+use crate::config::{AuthScheme, ModelConfig};
 
 /// How one request authenticates itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,17 +68,16 @@ impl RequestAuth {
 pub fn request_auth(cfg: &ModelConfig) -> Result<RequestAuth> {
     crate::keystore::ensure_connection_enabled(&cfg.provider_id)?;
     Ok(match cfg.auth {
-        // The Messages API is the one wire format whose key is not a bearer.
-        // It is the *pair* that decides, not either half: an Anthropic key
-        // reaching a chat-completions shim is still a bearer, and an OpenAI
-        // key never becomes an `x-api-key`.
-        AuthScheme::ApiKey if cfg.wire_api == WireApi::Anthropic => {
-            RequestAuth::keyed_header("x-api-key", cfg.api_key.clone())
-        }
-        // A key that is optional rides exactly as a required one does when
-        // it is there — and, unlike a required one, its absence is not a
-        // request that cannot be made (`docs/providers/ollama.md`).
-        AuthScheme::ApiKey | AuthScheme::OptionalKey => RequestAuth::key(cfg.api_key.clone()),
+        // Messages API 是唯一不用 bearer 的 wire。决定它的是**两者**的
+        // 组合，而不是任一半：Anthropic 的 key 发到 chat-completions shim
+        // 上仍然是 bearer，OpenAI 的 key 也永远不会变成 `x-api-key`。
+        AuthScheme::ApiKey => match cfg.wire_api.wire().key_header() {
+            Some(header) => RequestAuth::keyed_header(header, cfg.api_key.clone()),
+            None => RequestAuth::key(cfg.api_key.clone()),
+        },
+        // 可选 key 在存在时与必需 key 走同一条路 —— 不同的是它缺席时
+        // 照样可以发请求（`docs/providers/ollama.md`）。
+        AuthScheme::OptionalKey => RequestAuth::key(cfg.api_key.clone()),
     })
 }
 

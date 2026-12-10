@@ -78,7 +78,7 @@ pub fn parse_models(body: &str, provider: &str) -> Result<Vec<ModelEntry>> {
 
 /// The parser behind [`parse_models`], with the chat route that can supply a
 /// local reasoning ladder when the listing itself is incomplete.
-fn parse_models_for_route(
+pub(crate) fn parse_models_for_route(
     body: &str,
     provider: &str,
     route: Option<crate::route::ChatRoute<'_>>,
@@ -979,44 +979,15 @@ fn copilot_prompt_window(record: &serde_json::Value) -> Option<u64> {
 /// force because the live listing does *not* send the field.
 const DEFAULT_EFFECTIVE_CONTEXT_PERCENT: u64 = 95;
 
-/// The `/models` endpoint for a config: `{api_model_base}/models`.
+/// 一个配置的 `/models` 目录端点：具体路径与查询参数由 wire 决定
+/// （见 [`crate::wires::Wire::models_url`]）。
 ///
-/// The ChatGPT backend additionally **requires** a `client_version` query
-/// parameter; without it the listing is refused rather than defaulted
-/// (`docs/providers/chatgpt.md`).
+/// ChatGPT 后端额外**要求** `client_version` 查询参数；缺了它目录会被
+/// 拒绝而不是取默认值（`docs/providers/chatgpt.md`）。
 #[must_use]
 pub fn models_endpoint(cfg: &ModelConfig) -> String {
-    models_url(&cfg.api_model_base, cfg.auth, cfg.wire_api)
+    cfg.wire_api.wire().models_url(&cfg.api_model_base)
 }
-
-/// The `/models` URL for a base, auth scheme and wire format — the one place
-/// that adds each listing's required query parameter.
-///
-/// The two listings that need one need it for opposite reasons, which is why
-/// they read different fields: the ChatGPT backend's `client_version` belongs
-/// to the **credential's** backend, while Anthropic's page size belongs to the
-/// **listing**, whose pasted-key provider is an ordinary `AuthScheme::ApiKey`.
-#[must_use]
-fn models_url(base: &str, auth: crate::config::AuthScheme, wire: crate::config::WireApi) -> String {
-    let base = base.trim_end_matches('/');
-    match wire {
-        crate::config::WireApi::Anthropic => format!("{base}/models?limit={ANTHROPIC_PAGE_SIZE}"),
-        // Ollama's native listing: its `/v1/models` gives the names and
-        // nothing else, while `/api/tags` (and each `/api/show`) carries the
-        // window and capabilities (`docs/providers/ollama.md`).
-        crate::config::WireApi::Ollama => format!("{base}/api/tags"),
-        _ => {
-            let _ = auth;
-            format!("{base}/models")
-        }
-    }
-}
-
-/// The page size the Anthropic listing requests. Its default is **20**, which
-/// silently truncates the catalog to whichever models happen to sort first — a
-/// `/model` picker missing half its models with no error anywhere. 1000 is the
-/// endpoint's own maximum and fits comfortably in one page.
-const ANTHROPIC_PAGE_SIZE: u32 = 1000;
 
 /// GET the provider's model list (boundary — real HTTP). `cancel` is polled so
 /// that closing the picker does not leave the worker running.
@@ -1038,20 +1009,21 @@ pub fn fetch_models(cfg: &ModelConfig, cancel: &CancelToken) -> Result<Vec<Model
     // configured one (`docs/providers/copilot.md`), and the credential's own
     // identity headers come along (`docs/providers/chatgpt.md`).
     let auth = crate::auth::request_auth(cfg)?;
-    let url = auth.base.as_ref().map_or_else(
-        || models_endpoint(cfg),
-        |base| models_url(base, cfg.auth, cfg.wire_api),
-    );
+    let wire = cfg.wire_api.wire();
+    let url = auth
+        .base
+        .as_ref()
+        .map_or_else(|| models_endpoint(cfg), |base| wire.models_url(base));
     let listing = request_listing(&client, cfg, &auth, &url, cancel);
     // A native listing the server does not have steps aside for the chat
     // base's `/models`, which every chat-completions server answers
     // (`docs/providers/local-models.md`): such a path gets a 404 — or, as LM
     // Studio before 0.4 answers its native `/api/v1/models`, a 200 with an
     // error object that holds no models list.
-    let chat_listing = (cfg.wire_api == crate::config::WireApi::Chat
+    let chat_listing = (wire.chat_listing_fallback()
         && auth.base.is_none()
         && cfg.api_model_base.trim_end_matches('/') != cfg.api_base.trim_end_matches('/'))
-    .then(|| models_url(&cfg.api_base, cfg.auth, cfg.wire_api));
+    .then(|| wire.models_url(&cfg.api_base));
     let body = match listing {
         Err(LlmError::Api { status: 404, .. }) if chat_listing.is_some() => {
             let chat = chat_listing.as_deref().unwrap_or_default();
@@ -1064,14 +1036,11 @@ pub fn fetch_models(cfg: &ModelConfig, cancel: &CancelToken) -> Result<Vec<Model
         Ok(body) => body,
         Err(err) => return Err(err),
     };
-    if cfg.wire_api == crate::config::WireApi::Ollama {
-        let base = auth
-            .base
-            .clone()
-            .unwrap_or_else(|| cfg.api_model_base.clone());
-        return ollama_catalog(&client, cfg, &auth, &base, &body, cancel);
-    }
-    parse_models_for_route(&body, &cfg.provider_id, cfg.chat_route())
+    let base = auth
+        .base
+        .clone()
+        .unwrap_or_else(|| cfg.api_model_base.clone());
+    wire.parse_listing(&client, cfg, &auth, &base, &body, cancel)
 }
 
 /// Perform one listing GET and return its body, with the caller's identity
@@ -1146,7 +1115,7 @@ fn read_bounded(resp: &mut reqwest::blocking::Response) -> Result<String> {
 /// The server's configured default window is read from this process's
 /// `OLLAMA_CONTEXT_LENGTH`, mirroring the server's own; the cloud, which serves
 /// every model at its maximum, is identified by its host.
-fn ollama_catalog(
+pub(crate) fn ollama_catalog(
     client: &reqwest::blocking::Client,
     cfg: &ModelConfig,
     auth: &crate::auth::RequestAuth,

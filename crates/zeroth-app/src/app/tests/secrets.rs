@@ -489,8 +489,16 @@ fn enter_mid_turn_steers_the_placeholder_into_the_running_turn() {
     app.begin_stream();
     type_str(&mut app, &format!("sudo wants {RAW}"));
     let sent = format!("sudo wants {PLACEHOLDER}");
-    assert_eq!(send(&mut app, KeyCode::Enter), Action::Steer(sent.clone()));
-    assert_eq!(app.steered, [sent], "the row above the box shows it too");
+    let action = send(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(&action, Action::Steer(entry) if entry.text == sent),
+        "the masked text is handed over for steering: {action:?}"
+    );
+    assert_eq!(
+        app.steered.front().map(|entry| entry.text.as_str()),
+        Some(sent.as_str()),
+        "the row above the box shows it too"
+    );
     assert_eq!(app.take_masked_secrets(), ["ROOT_PASSWORD"]);
 }
 

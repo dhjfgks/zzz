@@ -37,6 +37,7 @@ fn resume_row(
     selected: bool,
     width: u16,
     held: Option<u32>,
+    content_hits: Option<usize>,
 ) -> Line<'static> {
     let marker = if selected {
         RESUME_MARKER
@@ -63,6 +64,14 @@ fn resume_row(
     // 才发现加载被租约拒绝（`docs/state/resume.md`）。
     if held.is_some() {
         tags.push_str(" [in use]");
+    }
+    // `/search` 的命中数：同一行里既说明"为什么它在列表里"，也给出强弱
+    // 参考。只有正文搜索生效时才有值。
+    if let Some(hits) = content_hits {
+        tags.push_str(&format!(
+            " [{hits} hit{}]",
+            if hits == 1 { "" } else { "s" }
+        ));
     }
     let tag_cols = cols(&tags);
     let spare = (width as usize).saturating_sub(cols(marker) + RESUME_AGE_WIDTH + tag_cols);
@@ -475,6 +484,7 @@ pub fn render_resume_picker(area: Rect, buf: &mut Buffer, app: &App) {
                     match_index == selected,
                     left_width,
                     picker.and_then(|p| p.held.get(&session.path).copied()),
+                    picker.and_then(|p| p.content_hit(session).map(|hit| hit.count)),
                 ),
             })
             .collect()

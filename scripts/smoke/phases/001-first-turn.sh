@@ -39,7 +39,7 @@ expect_has "$stream_frame" -F "tokens" "the live status line (token count) was n
 # The footer ("{model} · {cwd}", docs/ui/footer.md) sits under the box from
 # startup, mid-stream included. The cwd half is environment-dependent, so
 # check the model name and separator plus the mode flush at the right edge.
-expect_has "$stream_frame" -E "dummy_model_name · .*manual$" "the session footer ('dummy_model_name · … manual' — the mode flush at the right edge) is not shown under the input box"
+expect_has "$stream_frame" -E "✻ dummy_model_name .*manual$" "the session footer ('✻ dummy_model_name … manual' — the mode flush at the right edge) is not shown under the input box"
 # Cursor stays visible on the prompt row while the reply streams (probed live
 # above), so typing/queueing has a blinking cursor. Before the fix the cursor
 # was hidden (cursor_flag=0) for the whole turn.
@@ -286,4 +286,4 @@ if [ "${top_n:-}" != 1 ] || [ "${top_total:-}" != "${open_total:-}" ]; then
 fi
 expect_has "$clear_before" -F "❯ $USER_MSG" "the first message is not in the pane's history before /clear runs, so the wipe check below would prove nothing"
 expect_lacks "$clear_ran" -F "❯ $USER_MSG" "Enter on the highlighted /clear did not wipe the conversation"
-expect_has "$clear_ran" -F "dummy_model_name ·" "running /clear did not close the palette (the footer it displaces is not back)"
+expect_has "$clear_ran" -F "✻ dummy_model_name" "running /clear did not close the palette (the footer it displaces is not back)"

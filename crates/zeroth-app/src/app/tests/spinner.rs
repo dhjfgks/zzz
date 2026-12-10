@@ -34,16 +34,16 @@ fn the_catalog_holds_the_nine_styles_in_picker_order() {
 }
 
 #[test]
-fn gravity_is_the_default_style() {
+fn pulse_is_the_default_style() {
     // 没有 `spinner.json` 条目的会话从这里开始 —— 也就是 `ui::status_line`
     // 画出的样子（docs/ui/spinner.md）。目录仍把彗星排在第一：列表顺序与
     // 默认值是两回事，而选择器总会把高亮停在当前样式上。
     assert_eq!(
         Spinner::default(),
-        Spinner::Gravity,
-        "the gravity track is the default"
+        Spinner::Pulse,
+        "the breathing dot is the default"
     );
-    assert_eq!(App::new().spinner(), Spinner::Gravity, "a fresh session");
+    assert_eq!(App::new().spinner(), Spinner::Pulse, "a fresh session");
 }
 
 #[test]
@@ -249,14 +249,20 @@ fn up_and_down_wrap_at_the_ends() {
     let mut app = spinner_app();
     assert_eq!(
         app.highlighted_spinner(),
-        Some(Spinner::Gravity),
-        "opens on the active style — the default, the list's second row"
+        Some(Spinner::Pulse),
+        "opens on the active style — the default, the list's seventh row"
     );
     app.on_key(key(KeyCode::Up));
     assert_eq!(
         app.highlighted_spinner(),
-        Some(Spinner::Comet),
+        Some(Spinner::Blocks),
         "↑ steps up the list"
+    );
+    app.on_key(key(KeyCode::Home));
+    assert_eq!(
+        app.highlighted_spinner(),
+        Some(Spinner::Comet),
+        "Home clamps at the top"
     );
     app.on_key(key(KeyCode::Up));
     assert_eq!(
@@ -315,10 +321,10 @@ fn the_search_matches_descriptions_too() {
 #[test]
 fn enter_selects_the_highlighted_style_and_closes() {
     let mut app = spinner_app();
-    app.on_key(key(KeyCode::Down)); // gravity (the open seat) → wave
+    app.on_key(key(KeyCode::Down)); // pulse (the open seat) → bars
     let action = app.on_key(key(KeyCode::Enter));
-    assert_eq!(action, Action::SelectSpinner(Spinner::Wave));
-    assert_eq!(app.spinner(), Spinner::Wave, "the pure state already moved");
+    assert_eq!(action, Action::SelectSpinner(Spinner::Bars));
+    assert_eq!(app.spinner(), Spinner::Bars, "the pure state already moved");
     assert!(app.menus.spinner_picker.is_none(), "the picker closed");
 }
 
@@ -341,7 +347,7 @@ fn enter_on_an_empty_filter_is_a_no_op() {
         app.menus.spinner_picker.is_some(),
         "nothing selected, stays open"
     );
-    assert_eq!(app.spinner(), Spinner::Gravity, "the style is untouched");
+    assert_eq!(app.spinner(), Spinner::Pulse, "the style is untouched");
 }
 
 #[test]
@@ -409,7 +415,7 @@ fn the_picker_works_mid_turn_without_touching_the_turn() {
     app.on_key(key(KeyCode::Down));
     assert_eq!(
         app.on_key(key(KeyCode::Enter)),
-        Action::SelectSpinner(Spinner::Wave)
+        Action::SelectSpinner(Spinner::Bars)
     );
     assert!(app.is_streaming(), "the turn is untouched");
     assert!(app.turn_active());

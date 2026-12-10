@@ -150,7 +150,7 @@ hint_has "$CYAN_DRACULA" || {
 	hint_dump
 }
 hint_has "$CYAN_DEFAULT" && fail "the banner hint still carries Zeroth's accent after the switch"
-expect_has "$page" -F "dummy_model_name ·" "the composer and footer did not come back after the switch"
+expect_has "$page" -F "✻ dummy_model_name" "the composer and footer did not come back after the switch"
 
 submit "$S111" "/quit"
 sleep 0.6

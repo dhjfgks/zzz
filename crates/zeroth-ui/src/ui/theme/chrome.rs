@@ -614,10 +614,9 @@ pub fn toast_error_color() -> Color {
     lerp_color(error_color(), toast_color(), TOAST_ERROR_DIM_MIX)
 }
 
-// --- The Ctrl+R reverse history search line (reverse-i-search footer,
-// `chat_composer/history_search.rs::history_search_footer_line`). It takes the
-// session footer's slot while a search is open, and the previewed match in the
-// composer highlights the query occurrences. See docs/input/history-search.md. ---
+// --- Ctrl+R 反向历史搜索行（`chat_composer/history_search.rs::history_search_footer_line`）。
+// 搜索打开期间它占走页脚的槽位；composer 里预览到的匹配把查询出现过的地方高亮
+// （`docs/input/history-search.md`）。---
 
 /// Cyan — the query text and the accept/cancel hint keys (`.cyan()`;
 /// the palette-selection accent).
@@ -629,13 +628,11 @@ pub fn search_query_color() -> Color {
 /// .
 pub const SEARCH_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::BOLD);
 
-// --- The `!` shell-mode footer hint. While the composer holds a `!command`
-// the footer slot reads `Shell mode` in red (light-red
-// `shell_mode_footer_line`), displacing the `{model} · {cwd}` line. See
-// docs/input/shell-command.md. ---
+// --- `!` shell 模式的页脚提示。composer 里是 `!command` 时，页脚槽位被
+// 红色的 `Shell mode` 取代（`shell_mode_footer_line`），整两行的会话页脚让位
+// （`docs/input/shell-command.md`）。---
 
-/// The hint's colour — red, like `light_red()` (reuses our error red).
-/// Also colours the `! ` bullet/prompt everywhere shell mode shows.
+/// 提示的颜色——红色，复用错误红；shell 模式里 `! ` 的圆点/提示符也用它。
 pub fn shell_mode_color() -> Color {
     error_color()
 }

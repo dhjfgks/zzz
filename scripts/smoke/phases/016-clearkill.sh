@@ -52,7 +52,7 @@ expect_lacks "$cleared_visible" -F "❯ hello there" "the old conversation ('❯
 expect_lacks "$cleared_history" -F "❯ hello there" "/clear did not purge scrollback — the old conversation ('❯ hello there') is still one scroll up (the ED3 purge is missing)"
 expect_lacks "$cleared_visible" -F "esc to interrupt" "the live status line is still up after a mid-turn /clear"
 expect_lacks "$cleared_visible" -F "Conversation interrupted" "/clear recorded the interrupt notice — it must wipe, not interrupt"
-expect_has "$cleared_visible" -F "dummy_model_name ·" "the idle input box + footer did not reseat after a mid-turn /clear"
+expect_has "$cleared_visible" -F "✻ dummy_model_name" "the idle input box + footer did not reseat after a mid-turn /clear"
 
 # Nothing may recommit while the rest of the turn's schedule would have
 # played out (reply text, tool rows, a summary) — that is the backend being

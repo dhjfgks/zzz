@@ -20,7 +20,7 @@ dump "Phase 41: pane after the streamed-table turn ended" "$turn_pane"
 # capture-pane drops trailing blank rows, so the footer's row must be compared
 # against the real 24-row height: flush at the bottom puts it on row 24; the
 # bug parked it roughly a strip-height higher over empty rows.
-footer_row="$(printf '%s\n' "$turn_pane" | awk '/dummy_model_name ·/ { r = NR } END { print r }')"
+footer_row="$(printf '%s\n' "$turn_pane" | awk '/✻ dummy_model_name/ { r = NR } END { print r }')"
 
 # grid_widths — the distinct display widths of the grid rows in a capture.
 # The suite runs under a POSIX locale, so this works in awk's byte mode: every

@@ -43,7 +43,7 @@ printf '%s\n' "$full_turn"
 # the composer/footer are all on one owned screen.
 expect_has "$full_turn" -F "Two commands away" "the full-screen frame did not show the dummy reply"
 expect_has "$full_turn" -F "Bash(python3 about.py)" "the full-screen frame did not show the tool cell"
-expect_has "$full_turn" -F "dummy_model_name ·" "the full-screen frame did not show the footer"
+expect_has "$full_turn" -F "✻ dummy_model_name" "the full-screen frame did not show the footer"
 expect_has "$full_turn" -F "❯" "the full-screen frame did not show the composer"
 
 # Ctrl+Home scrolls the conversation window to the top (the banner and the

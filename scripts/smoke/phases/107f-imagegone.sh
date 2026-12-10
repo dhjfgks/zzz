@@ -123,7 +123,7 @@ poll 3 overlay_shows_no_gap
 resumed_overlay_between="$(read_to_reply_rows "$overlay_frame")"
 dump "Ctrl+O over the resumed session — rows between: $resumed_overlay_between" "$overlay_frame"
 keys "$sid" C-o
-wait_for 4 "$sid" -F "dummy_model_name ·" || fail "Ctrl+O did not close"
+wait_for 4 "$sid" -F "✻ dummy_model_name" || fail "Ctrl+O did not close"
 
 # 3. The file comes back; the resize rebuild finds it and draws it.
 printf '%s' "$png_b64" | base64 -d >"$img_root/shot.png"

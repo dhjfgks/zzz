@@ -99,7 +99,19 @@ fn settled_thought(text: &str, tokens: usize) -> HistoryItem {
 }
 
 /// spinner 占 `SPINNER_SPAN_COUNT` 个 span，动词的逐字符 span 紧随其后。
+/// 只对 track 样式（`gravity`、`wave`）成立：单格样式只有一格，下标要另找
+/// ——[`verb_index`]。
 const VERB_AT: usize = SPINNER_SPAN_COUNT;
+
+/// 动词第一个字符所在的下标，按内容找而不是按宽度算：spinner 的格数随
+/// 样式变，默认样式换成 `pulse` 后就不再是 `SPINNER_SPAN_COUNT` 格。
+fn verb_index(line: &Line<'static>, verb: &str) -> usize {
+    let first = verb.chars().next().expect("a verb has a first character");
+    line.spans
+        .iter()
+        .position(|span| span.content.starts_with(first))
+        .expect("the verb's first character opens a span")
+}
 
 /// 带重试读数的实时状态（动词仍是 "Working"）。
 fn retrying_status(attempt: u32, max: u32, tokens: usize) -> TurnStatus {
@@ -917,14 +929,15 @@ fn status_verb_wave_peaks_where_the_band_is_and_moves_with_time() {
     let mut at_crest = status(0, TokenArrow::Down, 0, None);
     at_crest.elapsed = SHIMMER_SWEEP * 10 / 28 + Duration::from_millis(5);
     let line = status_line(&at_crest, 200);
-    let first = line.spans[VERB_AT].style.fg;
+    let at = verb_index(&line, "Working…");
+    let first = line.spans[at].style.fg;
     assert!(
         distance_to_highlight(first) < distance_to_highlight(rest[0]),
         "the crest pulls its character toward the highlight: {first:?} vs rest {:?}",
         rest[0]
     );
     assert_eq!(
-        line.spans[VERB_AT + 7].style.fg,
+        line.spans[at + 7].style.fg,
         rest[7],
         "characters off the band rest at their own colour"
     );
@@ -932,8 +945,9 @@ fn status_verb_wave_peaks_where_the_band_is_and_moves_with_time() {
     // 半个扫掠之后光带移走：字符 0 回到静止态。
     let mut moved_on = status(0, TokenArrow::Down, 0, None);
     moved_on.elapsed = at_crest.elapsed + SHIMMER_SWEEP / 2;
+    let moved = status_line(&moved_on, 200);
     assert_eq!(
-        status_line(&moved_on, 200).spans[VERB_AT].style.fg,
+        moved.spans[verb_index(&moved, "Working…")].style.fg,
         rest[0],
         "time carried the wave off character 0"
     );
@@ -1177,7 +1191,8 @@ fn the_offline_verb_outranks_a_task_verb_and_shimmers_in_amber() {
     );
 
     let verb_len = "Waiting for internet…".chars().count();
-    let verb = &line.spans[VERB_AT..VERB_AT + verb_len];
+    let at = verb_index(&line, "Waiting for internet…");
+    let verb = &line.spans[at..at + verb_len];
     assert!(
         verb.iter()
             .all(|s| s.style.fg == Some(status_offline_color())),
@@ -1277,7 +1292,7 @@ fn dot_count(frame: &str, i: usize) -> u32 {
 }
 
 #[test]
-fn the_default_status_line_is_the_gravity_track() {
+fn the_default_status_line_is_the_pulse_dot() {
     // `status_line` 与 `status_line_with_verb` 用的是目录的*默认*样式，
     // 无论默认是什么——每个动画相位都逐字节相同。
     let mut value = status(42, TokenArrow::Down, 3, None);
@@ -1285,21 +1300,21 @@ fn the_default_status_line_is_the_gravity_track() {
         value.elapsed = Duration::from_millis(ms);
         assert_eq!(
             status_line(&value, 200),
-            styled_status_line(&value, None, Spinner::Gravity, 200),
+            styled_status_line(&value, None, Spinner::Pulse, 200),
             "at {ms} ms"
         );
         assert_eq!(
             status_line_with_verb(&value, Some("Testing"), 200),
-            styled_status_line(&value, Some("Testing"), Spinner::Gravity, 200),
+            styled_status_line(&value, Some("Testing"), Spinner::Pulse, 200),
             "with a verb override at {ms} ms"
         );
     }
-    // 未选样式的新会话实际打开的就是它：贴左墙、落在地上的球。
+    // 未选样式的新会话实际打开的就是它：一格呼吸的点。
     value.elapsed = Duration::ZERO;
     let text = plain(&status_line(&value, 200));
     assert!(
-        text.starts_with("⣤⣀⣀⣀⣀⣀⣀⣀ Working…"),
-        "the default line wears the gravity track: {text:?}"
+        text.starts_with("● Working…"),
+        "the default line wears the pulse dot: {text:?}"
     );
 }
 

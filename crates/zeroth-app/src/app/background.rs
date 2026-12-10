@@ -185,9 +185,7 @@ impl App {
     }
 
     /// 底栏的 shell 指示器是否点亮（按过 ↓、等着回车）？点亮期间
-    /// `ui::footer_line` 用青色画那一段。
-    ///
-    /// `ui::footer_line`
+    /// `ui::footer_stats_line` 用青色画那一段。
     #[must_use]
     pub const fn background_focused(&self) -> bool {
         self.background_focus

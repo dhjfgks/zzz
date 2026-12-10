@@ -40,6 +40,7 @@ mod offline;
 mod palette;
 mod permission_view;
 mod pinned_prompt;
+mod queue_menu;
 mod reasoning;
 mod resume_view;
 mod schedule;

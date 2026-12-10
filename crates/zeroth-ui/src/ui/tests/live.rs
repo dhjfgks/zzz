@@ -521,17 +521,25 @@ fn render_live_draws_the_queue_above_the_box_as_a_user_message() {
 #[test]
 fn render_live_paints_the_footer_on_the_last_row() {
     let app = with_session();
-    let canvas = painted(&app, 60, 24, false, Slots::footer(1));
+    let canvas = painted(&app, 60, 24, false, Slots::footer(footer_rows(&app, 0)));
     let height = canvas.area.height;
-    let last = row(&canvas, height - 1, 60);
+    let stats = row(&canvas, height - 1, 60);
+    let location = row(&canvas, height - 2, 60);
 
     assert!(
-        last.contains("✻ dummy_model_name · ~/zeroth"),
-        "the session footer closes the region: {last:?}"
+        location.contains("~/zeroth"),
+        "the location line opens the footer: {location:?}"
     );
-    assert!(last.starts_with("  ✻ dummy"), "two-column inset: {last:?}");
+    assert!(
+        stats.contains("✻ dummy_model_name"),
+        "the stats line closes the region: {stats:?}"
+    );
+    assert!(
+        stats.trim_start().starts_with("✻"),
+        "two-column inset: {stats:?}"
+    );
     assert_eq!(
-        canvas[(0, height - 2)].symbol(),
+        canvas[(0, height - 3)].symbol(),
         "─",
         "the bottom rule sits right above the footer"
     );
@@ -934,7 +942,7 @@ fn render_live_puts_the_shell_count_on_the_footer_row() {
     app.bg_started("bash_1", "ping x.com", None, true, None);
     app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
 
-    let canvas = painted(&app, 60, 24, false, Slots::footer(1));
+    let canvas = painted(&app, 60, 24, false, Slots::footer(2));
     let bottom = canvas.area.height - 1;
     assert!(
         row(&canvas, bottom, 60).contains("shell"),

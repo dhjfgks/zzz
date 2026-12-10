@@ -93,7 +93,7 @@ caption="$(grep -A2 -F "$ADDRESS" <<<"$page" | tail -1 | sed 's/^[[:space:]]*//;
 [ "$caption" = "Network: X Layer" ] || fail "the XKO network caption is not directly under its box (saw '$caption')"
 
 # The page takes the composer's place, so the footer is not on screen.
-expect_lacks "$page" -F "dummy_model_name ·" "the footer is still on screen under the page"
+expect_lacks "$page" -F "✻ dummy_model_name" "the footer is still on screen under the page"
 
 # `c` copies the highlighted address. Empty the buffer first, so what is read
 # back can only be what this keypress put there.
@@ -120,7 +120,7 @@ keys "$S112" Escape
 sleep 0.4
 closed="$(pane "$S112")"
 dump "after Esc" "$closed"
-expect_has "$closed" -F "dummy_model_name ·" "the composer and footer did not come back after Esc"
+expect_has "$closed" -F "✻ dummy_model_name" "the composer and footer did not come back after Esc"
 expect_lacks "$closed" -F "$ADDRESS" "the page is still on screen after Esc"
 
 tmux kill-session -t "$S112" 2>/dev/null

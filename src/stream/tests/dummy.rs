@@ -229,7 +229,7 @@ fn the_dummy_takes_a_queued_message_once_its_tool_round_resolves() {
     // ——而不是回合末尾，所以整段轮中队列都能离线驱动。若在一批调用的中间
     // 取走，这条消息会被记进模型根本没看到它的那一轮。
     let queue = crate::steer::SteerQueue::new();
-    queue.push("also check the tests");
+    queue.push(1, "also check the tests");
     let (tx, mut rx) = unbounded_channel();
     let handle = instant().with_steer(queue.clone()).spawn(
         "hi".to_string(),
@@ -273,7 +273,7 @@ fn the_dummy_reads_the_notice_board_once_its_tool_round_resolves() {
     let board = crate::background::BackgroundRegistry::new(bg_tx, std::env::temp_dir());
     let seq = board.post_notice("[background] note".to_string(), true);
     let queue = crate::steer::SteerQueue::new();
-    queue.push("also check the tests");
+    queue.push(1, "also check the tests");
     let (tx, mut rx) = unbounded_channel();
     let handle = instant()
         .with_steer(queue)

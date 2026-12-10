@@ -30,10 +30,14 @@
 - `bashsend` / `bashwait` / `bashkill` / `bashlist`
 - `agentsend` / `agentkill` / `agentlist`
 - `taskcreate` / `taskget` / `tasklist` / `taskupdate`
-- `web_search` / `web_fetch` / `remember`
+
+判断标准不是 schema 大小，而是**延迟之后它还回不回得来**。`remember` 和网页
+工具不在这张名单里：`remember`（≈1.2 KB）、`web_search` + `web_fetch`（合计
+≈1.45 KB，≈364 token）。它们都是被"想起来"才用的工具，延迟等于给每次使用加
+一道门槛——省下的 token 远小于多出来的一个往返，而用得越少就越想不起来。
 
 它们不在首轮数组里；取而代之的是 `toolsearch`，描述里列出可用的名字。模型调用
-`toolsearch("web")`（或 `*`）之后，匹配到的 schema 被加载进**后续**请求
+`toolsearch("task")`（或 `*`）之后，匹配到的 schema 被加载进**后续**请求
 （`search_deferred_specs` 做名字/关键词匹配，只加载一次）。结果文本与上述描述一致：
 先看 schema 再调用。
 

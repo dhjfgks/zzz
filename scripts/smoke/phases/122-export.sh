@@ -79,7 +79,7 @@ for text in "Export conversation" "as plain text" \
 	"↑↓ navigate  enter select  esc close"; do
 	expect_has "$exp_page" -F "$text" "the open page is missing '$text'"
 done
-expect_lacks "$exp_page" -F "dummy_model_name ·" "the footer is still on screen under the page"
+expect_lacks "$exp_page" -F "✻ dummy_model_name" "the footer is still on screen under the page"
 # Each row is exactly its label, once leading/trailing blanks are trimmed.
 for label in "❯ 1. Copy to clipboard" "2. Save to file"; do
 	if ! sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<<"$exp_page" | grep -qxF "$label"; then
@@ -104,7 +104,7 @@ exp_saved="$(wait_pane 3 "$exp_sess" -E "Saved the conversation to conversation-
 dump "after Enter on the file row — the toast" "$exp_saved"
 expect_has "$exp_saved" -E "Saved the conversation to conversation-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}\.txt" "Enter on the file row did not confirm with a toast naming the file"
 expect_lacks "$exp_saved" -F "Export conversation" "the pick did not close the page"
-expect_has "$exp_saved" -F "dummy_model_name ·" "the composer and footer did not come back after the pick"
+expect_has "$exp_saved" -F "✻ dummy_model_name" "the composer and footer did not come back after the pick"
 
 # The file sits in the cwd under the name the toast gave, opens with the
 # startup banner as the terminal did (title row first, hint row under it),
@@ -172,7 +172,7 @@ sleep 0.4
 exp_closed="$(pane "$exp_sess")"
 dump "after Esc" "$exp_closed"
 expect_lacks "$exp_closed" -F "Export conversation" "the page is still on screen after Esc"
-expect_has "$exp_closed" -F "dummy_model_name ·" "the composer and footer did not come back after Esc"
+expect_has "$exp_closed" -F "✻ dummy_model_name" "the composer and footer did not come back after Esc"
 exp_count="$(ls "$exp_dir"/conversation-*.txt 2>/dev/null | wc -l | tr -d ' ')"
 expect_eq "$exp_count" "1" "the cwd holds a different number of export files than the one pick wrote"
 tmux kill-session -t "$exp_sess" 2>/dev/null

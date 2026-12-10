@@ -4226,11 +4226,652 @@ fn mixed_batch_parallelizes_contiguous_reads_before_bash() {
         |_, _| Approval::Allow,
         &NoHooks,
         &|_| None,
+        super::ActionGuard::off(),
         tools,
     );
     assert_eq!(peak.load(Ordering::SeqCst), 2, "the two reads must overlap");
     let executed = order.lock().unwrap();
     assert_eq!(executed.last().map(String::as_str), Some("b1"));
+}
+
+// ===== 主动行为守卫：只读不动作、承诺后结束、用户中途插话 =====
+// （`docs/architecture/unfinished-replies.md`、`docs/input/queue.md`）
+
+/// 把一条消息拍成 `role:text`，供测试断言轮次之间的上下文顺序。
+fn message_text(message: &ChatMessage) -> String {
+    match &message.content {
+        zeroth_providers::MessageContent::Text(text) => {
+            format!("{}:{}", message.role, text)
+        }
+        _ => format!("{}:<parts>", message.role),
+    }
+}
+
+/// 运行主对话的并行入口（守卫开启），返回最终消息、事件和每轮开始前的快照。
+fn run_guarded(
+    prompt: &str,
+    outcomes: Vec<RoundOutcome>,
+    mut pending: impl FnMut() -> Vec<PendingInput>,
+) -> (Vec<ChatMessage>, Vec<StreamEvent>, Vec<Vec<String>>) {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    let (tx, mut rx) = unbounded_channel();
+    let cancel = CancelToken::new();
+    let mut messages = vec![ChatMessage::user(prompt)];
+    let outcomes = RefCell::new(VecDeque::from(outcomes));
+    let snapshots = RefCell::new(Vec::new());
+    let execute = |_: &ToolCallRequest, _: &mut dyn FnMut(ToolProgress<'_>)| ToolOutcome::ok("ok");
+    let tools = ParallelTools {
+        execute: &execute,
+        record: &|_| {},
+        workers: 1,
+    };
+    run_agent_parallel(
+        &tx,
+        &cancel,
+        MAX_TOOL_ITERATIONS,
+        &mut messages,
+        |msgs| {
+            snapshots
+                .borrow_mut()
+                .push(msgs.iter().map(message_text).collect());
+            outcomes.borrow_mut().pop_front().expect("a scripted round")
+        },
+        execute,
+        &mut pending,
+        |_| Vec::new(),
+        |_, _| Approval::Allow,
+        &NoHooks,
+        &no_sessions,
+        super::ActionGuard::new(prompt),
+        tools,
+    );
+    (messages, drain(&mut rx), snapshots.into_inner())
+}
+
+/// 同 [`run_guarded`]，但取消令牌由测试持有，可在一轮的开头或工具执行中
+/// 触发 Esc / Ctrl+Enter 的取消路径。
+fn run_guarded_with(
+    prompt: &str,
+    cancel: &CancelToken,
+    mut round: impl FnMut(usize, &[ChatMessage]) -> RoundOutcome,
+    execute: &(dyn Fn(&ToolCallRequest, &mut dyn FnMut(ToolProgress<'_>)) -> ToolOutcome + Sync),
+    mut pending: impl FnMut() -> Vec<PendingInput>,
+) -> (Vec<ChatMessage>, Vec<StreamEvent>, Vec<Vec<String>>) {
+    use std::cell::RefCell;
+    let (tx, mut rx) = unbounded_channel();
+    let mut messages = vec![ChatMessage::user(prompt)];
+    let snapshots = RefCell::new(Vec::new());
+    let mut index = 0usize;
+    let tools = ParallelTools {
+        execute,
+        record: &|_| {},
+        workers: 1,
+    };
+    run_agent_parallel(
+        &tx,
+        cancel,
+        MAX_TOOL_ITERATIONS,
+        &mut messages,
+        |msgs| {
+            snapshots
+                .borrow_mut()
+                .push(msgs.iter().map(message_text).collect());
+            let round_index = index;
+            index += 1;
+            round(round_index, msgs)
+        },
+        |call, progress| execute(call, progress),
+        &mut pending,
+        |_| Vec::new(),
+        |_, _| Approval::Allow,
+        &NoHooks,
+        &no_sessions,
+        super::ActionGuard::new(prompt),
+        tools,
+    );
+    (messages, drain(&mut rx), snapshots.into_inner())
+}
+
+fn read_call(id: &str, path: &str) -> ToolCallRequest {
+    ToolCallRequest {
+        id: id.to_string(),
+        name: "read".to_string(),
+        arguments: format!(r#"{{"path":"{path}"}}"#),
+    }
+}
+
+#[test]
+fn a_promised_edit_that_never_calls_a_tool_gets_one_continuation() {
+    let read = read_call("r1", "a.rs");
+    let outcomes = vec![
+        RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&read)),
+            calls: vec![read],
+        },
+        RoundOutcome::Complete {
+            text: "现在直接修：先看完剩余几处现状就改。".to_string(),
+            provider_reasoning: None,
+        },
+        RoundOutcome::Complete {
+            text: "改好了。".to_string(),
+            provider_reasoning: None,
+        },
+    ];
+    let (_, events, snapshots) = run_guarded("修这个 bug", outcomes, Vec::new);
+    assert_eq!(
+        snapshots.len(),
+        3,
+        "the promise earned exactly one more round"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::STALLED_LABEL
+        )),
+        "the continuation is visible in the transcript: {events:?}"
+    );
+    let next = &snapshots[2];
+    let note = next.last().expect("the note is the next thing read");
+    assert!(
+        note.starts_with("user:[system]") && note.contains("without an `edit`"),
+        "the note is a system user message at the end: {note}"
+    );
+    assert!(
+        next.iter().any(|message| message.contains("现在直接修")),
+        "the model's own promise stays in context"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::StreamDone))
+    );
+}
+
+#[test]
+fn a_short_read_only_answer_on_a_change_request_is_nudged() {
+    // 12-10 会话里的第一种停滞不是"我这就改"，而是读了很久之后用一句
+    // "先不凭印象乱改了"收尾——没有承诺，但也没动手。
+    let mut outcomes = Vec::new();
+    for round in 0..6 {
+        let call = read_call(&format!("r{round}"), &format!("f{round}.rs"));
+        outcomes.push(RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&call)),
+            calls: vec![call],
+        });
+    }
+    outcomes.push(RoundOutcome::Complete {
+        text: "先不凭印象乱改了，我核对下现状。".to_string(),
+        provider_reasoning: None,
+    });
+    outcomes.push(RoundOutcome::Complete {
+        text: "修好了。".to_string(),
+        provider_reasoning: None,
+    });
+    let (_, events, snapshots) = run_guarded("修这个 bug", outcomes, Vec::new);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::STALLED_LABEL
+        )),
+        "a short no-action answer on a change request earns one continuation: {events:?}"
+    );
+    assert_eq!(
+        snapshots.len(),
+        8,
+        "six tool rounds, the stall, and the answer"
+    );
+    let next = &snapshots[7];
+    assert!(
+        next.last()
+            .is_some_and(|message| message.contains("without an `edit`")),
+        "the note is the last thing read before the answer"
+    );
+}
+
+#[test]
+fn six_read_only_rounds_earn_one_action_check_note() {
+    let mut outcomes = Vec::new();
+    for round in 0..6 {
+        let call = read_call(&format!("r{round}"), &format!("f{round}.rs"));
+        outcomes.push(RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&call)),
+            calls: vec![call],
+        });
+    }
+    outcomes.push(RoundOutcome::Complete {
+        text: "done".to_string(),
+        provider_reasoning: None,
+    });
+    let (_, events, snapshots) = run_guarded("trace how the parser works", outcomes, Vec::new);
+    let checks = events
+        .iter()
+        .filter(|event| {
+            matches!(event, StreamEvent::HookNote { label, .. } if label == super::ACTION_CHECK_LABEL)
+        })
+        .count();
+    assert_eq!(
+        checks, 1,
+        "one note at the first threshold, not one per round"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::STALLED_LABEL
+        )),
+        "an informational request is not stalled"
+    );
+    let before_answer = &snapshots[6];
+    let note = before_answer.last().expect("the note precedes the answer");
+    assert!(
+        note.contains("read-only calls") && note.contains("without changing a file"),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_steer_at_a_stalled_completion_is_delivered_instead_of_the_note() {
+    use std::cell::Cell;
+    let read = read_call("r1", "a.rs");
+    let outcomes = vec![
+        RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&read)),
+            calls: vec![read],
+        },
+        RoundOutcome::Complete {
+            text: "现在直接修：先看完剩余几处现状就改。".to_string(),
+            provider_reasoning: None,
+        },
+        RoundOutcome::Complete {
+            text: "解释完了。".to_string(),
+            provider_reasoning: None,
+        },
+    ];
+    // 调用顺序：第一轮开头、工具轮结束、第二轮开头各一次空队列；
+    // 第四次是结束前的守卫，用户正好在这时插话。
+    let calls = Cell::new(0usize);
+    let pending = move || {
+        let call = calls.get();
+        calls.set(call + 1);
+        if call == 3 {
+            vec![PendingInput::User("先别改，解释一下原因".to_string())]
+        } else {
+            Vec::new()
+        }
+    };
+    let (_, events, snapshots) = run_guarded("修这个 bug", outcomes, pending);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Steered { text } if text == "先别改，解释一下原因"
+        )),
+        "the user's message was delivered in-turn: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::STALLED_LABEL
+        )),
+        "the user's message replaces the synthetic note"
+    );
+    let next = &snapshots[2];
+    let steer = next
+        .iter()
+        .position(|message| message.contains("先别改"))
+        .expect("the steer is in context");
+    let promise = next
+        .iter()
+        .position(|message| message.contains("现在直接修"))
+        .expect("the promise is in context");
+    assert!(promise < steer, "the model's promise precedes the steer");
+    assert_eq!(steer, next.len() - 1, "the user reads last, as always");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::StreamDone))
+    );
+}
+
+#[test]
+fn a_steer_between_tool_rounds_arrives_before_the_next_request_and_resets_the_budget() {
+    // 用户一直插话的常见形态：模型跑工具时又敲一句。它必须在下一轮请求
+    // 之前到达；第 6 轮结束时预算本来会催一次"动手"，但插话把预算重置了，
+    // 所以那条催促不该再出现。
+    use std::cell::Cell;
+    let mut outcomes = Vec::new();
+    for round in 0..6 {
+        let call = read_call(&format!("r{round}"), &format!("f{round}.rs"));
+        outcomes.push(RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&call)),
+            calls: vec![call],
+        });
+    }
+    outcomes.push(RoundOutcome::Complete {
+        text: "解释完了。".to_string(),
+        provider_reasoning: None,
+    });
+    // 每轮两次调用（轮首、轮尾）；第 6 轮轮尾（第 11 次）到达。
+    let calls = Cell::new(0usize);
+    let pending = move || {
+        let call = calls.get();
+        calls.set(call + 1);
+        if call == 11 {
+            vec![PendingInput::User("先别改，解释一下原因".to_string())]
+        } else {
+            Vec::new()
+        }
+    };
+    let (_, events, snapshots) = run_guarded("修这个 bug", outcomes, pending);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Steered { text } if text == "先别改，解释一下原因"
+        )),
+        "the steer reached the running turn: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::ACTION_CHECK_LABEL
+        )),
+        "the steer reset the budget before the threshold note could fire"
+    );
+    let next = &snapshots[6];
+    assert!(
+        next.last()
+            .is_some_and(|message| message.contains("先别改")),
+        "the steer is the last thing read before the next request: {next:?}"
+    );
+}
+
+#[test]
+fn an_escape_at_a_stalled_completion_sends_nothing() {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    let cancel = CancelToken::new();
+    let read = read_call("r1", "a.rs");
+    let outcomes = RefCell::new(VecDeque::from(vec![
+        RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&read)),
+            calls: vec![read],
+        },
+        RoundOutcome::Complete {
+            text: "现在直接修：先看完剩余几处现状就改。".to_string(),
+            provider_reasoning: None,
+        },
+    ]));
+    let round_cancel = cancel.clone();
+    let round = move |index: usize, _: &[ChatMessage]| {
+        // Esc 在这一轮流式结束的同一刻落地。
+        if index == 1 {
+            round_cancel.cancel();
+        }
+        outcomes.borrow_mut().pop_front().expect("a scripted round")
+    };
+    let execute = |_: &ToolCallRequest, _: &mut dyn FnMut(ToolProgress<'_>)| ToolOutcome::ok("ok");
+    let (_, events, _) = run_guarded_with("修这个 bug", &cancel, round, &execute, Vec::new);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::HookNote { .. })),
+        "a cancelled turn gets no note: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::StreamDone)),
+        "a cancelled turn sends no StreamDone"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::Steered { .. }))
+    );
+}
+
+#[test]
+fn an_escape_during_a_tool_round_skips_the_action_note_and_pending_steer() {
+    let cancel = CancelToken::new();
+    let execute_cancel = cancel.clone();
+    let execute = move |_: &ToolCallRequest, _: &mut dyn FnMut(ToolProgress<'_>)| {
+        // Ctrl+Enter / Esc 在工具执行期间落地。
+        execute_cancel.cancel();
+        ToolOutcome::ok("ok")
+    };
+    let calls: Vec<ToolCallRequest> = (0..8)
+        .map(|round| read_call(&format!("r{round}"), &format!("f{round}.rs")))
+        .collect();
+    let round = {
+        let calls = calls.clone();
+        move |_: usize, _: &[ChatMessage]| RoundOutcome::ToolCalls {
+            assistant: assistant_with(&calls),
+            calls: calls.clone(),
+        }
+    };
+    let mut pending_calls = 0usize;
+    let pending = move || {
+        pending_calls += 1;
+        if pending_calls == 2 {
+            vec![PendingInput::User("先别改".to_string())]
+        } else {
+            Vec::new()
+        }
+    };
+    let (_, events, _) = run_guarded_with("修这个 bug", &cancel, round, &execute, pending);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::HookNote { .. })),
+        "a cancelled tool round sends no action note: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::Steered { .. })),
+        "a pending steer stays for the boundary's reclaim path"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::StreamDone))
+    );
+}
+
+#[test]
+fn multiple_steers_at_a_stalled_completion_are_delivered_in_order() {
+    use std::cell::Cell;
+    let read = read_call("r1", "a.rs");
+    let outcomes = vec![
+        RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&read)),
+            calls: vec![read],
+        },
+        RoundOutcome::Complete {
+            text: "现在直接修：先看完剩余几处现状就改。".to_string(),
+            provider_reasoning: None,
+        },
+        RoundOutcome::Complete {
+            text: "解释完了。".to_string(),
+            provider_reasoning: None,
+        },
+    ];
+    let calls = Cell::new(0usize);
+    let pending = move || {
+        let call = calls.get();
+        calls.set(call + 1);
+        if call == 3 {
+            vec![
+                PendingInput::User("先别改，解释一下".to_string()),
+                PendingInput::User("只解释原因".to_string()),
+            ]
+        } else {
+            Vec::new()
+        }
+    };
+    let (_, events, snapshots) = run_guarded("修这个 bug", outcomes, pending);
+    let steers: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::Steered { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steers, ["先别改，解释一下", "只解释原因"]);
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::STALLED_LABEL
+        )),
+        "the steers replace the synthetic note"
+    );
+    let next = &snapshots[2];
+    let first = next
+        .iter()
+        .position(|message| message.contains("先别改"))
+        .expect("the first steer is in context");
+    let second = next
+        .iter()
+        .position(|message| message.contains("只解释原因"))
+        .expect("the second steer is in context");
+    assert!(first < second, "submission order is kept");
+    assert_eq!(second, next.len() - 1, "the last steer is read last");
+}
+
+#[test]
+fn an_escape_after_a_steer_was_delivered_keeps_it_and_adds_no_note() {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    let cancel = CancelToken::new();
+    let read = read_call("r1", "a.rs");
+    let outcomes = RefCell::new(VecDeque::from(vec![
+        RoundOutcome::ToolCalls {
+            assistant: assistant_with(std::slice::from_ref(&read)),
+            calls: vec![read],
+        },
+        RoundOutcome::Complete {
+            text: "现在直接修：先看完剩余几处现状就改。".to_string(),
+            provider_reasoning: None,
+        },
+    ]));
+    let round_cancel = cancel.clone();
+    let round = move |index: usize, _: &[ChatMessage]| {
+        if index == 1 {
+            round_cancel.cancel();
+        }
+        outcomes.borrow_mut().pop_front().expect("a scripted round")
+    };
+    let mut pending_calls = 0usize;
+    let pending = move || {
+        pending_calls += 1;
+        if pending_calls == 2 {
+            vec![PendingInput::User("改成蓝色".to_string())]
+        } else {
+            Vec::new()
+        }
+    };
+    let execute = |_: &ToolCallRequest, _: &mut dyn FnMut(ToolProgress<'_>)| ToolOutcome::ok("ok");
+    let (_, events, _) = run_guarded_with("修这个 bug", &cancel, round, &execute, pending);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Steered { text } if text == "改成蓝色"
+        )),
+        "the steer was delivered at the end of the tool round: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::HookNote { .. })),
+        "no note after Esc"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::StreamDone))
+    );
+}
+
+#[test]
+fn the_stall_guard_belongs_to_the_main_loop_only() {
+    let (tx, mut rx) = unbounded_channel();
+    let mut messages = vec![ChatMessage::user("修这个 bug")];
+    let mut rounds = vec![RoundOutcome::Complete {
+        text: "现在直接修：先看完剩余几处现状就改。".to_string(),
+        provider_reasoning: None,
+    }]
+    .into_iter();
+    run_agent(
+        &tx,
+        &CancelToken::new(),
+        MAX_TOOL_ITERATIONS,
+        &mut messages,
+        |_| rounds.next().expect("one round"),
+        |_, _| ToolOutcome::ok("ok"),
+        Vec::new,
+        |_| Vec::new(),
+        |_, _| Approval::Allow,
+        &NoHooks,
+        &no_sessions,
+    );
+    let events = drain(&mut rx);
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::HookNote { label, .. } if label == super::STALLED_LABEL
+        )),
+        "a subagent's read-only report is not nudged into editing"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::StreamDone))
+    );
+}
+
+#[test]
+fn the_stall_guard_reads_promises_and_change_requests_in_both_languages() {
+    for text in [
+        "现在直接修：先看完剩余几处现状就改。",
+        "在改，这次只做一处真能落地的。",
+        "不绕了，直接落代码 — 先看一眼再改。",
+        "I'll fix the parser next.",
+    ] {
+        assert!(super::promised_action(text), "{text}");
+    }
+    for text in [
+        "先不凭印象乱改了，我核对下现状。",
+        "修好了，测试通过。",
+        "Which approach should I take?",
+    ] {
+        assert!(!super::promised_action(text), "{text}");
+    }
+    for text in ["修", "fix the parser", "把页脚文案改一下"] {
+        assert!(super::looks_like_change_request(text), "{text}");
+    }
+    for text in [
+        "为什么显示 0.1.0？",
+        "trace the parser without modifying files",
+        "先别改，解释一下原因",
+        "don't change anything, explain it first",
+        "who are you",
+    ] {
+        assert!(!super::looks_like_change_request(text), "{text}");
+    }
+}
+
+#[test]
+fn a_steer_resets_the_read_only_budget() {
+    let mut guard = super::ActionGuard::new("修");
+    for _ in 0..6 {
+        guard.record_round(&[call("r", "read", r#"{"path":"a.rs"}"#)]);
+    }
+    assert_eq!(guard.note_due(), Some(6));
+    guard.on_user_input("先别改，解释一下");
+    assert_eq!(
+        guard.note_due(),
+        None,
+        "a new instruction gets a fresh budget"
+    );
 }
 
 #[test]
@@ -4281,6 +4922,155 @@ fn repeat_tracker_warns_on_duplicate_readonly_calls() {
     assert!(tracker.record_and_note(&call).is_none());
     let note = tracker.record_and_note(&call);
     assert!(note.is_some(), "second identical Read should trigger note");
+}
+
+#[test]
+fn old_tool_arguments_are_folded_in_tiers_and_stay_valid_json() {
+    // 折叠只处理工具输出时，`write`/`edit` 的整份内容、bash heredoc 这些
+    // **参数**仍然每轮原样上传，长会话里它们比结果还大
+    // （`docs/providers/request-size.md`）。参数必须按同样的轮次分层折叠，
+    // 并且折叠后仍是合法 JSON：Anthropic 的 `tool_use.input` 直接解析它。
+    let content = "x".repeat(2_000);
+    let arguments = serde_json::json!({"path": "src/main.rs", "content": content}).to_string();
+    let build = |rounds: usize| {
+        let mut msgs = vec![ChatMessage::user("start")];
+        for round in 0..rounds {
+            msgs.push(ChatMessage::assistant_tool_calls(
+                "",
+                vec![ToolCallSpec::function(
+                    format!("c{round}"),
+                    "write",
+                    arguments.clone(),
+                )],
+            ));
+            msgs.push(ChatMessage::tool_result(format!("c{round}"), "ok"));
+        }
+        msgs
+    };
+    let assistant_index = |round: usize| 1 + round * 2;
+    let msgs = build(30);
+    let pruned = super::prune_old_tool_results(&msgs).expect("arguments alone exceed the budget");
+    let old = pruned[assistant_index(0)].tool_calls[0]
+        .function
+        .arguments
+        .as_str();
+    assert!(
+        old.len() < arguments.len(),
+        "the oldest arguments are folded: {} vs {}",
+        old.len(),
+        arguments.len()
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_str(old).expect("folded arguments stay valid JSON");
+    assert_eq!(parsed["path"], "src/main.rs", "small fields are kept");
+    assert!(
+        parsed["content"]
+            .as_str()
+            .is_some_and(|content| content.contains("omitted")),
+        "the long field keeps a head and says what was dropped: {parsed}"
+    );
+    // 近层（第 6–20 轮前）：头 + 尾。
+    let near = pruned[assistant_index(12)].tool_calls[0]
+        .function
+        .arguments
+        .as_str();
+    assert!(near.len() < arguments.len());
+    assert!(
+        serde_json::from_str::<serde_json::Value>(near).is_ok(),
+        "near-tier arguments stay valid JSON"
+    );
+    // 最近 5 轮原样。
+    assert_eq!(
+        pruned[assistant_index(29)].tool_calls[0]
+            .function
+            .arguments
+            .as_str(),
+        arguments
+    );
+    // 单调：上下文再长一轮，同一个老调用的折叠结果逐字相同。
+    let grown = build(31);
+    let pruned_more = super::prune_old_tool_results(&grown).expect("still over budget");
+    assert_eq!(
+        pruned_more[assistant_index(3)].tool_calls[0]
+            .function
+            .arguments
+            .as_str(),
+        pruned[assistant_index(3)].tool_calls[0]
+            .function
+            .arguments
+            .as_str(),
+        "an old argument fold must not change as the context grows"
+    );
+}
+
+#[test]
+fn old_chat_reasoning_is_dropped_but_signed_blocks_survive() {
+    use zeroth_providers::wire::{
+        AnthropicThinkingBlock, ProviderReasoning, ReasoningReplay, ReasoningRoute,
+    };
+    // 同一回合内，前一工具轮的 Chat 推理会随请求回放（`backend/agents.rs`
+    // 把它挂在 assistant 消息上），而 Anthropic/Responses 的签名块必须原样
+    // 回放。折叠只清掉前者，且只清最近几轮之外的。
+    let cfg = zeroth_providers::config::ModelConfig::fallback();
+    let chat_route = zeroth_providers::wire::ChatReasoningRoute::for_config(&cfg)
+        .expect("the fallback is a Chat route");
+    let block = || AnthropicThinkingBlock::Thinking {
+        thinking: "thought".into(),
+        signature: "sig".into(),
+    };
+    let reasoning = |replay| ProviderReasoning {
+        route: ReasoningRoute::Chat(chat_route.clone()),
+        replay,
+    };
+    let build = |rounds: usize| {
+        let mut msgs = vec![ChatMessage::user("start")];
+        for round in 0..rounds {
+            let mut assistant = ChatMessage::assistant_tool_calls(
+                "",
+                vec![ToolCallSpec::function(format!("c{round}"), "read", "{}")],
+            );
+            assistant.provider_reasoning = Some(match round {
+                0 => reasoning(ReasoningReplay::Text("first thought".into())),
+                1 => reasoning(ReasoningReplay::Details(
+                    vec![serde_json::json!({"type": "reasoning.text", "text": "t"})].into(),
+                    30,
+                )),
+                2 => reasoning(ReasoningReplay::AnthropicBlocks(vec![block()].into())),
+                3 => reasoning(ReasoningReplay::ResponsesItems(
+                    vec![serde_json::json!({"encrypted_content": "x"})].into(),
+                )),
+                _ => reasoning(ReasoningReplay::Text("thought".into())),
+            });
+            msgs.push(assistant);
+            msgs.push(ChatMessage::tool_result(
+                format!("c{round}"),
+                "x".repeat(2_000),
+            ));
+        }
+        msgs
+    };
+    let assistant_index = |round: usize| 1 + round * 2;
+    let pruned = super::prune_old_tool_results(&build(30)).expect("the request is over budget");
+    assert!(
+        pruned[assistant_index(0)].provider_reasoning.is_none(),
+        "old Chat text reasoning is dropped"
+    );
+    assert!(
+        pruned[assistant_index(1)].provider_reasoning.is_none(),
+        "old Chat detail reasoning is dropped"
+    );
+    assert!(
+        pruned[assistant_index(2)].provider_reasoning.is_some(),
+        "signed Anthropic thinking is replayed"
+    );
+    assert!(
+        pruned[assistant_index(3)].provider_reasoning.is_some(),
+        "encrypted Responses reasoning is replayed"
+    );
+    assert!(
+        pruned[assistant_index(29)].provider_reasoning.is_some(),
+        "recent Chat reasoning stays"
+    );
 }
 
 #[test]

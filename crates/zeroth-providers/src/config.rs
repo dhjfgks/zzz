@@ -457,18 +457,11 @@ impl ProvidersFile {
     }
 }
 
-/// The chat base, applying a boundary override through the wire's own
-/// grammar. On Ollama both spellings are hosts; elsewhere a bare host is
-/// completed from the provider's base (`localhost:1234` → LM Studio's `/v1`)
-/// and a path-bearing URL stands as given.
+/// 聊天 base：边界覆盖按 wire 自己的语法处理。Ollama 两种写法都是 host；
+/// 其他地方裸 host 会用供应商 base 补全（`localhost:1234` → LM Studio 的
+/// `/v1`），带路径的 URL 原样保留。
 fn chat_base(provider: &Provider, override_base: Option<&str>) -> String {
-    match (provider.wire_api, override_base) {
-        (WireApi::Ollama, base) => {
-            crate::ollama::host_url(base.unwrap_or(&provider.kwargs.api_base))
-        }
-        (_, Some(base)) => crate::local::base_from_host(base, &provider.kwargs.api_base),
-        (_, None) => provider.kwargs.api_base.clone(),
-    }
+    provider.wire_api.wire().chat_base(provider, override_base)
 }
 
 /// The listing follows the chat base unless a separate one is named. A
@@ -657,8 +650,9 @@ fn report_folded_values(
             "providers.{id}.auth = {auth:?} is not known — using a pasted key"
         ));
     }
-    if provider.wire_api == WireApi::Chat
-        && let Some(wire) = wire_text.filter(|wire| wire != "chat")
+    if let Some(wire) = wire_text
+        .as_deref()
+        .filter(|wire| crate::wires::from_name(wire).is_none())
     {
         issues.push(format!(
             "providers.{id}.wire_api = {wire:?} is not known — using chat completions"
@@ -695,7 +689,7 @@ fn base_is_usable(id: &str, provider: &Provider, fate: &str, issues: &mut Vec<St
         ));
         return false;
     }
-    if provider.wire_api == WireApi::Ollama {
+    if !provider.wire_api.wire().base_is_url() {
         return true;
     }
     let listing = provider

@@ -306,7 +306,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"outpu
 data: {"type":"message_stop"}
 "#.to_vec())).unwrap();
     drop(tx);
-    let mut outcome = drain_anthropic(&rx, &CancelToken::new(), |_| {}).unwrap();
+    let mut outcome = crate::anthropic::drain_anthropic(&rx, &CancelToken::new(), |_| {}).unwrap();
     assert_eq!(outcome.tool_calls.len(), 1);
     let mut assistant = ChatMessage::assistant_tool_calls(
         "",
@@ -340,7 +340,7 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
 data: [DONE]
 "#.to_vec())).unwrap();
     drop(tx);
-    let mut outcome = drain_responses(&rx, &CancelToken::new(), |_| {}).unwrap();
+    let mut outcome = crate::responses::drain_responses(&rx, &CancelToken::new(), |_| {}).unwrap();
     assert_eq!(outcome.tool_calls.len(), 1);
     let mut assistant = ChatMessage::assistant_tool_calls(
         "",
@@ -784,6 +784,31 @@ fn no_proxy_client() -> reqwest::blocking::Client {
 /// 请求体连接被拒时呈现的形态。
 fn non_connect_failure(client: &reqwest::blocking::Client) -> reqwest::Error {
     client.get("ftp://127.0.0.1/x").send().unwrap_err()
+}
+
+#[test]
+fn a_request_observer_sees_the_exact_body_length_before_the_send() {
+    // `ZEROTH_TIMING` 的 `request.context-bytes` 必须是**真实上传**的字节数，
+    // 而不是某几条消息的文本长度：请求体在发送前已经算好精确的
+    // Content-Length，观察者拿到的就是它（`docs/providers/request-size.md`）。
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let mut cfg = ModelConfig::fallback();
+    cfg.api_base = format!("http://127.0.0.1:{}", refused_port());
+    cfg.api_key = Some("test".into());
+    let seen = Arc::new(AtomicU64::new(0));
+    let note = Arc::clone(&seen);
+    let client = OpenAiClient::new(cfg).with_request_observer(move |bytes| {
+        note.store(bytes, Ordering::SeqCst);
+    });
+    let messages = vec![ChatMessage::user("hello")];
+    let expected = client.request_stream(messages.clone()).expect("streams").1;
+    let _ = client.stream_chat(messages, &CancelToken::new(), |_| {});
+    assert_eq!(
+        seen.load(Ordering::SeqCst),
+        expected,
+        "the observer sees the body's exact Content-Length"
+    );
 }
 
 #[test]
@@ -1399,7 +1424,7 @@ fn drain_anthropic_queued(events: Vec<Result<Vec<u8>>>) -> (Result<StreamOutcome
     }
     drop(tx);
     let mut deltas = Vec::new();
-    let out = drain_anthropic(&rx, &CancelToken::new(), |d| deltas.push(d));
+    let out = crate::anthropic::drain_anthropic(&rx, &CancelToken::new(), |d| deltas.push(d));
     (out, deltas)
 }
 
@@ -1608,7 +1633,7 @@ fn drain_responses_queued(events: Vec<Result<Vec<u8>>>) -> (Result<StreamOutcome
     }
     drop(tx);
     let mut deltas = Vec::new();
-    let out = drain_responses(&rx, &CancelToken::new(), |d| deltas.push(d));
+    let out = crate::responses::drain_responses(&rx, &CancelToken::new(), |d| deltas.push(d));
     (out, deltas)
 }
 

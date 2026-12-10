@@ -1,17 +1,17 @@
-//! A streaming client for OpenAI-compatible endpoints.
+//! OpenAI 兼容端点的流式客户端。
 //!
-//! It speaks to anything that accepts the `/chat/completions` shape: OpenAI,
-//! OpenRouter, Groq, Together, SambaNova, Ollama's compatibility layer, and
-//! so on. The endpoint/payload builders and the SSE frame parsing are pure
-//! and unit-tested; [`OpenAiClient::stream_chat`] is the boundary that issues
-//! the blocking request and drains it. See `docs/providers/llm.md`.
+//! 它面向所有接受 `/chat/completions` 形态的服务：OpenAI、OpenRouter、
+//! Groq、Together、SambaNova、Ollama 的兼容层等等。端点与载荷构建、SSE 帧
+//! 解析都是纯函数并有单测；[`OpenAiClient::stream_chat`] 是发出阻塞请求并
+//! 消费响应的边界。各 wire 的差异由 [`crate::wires::Wire`] 实现持有，见
+//! `docs/providers/llm.md`。
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 use std::{borrow::Cow, io::Read};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::body::{BodyReader, BodySource, streamed_request};
 use super::{ChatMessage, LlmError, Result};
@@ -113,13 +113,51 @@ pub struct OpenAiClient {
     /// The Chat Completions `tools` array. Empty means no tools, and
     /// `tool_choice` is omitted. Set through [`OpenAiClient::with_tools`].
     tools: Vec<serde_json::Value>,
+    /// 每次真正发出的请求体字节数观察者 —— 边界层的 `ZEROTH_TIMING`
+    /// 探针。库本身不写日志，只把 Content-Length 交出去
+    /// （`docs/providers/request-size.md`）。
+    observer: Option<RequestObserver>,
+}
+
+/// 一个请求发送前的字节数回调。由边界层注入，因此这个库不需要知道
+/// 计时文件、环境变量或 TUI。
+#[derive(Clone)]
+pub struct RequestObserver(std::sync::Arc<dyn Fn(u64) + Send + Sync>);
+
+impl RequestObserver {
+    #[must_use]
+    pub fn new(observer: impl Fn(u64) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(observer))
+    }
+
+    fn note(&self, bytes: u64) {
+        (self.0)(bytes);
+    }
+}
+
+impl std::fmt::Debug for RequestObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RequestObserver(..)")
+    }
 }
 
 impl OpenAiClient {
     #[must_use]
     pub fn new(cfg: ModelConfig) -> Self {
         let tools = Vec::new();
-        Self { tools, cfg }
+        Self {
+            tools,
+            cfg,
+            observer: None,
+        }
+    }
+
+    /// 每次请求体构造完成后回调它的精确字节数。重试的每一次尝试都会
+    /// 回调一次——那是真实发生的上传。
+    #[must_use]
+    pub fn with_request_observer(mut self, observer: impl Fn(u64) + Send + Sync + 'static) -> Self {
+        self.observer = Some(RequestObserver::new(observer));
+        self
     }
 
     /// Take the reasoning data this round's provider issued, scoped to the
@@ -130,65 +168,7 @@ impl OpenAiClient {
         &self,
         outcome: &mut StreamOutcome,
     ) -> Option<crate::wire::ProviderReasoning> {
-        use crate::config::WireApi;
-        use crate::wire::{
-            AnthropicThinkingBlock, ProviderReasoning, ReasoningReplay, ReasoningRoute,
-            ReasoningRouteKey,
-        };
-        match self.cfg.wire_api {
-            WireApi::Chat => {
-                let route = crate::wire::ChatReasoningRoute::for_config(&self.cfg)?;
-                let replay = if let Some(details) = outcome.chat_reasoning_details.take() {
-                    ReasoningReplay::Details(details.blocks.into(), details.bytes)
-                } else {
-                    let text = &outcome.text.reasoning;
-                    if text.is_empty() || text.len() > crate::chat_reasoning::REPLAY_MAX_BYTES {
-                        return None;
-                    }
-                    ReasoningReplay::Text(std::sync::Arc::from(text.as_str()))
-                };
-                Some(ProviderReasoning {
-                    route: ReasoningRoute::Chat(route),
-                    replay,
-                })
-            }
-            WireApi::Anthropic => {
-                let stored = outcome.anthropic_thinking.take()?;
-                let useful: Vec<AnthropicThinkingBlock> = stored
-                    .into_iter()
-                    .filter(|block| match block {
-                        AnthropicThinkingBlock::Thinking { signature, .. } => !signature.is_empty(),
-                        AnthropicThinkingBlock::Redacted { data } => !data.is_empty(),
-                    })
-                    .collect();
-                if useful.is_empty() {
-                    return None;
-                }
-                Some(ProviderReasoning {
-                    route: ReasoningRoute::Anthropic(ReasoningRouteKey::for_config(&self.cfg)),
-                    replay: ReasoningReplay::AnthropicBlocks(useful.into()),
-                })
-            }
-            WireApi::Responses => {
-                let stored = outcome.responses_reasoning.take()?;
-                let encrypted: Vec<serde_json::Value> = stored
-                    .into_iter()
-                    .filter(|item| {
-                        item.get("encrypted_content")
-                            .and_then(serde_json::Value::as_str)
-                            .is_some_and(|content| !content.is_empty())
-                    })
-                    .collect();
-                if encrypted.is_empty() {
-                    return None;
-                }
-                Some(ProviderReasoning {
-                    route: ReasoningRoute::Responses(ReasoningRouteKey::for_config(&self.cfg)),
-                    replay: ReasoningReplay::ResponsesItems(encrypted.into()),
-                })
-            }
-            WireApi::Ollama => None,
-        }
+        self.cfg.wire_api.wire().replay(&self.cfg, outcome)
     }
 
     /// Offer these tool definitions to the model (added to the payload as
@@ -240,18 +220,15 @@ impl OpenAiClient {
         }
     }
 
-    /// Where this request goes — the path belongs to the wire format, not
-    /// the provider: Responses and Chat Completions are different endpoints
-    /// under the same base (`docs/providers/chatgpt.md`).
+    /// 这次请求发往哪里：路径属于 wire 格式而不是供应商，同一个 base 下
+    /// Responses 与 Chat Completions 是不同的端点（`docs/providers/chatgpt.md`）。
     fn request_url(&self, override_base: Option<&str>) -> String {
-        let base = self.base_url(override_base);
-        let path = match self.cfg.wire_api {
-            crate::config::WireApi::Responses => "/responses",
-            crate::config::WireApi::Anthropic => "/messages",
-            crate::config::WireApi::Ollama => "/api/chat",
-            crate::config::WireApi::Chat => "/chat/completions",
-        };
-        format!("{base}{path}")
+        format!("{}{}", self.base_url(override_base), self.wire().path())
+    }
+
+    /// 这个配置对应的 wire 实现。
+    fn wire(&self) -> &'static dyn crate::wires::Wire {
+        self.cfg.wire_api.wire()
     }
 
     /// The streaming request body as a JSON tree — `chat_request` serialized
@@ -259,172 +236,161 @@ impl OpenAiClient {
     /// [`request_stream`](Self::request_stream), which never builds the tree.
     #[must_use]
     pub fn build_payload(&self, messages: &[ChatMessage]) -> serde_json::Value {
-        serde_json::to_value(self.chat_request(Cow::Borrowed(messages)))
-            .unwrap_or(serde_json::Value::Null)
+        serde_json::to_value(chat_request(
+            &self.cfg,
+            &self.tools,
+            Cow::Borrowed(messages),
+        ))
+        .unwrap_or(serde_json::Value::Null)
     }
+}
 
-    /// A Chat Completions request: model, messages, `stream: true` with the
-    /// standard `stream_options.include_usage` (requesting the final usage
-    /// frame app token accounting aligns with), optional temperature, the
-    /// prompt-cache fields (`docs/providers/prompt-caching.md` — explicit
-    /// `cache_control` breakpoints where a model needs them, plus the
-    /// session's affinity key as `prompt_cache_key` / OpenRouter's
-    /// `session_id`), any provider `extra_body` merged in (e.g.
-    /// `venice_parameters`), and — for models that reason — the active
-    /// thinking mode (`docs/providers/reasoning.md`).
-    ///
-    /// Every field but messages lives in one small tree; messages goes in
-    /// **by reference** and is serialized in place. Materializing the whole
-    /// conversation as a `Value` would copy megabytes of pasted base64 images
-    /// once per turn, which `docs/architecture/memory.md` traces to process
-    /// growth. Only explicitly cached models make a copy — a shallow one
-    /// whose images are shared — so they can carry breakpoints.
-    fn chat_request<'a>(&'a self, messages: Cow<'a, [ChatMessage]>) -> ChatRequest<'a> {
-        let mut fields = serde_json::Map::new();
-        fields.insert("stream".to_string(), json!(true));
-        // Both bundled providers honour the standard OpenAI switch and answer
-        // with a final usage frame (cache details included). A shim that does
-        // not accept it can have it removed with `drop_params` (through
-        // `drop_refused`, applied last) — a kwarg can change it, but TOML has
-        // no null, so never remove it there.
-        fields.insert("stream_options".to_string(), json!({"include_usage": true}));
+/// 构造一个 Chat Completions 请求：模型、消息、`stream: true` 与标准的
+/// `stream_options.include_usage`（请求最后的 usage 帧，让应用侧的 token
+/// 记账与之一致）、可选温度、提示缓存字段
+/// （`docs/providers/prompt-caching.md`：模型需要时加显式 `cache_control`
+/// 断点，以及会话亲和 key 的 `prompt_cache_key` / OpenRouter 的
+/// `session_id`）、合并进来的供应商 `extra_body`（例如
+/// `venice_parameters`），以及会推理模型的当前思考模式
+/// （`docs/providers/reasoning.md`）。
+///
+/// 除消息外所有字段都在一棵小树里；消息按**引用**传入并就地序列化。
+/// 把整段对话物化成 `Value` 会在每一轮复制数 MB 的 base64 图片，
+/// `docs/architecture/memory.md` 把它追到了进程增长上。只有显式缓存的
+/// 模型才复制一份浅拷贝（图片共享），以便携带断点。
+fn chat_request<'a>(
+    cfg: &'a ModelConfig,
+    tools: &'a [Value],
+    messages: Cow<'a, [ChatMessage]>,
+) -> ChatRequest<'a> {
+    let mut fields = serde_json::Map::new();
+    fields.insert("stream".to_string(), json!(true));
+    // 两个内置供应商都认标准的 OpenAI 开关，并回一个带缓存明细的最终
+    // usage 帧。不接受的 shim 可以用 `drop_params`（最后应用的
+    // `drop_refused`）去掉它 —— kwarg 也能改，但 TOML 没有 null，所以
+    // 不要在 TOML 里删除。
+    fields.insert("stream_options".to_string(), json!({"include_usage": true}));
 
-        // Models with explicit caching (anthropic/qwen ids reached through an
-        // OpenRouter-style aggregator) cache only marked blocks: give a copy
-        // of the conversation ephemeral breakpoints. Implicitly cached
-        // providers (OpenAI, Venice, …) keep the untouched plain-string form
-        // — and so does a keyless provider: a user-run server (LM Studio's
-        // `qwen/qwen3-8b`) spells its id the aggregator's way but charges no
-        // prompt-cache fee for breakpoints.
-        let messages = if !self.cfg.auth.key_optional()
-            && crate::cache::needs_cache_breakpoints(&self.cfg.model)
-        {
-            let mut marked = messages.into_owned();
-            crate::cache::apply_cache_breakpoints(&mut marked);
-            Cow::Owned(marked)
-        } else {
-            messages
-        };
+    // 显式缓存的模型（通过 OpenRouter 类聚合器访问的 anthropic/qwen id）
+    // 只缓存被标记的块：给对话副本加临时断点。隐式缓存（OpenAI、Venice
+    // 等）保持未改动的纯字符串形态 —— 无 key 的供应商也一样：用户自己跑
+    // 的服务（LM Studio 的 `qwen/qwen3-8b`）沿用了聚合器的 id 写法，但
+    // 断点不会产生提示缓存费用。
+    let messages = if !cfg.auth.key_optional() && crate::cache::needs_cache_breakpoints(&cfg.model)
+    {
+        let mut marked = messages.into_owned();
+        crate::cache::apply_cache_breakpoints(&mut marked);
+        Cow::Owned(marked)
+    } else {
+        messages
+    };
 
-        if let Some(key) = self.cfg.cache_key.as_deref().filter(|key| !key.is_empty()) {
-            // The per-session affinity key: the standard OpenAI
-            // `prompt_cache_key` (OpenRouter and Venice both accept it),
-            // plus OpenRouter's own `session_id` so its router pins the
-            // session to one upstream provider — a cache written on one
-            // provider is unreadable on another. Venice rejects unknown
-            // keys ("Unrecognized key(s)"), so `session_id` stays
-            // OpenRouter-gated.
-            fields.insert("prompt_cache_key".to_string(), json!(key));
-            let openrouter = self
-                .cfg
-                .api_base
-                .to_ascii_lowercase()
-                .contains("openrouter");
-            if openrouter {
-                fields.insert("session_id".to_string(), json!(key));
-            }
+    if let Some(key) = cfg.cache_key.as_deref().filter(|key| !key.is_empty()) {
+        // 每会话亲和 key：标准的 OpenAI `prompt_cache_key`（OpenRouter 和
+        // Venice 都接受），再加 OpenRouter 自己的 `session_id`，让路由器
+        // 把会话固定到同一个上游 —— 在一个供应商写的缓存另一个读不到。
+        // Venice 会拒绝未知 key（"Unrecognized key(s)"），所以
+        // `session_id` 只在 OpenRouter 下发。
+        fields.insert("prompt_cache_key".to_string(), json!(key));
+        let openrouter = cfg.api_base.to_ascii_lowercase().contains("openrouter");
+        if openrouter {
+            fields.insert("session_id".to_string(), json!(key));
         }
-        if let Some(temperature) = self.cfg.temperature {
-            fields.insert("temperature".to_string(), json!(temperature));
+    }
+    if let Some(temperature) = cfg.temperature {
+        fields.insert("temperature".to_string(), json!(temperature));
+    }
+    // 选择的速度档位（`docs/providers/fast-mode.md`）—— OpenAI 自己的
+    // `service_tier`，chat completions 与 Responses wire 接受方式一致。
+    // 永远是模型记录里列出的档位，所以这里没有供应商会看到其 shim 拒绝的
+    // 字段。
+    if let Some(tier) = cfg.service_tier.as_deref() {
+        fields.insert("service_tier".to_string(), json!(tier));
+    }
+    // 输出上限：模型声明的上限夹到保守默认值。在 `extra_body` 之前插入，
+    // 供应商块自己的 `max_tokens` 仍然优先（`drop_params` 也能移除）。
+    fields.insert(
+        "max_tokens".to_string(),
+        json!(cfg.output_cap(zeroth_model::limits::DEFAULT_MAX_OUTPUT_TOKENS)),
+    );
+    if !tools.is_empty() {
+        fields.insert("tools".to_string(), json!(tools));
+        fields.insert("tool_choice".to_string(), json!("auto"));
+    }
+    for (key, value) in &cfg.extra_body {
+        fields.insert(key.clone(), value.clone());
+    }
+    // 思考字段在 `extra_body` **之后**应用，所以用户的 Ctrl+T 选择压过
+    // 文件里的静态值（页脚绝不能声称一个过期的 `disable_thinking: true`
+    // 会悄悄覆盖掉的档位）。
+    if cfg.thinking.is_some() && cfg.known_chat_model().is_some() {
+        // 显式选择拥有这些字段。过期的、不受支持的选择不能落回
+        // `extra_body` 里的另一档。
+        for field in ["thinking", "reasoning_effort", "reasoning"] {
+            fields.remove(field);
         }
-        // The chosen speed tier (`docs/providers/fast-mode.md`) — OpenAI's
-        // own `service_tier`, accepted identically by chat completions and
-        // the Responses wire. Always a tier listed in the model's record, so
-        // no provider here sees a field its shim would reject.
-        if let Some(tier) = self.cfg.service_tier.as_deref() {
-            fields.insert("service_tier".to_string(), json!(tier));
-        }
-        // Output cap: the model's declared ceiling clamped to the
-        // conservative default. Inserted before `extra_body`, so a provider
-        // block's own `max_tokens` still wins (`drop_params` can remove it).
-        fields.insert(
-            "max_tokens".to_string(),
-            json!(
-                self.cfg
-                    .output_cap(zeroth_model::limits::DEFAULT_MAX_OUTPUT_TOKENS)
-            ),
-        );
-        if !self.tools.is_empty() {
-            fields.insert("tools".to_string(), json!(self.tools));
-            fields.insert("tool_choice".to_string(), json!("auto"));
-        }
-        for (key, value) in &self.cfg.extra_body {
-            fields.insert(key.clone(), value.clone());
-        }
-        // Thinking is applied *after* `extra_body`, so the user's Ctrl+T
-        // choice outranks a static value configured in the file (the footer
-        // must never claim an effort level that a stale
-        // `disable_thinking: true` silently overrides).
-        if self.cfg.thinking.is_some() && self.cfg.known_chat_model().is_some() {
-            // An explicit choice owns these fields. A stale, unsupported
-            // choice must not fall through to another level in `extra_body`.
-            for field in ["thinking", "reasoning_effort", "reasoning"] {
-                fields.remove(field);
-            }
-        }
-        if let Some(mode) = self.cfg.effective_chat_thinking() {
-            // The field the provider's server reads: OpenRouter's `reasoning`
-            // object by default, or OpenAI's top-level `reasoning_effort`
-            // when the block declares it — never both, since the other is an
-            // unknown field to a server reading one
-            // (`docs/providers/user-providers.md`).
-            match self.cfg.reasoning_param {
-                crate::config::ReasoningParam::Reasoning => {
-                    if let Some(body) = super::reasoning::reasoning_body(mode) {
-                        fields.insert("reasoning".to_string(), body);
-                    }
-                }
-                crate::config::ReasoningParam::ReasoningEffort => {
-                    if let Some(effort) = super::reasoning::reasoning_effort_value(mode) {
-                        fields.insert("reasoning_effort".to_string(), json!(effort));
-                    }
-                }
-                // Native DeepSeek: a `thinking` object says whether the model
-                // reasons, and an explicit ladder level rides beside it as
-                // `reasoning_effort` — never OpenRouter's `reasoning` object,
-                // which DeepSeek does not read
-                // (`docs/research/deepseek-adaptation.md`).
-                crate::config::ReasoningParam::DeepSeek => {
-                    let enabled = mode != super::reasoning::ThinkingMode::Off;
-                    fields.insert(
-                        "thinking".to_string(),
-                        json!({"type": if enabled { "enabled" } else { "disabled" }}),
-                    );
-                    if let Some(effort) = super::reasoning::effort_label(mode) {
-                        fields.insert("reasoning_effort".to_string(), json!(effort));
-                    }
+    }
+    if let Some(mode) = cfg.effective_chat_thinking() {
+        // 供应商服务端读的字段：默认是 OpenRouter 的 `reasoning` 对象，
+        // 配置块声明时用 OpenAI 顶层的 `reasoning_effort` —— 绝不同时
+        // 下发，因为对只读其中一个的服务端，另一个是未知字段
+        // （`docs/providers/user-providers.md`）。
+        match cfg.reasoning_param {
+            crate::config::ReasoningParam::Reasoning => {
+                if let Some(body) = super::reasoning::reasoning_body(mode) {
+                    fields.insert("reasoning".to_string(), body);
                 }
             }
-            // Venice ignores `reasoning.enabled` — its switch is
-            // `venice_parameters.disable_thinking`. A provider carrying a
-            // `venice_parameters` table (the Venice family marker) keeps it
-            // in sync with the mode; other table keys survive. A provider
-            // without the table (OpenRouter) stays clean.
-            if let Some(venice) = fields
-                .get_mut("venice_parameters")
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                venice.insert(
-                    "disable_thinking".to_string(),
-                    json!(mode == super::reasoning::ThinkingMode::Off),
+            crate::config::ReasoningParam::ReasoningEffort => {
+                if let Some(effort) = super::reasoning::reasoning_effort_value(mode) {
+                    fields.insert("reasoning_effort".to_string(), json!(effort));
+                }
+            }
+            // 原生 DeepSeek：`thinking` 对象说明模型是否推理，显式的档位
+            // 以 `reasoning_effort` 并列下发 —— 绝不用 OpenRouter 的
+            // `reasoning` 对象，DeepSeek 不读它
+            // （`docs/research/deepseek-adaptation.md`）。
+            crate::config::ReasoningParam::DeepSeek => {
+                let enabled = mode != super::reasoning::ThinkingMode::Off;
+                fields.insert(
+                    "thinking".to_string(),
+                    json!({"type": if enabled { "enabled" } else { "disabled" }}),
                 );
+                if let Some(effort) = super::reasoning::effort_label(mode) {
+                    fields.insert("reasoning_effort".to_string(), json!(effort));
+                }
             }
         }
-        // Last, so a field the server rejects is removed after everything
-        // that might have inserted it (`docs/providers/user-providers.md`).
-        self.cfg.drop_refused(&mut fields);
-
-        ChatRequest {
-            model: Cow::Borrowed(&self.cfg.model),
-            messages: Messages {
-                list: messages,
-                reasoning_content: self.cfg.needs_reasoning_content(),
-                reasoning_route: crate::wire::ChatReasoningRoute::for_config(&self.cfg),
-            },
-            fields,
+        // Venice 忽略 `reasoning.enabled` —— 它的开关是
+        // `venice_parameters.disable_thinking`。带 `venice_parameters` 表
+        // （Venice 家族标记）的供应商让它与模式同步；表内其他 key 保留。
+        // 没有该表的供应商（OpenRouter）保持干净。
+        if let Some(venice) = fields
+            .get_mut("venice_parameters")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            venice.insert(
+                "disable_thinking".to_string(),
+                json!(mode == super::reasoning::ThinkingMode::Off),
+            );
         }
     }
+    // 最后应用：服务端拒绝的字段在所有可能插入它的代码之后移除
+    // （`docs/providers/user-providers.md`）。
+    cfg.drop_refused(&mut fields);
 
+    ChatRequest {
+        model: Cow::Borrowed(&cfg.model),
+        messages: Messages {
+            list: messages,
+            reasoning_content: cfg.needs_reasoning_content(),
+            reasoning_route: crate::wire::ChatReasoningRoute::for_config(cfg),
+        },
+        fields,
+    }
+}
+
+impl OpenAiClient {
     /// The streaming request as a body reader plus its exact byte length.
     ///
     /// # Errors
@@ -435,30 +401,12 @@ impl OpenAiClient {
     }
 
     fn request_body(&self, messages: Vec<ChatMessage>) -> Result<(BodyReader, u64)> {
-        match self.cfg.wire_api {
-            crate::config::WireApi::Chat => {
-                streamed_request(self.chat_request(Cow::Owned(messages)).into_owned())
-            }
-            crate::config::WireApi::Responses => {
-                streamed_request(crate::responses::RequestSource::new(
-                    self.cfg.clone(),
-                    self.tools.clone(),
-                    messages,
-                ))
-            }
-            crate::config::WireApi::Anthropic => {
-                streamed_request(crate::anthropic::RequestSource::new(
-                    self.cfg.clone(),
-                    self.tools.clone(),
-                    messages,
-                ))
-            }
-            crate::config::WireApi::Ollama => streamed_request(crate::ollama::RequestSource::new(
-                self.cfg.clone(),
-                self.tools.clone(),
-                messages,
-            )),
-        }
+        self.wire().body(&self.cfg, &self.tools, messages)
+    }
+
+    /// 给失败补上“下一步做什么”的提示，具体由当前 wire 决定。
+    fn explain(&self, error: LlmError) -> LlmError {
+        self.wire().explain(&self.cfg, &self.base_url(None), error)
     }
 
     /// Stream one completion, calling `on_delta` for each non-empty split
@@ -484,7 +432,7 @@ impl OpenAiClient {
         &self,
         messages: Vec<ChatMessage>,
         cancel: &CancelToken,
-        on_delta: impl FnMut(Delta),
+        mut on_delta: impl FnMut(Delta),
         sent: &mut bool,
     ) -> Result<StreamOutcome> {
         *sent = false;
@@ -504,14 +452,10 @@ impl OpenAiClient {
         // (`docs/providers/offline.md`): the same client, so the probe takes
         // the same path as the request did.
         let reach = Reachability::new(client.clone(), &url);
-        // Ollama streams NDJSON, not SSE; the header says which.
-        let accept = match self.cfg.wire_api {
-            crate::config::WireApi::Ollama => "application/x-ndjson",
-            _ => "text/event-stream",
-        };
+        // accept 头由 wire 决定：Ollama 流的是 NDJSON，不是 SSE。
         let mut request = client
             .post(url)
-            .header("accept", accept)
+            .header("accept", self.wire().accept())
             .header("content-type", "application/json");
         if let Some(key) = &auth.bearer {
             request = request.bearer_auth(key);
@@ -527,6 +471,12 @@ impl OpenAiClient {
         // The body streams from the serializer thread as the transport
         // uploads it — never held whole (`docs/architecture/memory.md`).
         let (body, length) = self.request_body(messages)?;
+        // 精确的上传字节数，在发送前交给边界层的计时探针：缓存只省
+        // prefill，不省上传，所以"等很久才有第一个字"要量这个数
+        // （`docs/providers/request-size.md`）。
+        if let Some(observer) = &self.observer {
+            observer.note(length);
+        }
         request = request.body(reqwest::blocking::Body::sized(body, length));
 
         // All blocking network IO — the send/header exchange and every body
@@ -540,106 +490,8 @@ impl OpenAiClient {
         // detach-don't-join discipline, docs/input/interrupt.md).
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || run_transport(request, &tx, &reach));
-        let outcome = match self.cfg.wire_api {
-            crate::config::WireApi::Chat => drain_stream(&rx, cancel, on_delta),
-            crate::config::WireApi::Responses => drain_responses(&rx, cancel, on_delta),
-            crate::config::WireApi::Anthropic => drain_anthropic(&rx, cancel, on_delta),
-            crate::config::WireApi::Ollama => drain_ollama(&rx, cancel, on_delta),
-        };
+        let outcome = self.wire().drain(&rx, cancel, &mut on_delta);
         outcome.map_err(|error| self.explain(error))
-    }
-
-    /// Add guidance to a failure so it names the next step: for Ollama the
-    /// server command, for local servers the `/login` test, and for hosted
-    /// providers the plan/quota/billing page. The advice modules own the
-    /// status/code vocabulary; this only picks which one applies.
-    fn explain(&self, error: LlmError) -> LlmError {
-        if self.cfg.wire_api == crate::config::WireApi::Ollama {
-            return match error {
-                LlmError::Http(message) => {
-                    let base = self.base_url(None);
-                    match crate::ollama::connection_advice(&base, &message) {
-                        Some(advice) => LlmError::Http(advice),
-                        None => LlmError::Http(message),
-                    }
-                }
-                // A server that is not running on this machine is not an
-                // outage to wait out: the refusal becomes a bounded-retry
-                // `ollama serve` suggestion, shown within seconds. A remote
-                // host (Ollama's cloud, an `OLLAMA_HOST` elsewhere) keeps
-                // waiting (`docs/providers/offline.md`).
-                LlmError::Unreachable { host, message } => {
-                    let base = self.base_url(None);
-                    let local = crate::ollama::is_local_base(&base);
-                    match crate::ollama::connection_advice(&base, &message).filter(|_| local) {
-                        Some(advice) => LlmError::Http(advice),
-                        None => LlmError::Unreachable { host, message },
-                    }
-                }
-                LlmError::Api { status, body } => {
-                    match crate::ollama::advice(status, &body, &self.cfg.model) {
-                        Some(advice) => LlmError::Api {
-                            status,
-                            body: advice,
-                        },
-                        None => LlmError::Api { status, body },
-                    }
-                }
-                other => other,
-            };
-        }
-        // A keyless server on this machine refusing a connection means it is
-        // not running (LM Studio closed, llama.cpp server not started): offer
-        // the sentence `/login` tests with, on a bounded retry, like the
-        // Ollama advice above, rather than waiting for the internet. A keyed
-        // provider on `localhost` is a forwarding proxy and keeps waiting
-        // (`docs/providers/offline.md`).
-        if self.cfg.auth.key_optional()
-            && let LlmError::Unreachable { message, .. } = &error
-            && let Some(advice) =
-                crate::local::refused_advice(&self.cfg.provider_name, &self.base_url(None), message)
-        {
-            return LlmError::Http(advice);
-        }
-        let LlmError::Api { status, body } = &error else {
-            return error;
-        };
-        let advice = match self.cfg.auth {
-            // A pasted Anthropic key sees the same refusals, minus the
-            // login-specific ones: the advice module distinguishes them by
-            // status and code, so one module serves both.
-            crate::config::AuthScheme::ApiKey
-                if self.cfg.wire_api == crate::config::WireApi::Anthropic =>
-            {
-                crate::advice::anthropic_advice(*status, body)
-            }
-            // A pasted Cline key meets the signed-in plan and credit
-            // refusals, plus a 401 worded for Cline's own client, which here
-            // means the key (`docs/providers/cline.md`).
-            crate::config::AuthScheme::ApiKey
-                if crate::advice::is_cline_base(&self.cfg.api_base) =>
-            {
-                crate::advice::cline_advice(*status, body)
-            }
-            // A server the user runs: prompts longer than LM Studio's loaded
-            // context, and tokens the server came to require after `/login`
-            // saved its address (`docs/providers/local-models.md`).
-            crate::config::AuthScheme::OptionalKey => crate::local::refusal_advice(
-                &self.cfg.provider_name,
-                &self.base_url(None),
-                &self.cfg.model,
-                *status,
-                body,
-            ),
-            crate::config::AuthScheme::ApiKey => None,
-        };
-        match advice {
-            Some(advice) => LlmError::Api {
-                status: *status,
-                body: advice,
-            },
-            None => error,
-        }
     }
 }
 
@@ -836,265 +688,11 @@ fn run_transport(
 // Draining a stream
 // ---------------------------------------------------------------------------
 
-/// Drain a **Responses** stream (`docs/providers/chatgpt.md`). Same
-/// cancellation rhythm and transport contract as [`drain_stream`]; only the
-/// frame vocabulary differs, so both yield the same [`StreamOutcome`]
-/// currency and nothing above this module can tell them apart.
-///
-/// The one structural difference: tool calls arrive **whole**, on a single
-/// `response.output_item.done` frame, whereas Chat Completions trickles them
-/// out as `tool_calls` fragments. So there is no accumulator here — the
-/// fragments that *are* streamed (the name when an item opens, argument
-/// deltas after it) are surfaced only under the item's `output_index`, for
-/// the counters and the live preview, and the finished item supplies the
-/// parts the fragments never carried (`responses::ToolStreams`,
-/// `docs/ui/write-streaming.md`).
-fn drain_responses(
-    rx: &Receiver<Result<Vec<u8>>>,
-    cancel: &CancelToken,
-    mut on_delta: impl FnMut(Delta),
-) -> Result<StreamOutcome> {
-    let mut text = String::new();
-    let mut reasoning = String::new();
-    let mut tool_calls: Vec<ToolCallRequest> = Vec::new();
-    let mut finish_reason: Option<String> = None;
-    let mut usage: Option<TokenUsage> = None;
-    let mut reasoning_items: Vec<serde_json::Value> = Vec::new();
-    // Which call each frame belongs to, and what each call has already sent:
-    // that determines how much a finished item still owes the preview and
-    // the counters.
-    let mut previews = crate::responses::ToolStreams::default();
-    pump_lines(rx, cancel, &mut |line: &[u8]| {
-        let Ok(frame) = std::str::from_utf8(line) else {
-            return SseStep::Continue;
-        };
-        let Some(data) = sse_data(frame) else {
-            return SseStep::Continue;
-        };
-        if data == "[DONE]" {
-            return SseStep::Done;
-        }
-        match crate::responses::parse_event(data) {
-            crate::responses::ResponseEvent::Text(chunk) => {
-                if !chunk.is_empty() {
-                    text.push_str(&chunk);
-                    on_delta(Delta {
-                        response: chunk,
-                        ..Delta::default()
-                    });
-                }
-            }
-            crate::responses::ResponseEvent::Reasoning(chunk) => {
-                if !chunk.is_empty() {
-                    reasoning.push_str(&chunk);
-                    on_delta(Delta {
-                        reasoning: chunk,
-                        ..Delta::default()
-                    });
-                }
-            }
-            crate::responses::ResponseEvent::ToolOpened { slot, name } => {
-                if let Some(piece) = previews.opened(slot, &name) {
-                    on_delta(Delta {
-                        tool_calls: vec![piece],
-                        ..Delta::default()
-                    });
-                }
-            }
-            crate::responses::ResponseEvent::ToolFragment { slot, delta } => {
-                if !delta.is_empty() {
-                    on_delta(Delta {
-                        tool_calls: vec![previews.fragment(slot, delta)],
-                        ..Delta::default()
-                    });
-                }
-            }
-            crate::responses::ResponseEvent::ToolCall { slot, call } => {
-                if let Some(piece) = previews.finished(slot, &call) {
-                    on_delta(Delta {
-                        tool_calls: vec![piece],
-                        ..Delta::default()
-                    });
-                }
-                tool_calls.push(call);
-            }
-            crate::responses::ResponseEvent::ReasoningItem(item) => {
-                push_reasoning_item(&mut reasoning_items, item);
-            }
-            crate::responses::ResponseEvent::Completed {
-                usage: reported,
-                status,
-                reason,
-                reasoning_items: final_items,
-            } => {
-                for item in final_items.unwrap_or_default() {
-                    push_reasoning_item(&mut reasoning_items, item);
-                }
-                if reported.is_some() {
-                    usage = reported;
-                }
-                // A round that asked for tools ended *for* those tools, and
-                // the agent loop uses this to decide whether to go again. An
-                // unfinished round says why it stopped early: the reason,
-                // not the bare `incomplete` status, is what separates a reply
-                // cut at the output cap from other truncations
-                // (docs/architecture/unfinished-replies.md).
-                finish_reason = Some(if tool_calls.is_empty() {
-                    reason.or(status).unwrap_or_else(|| "stop".to_string())
-                } else {
-                    "tool_calls".to_string()
-                });
-                return SseStep::Done;
-            }
-            crate::responses::ResponseEvent::Failed(message) => {
-                return SseStep::Fail(LlmError::Api {
-                    status: 0,
-                    body: message,
-                });
-            }
-            crate::responses::ResponseEvent::Ignored => {}
-        }
-        SseStep::Continue
-    })?;
-    let mut outcome = StreamOutcome {
-        text: crate::thinking::ChatStreamResult {
-            response: text,
-            reasoning,
-        },
-        tool_calls,
-        ..StreamOutcome::default()
-    };
-    outcome.finish_reason = finish_reason;
-    outcome.usage = usage;
-    outcome.responses_reasoning = (!reasoning_items.is_empty()).then_some(reasoning_items);
-    Ok(outcome)
-}
-
-/// Add a reasoning item to the list, deduplicated by `id`: the stream's
-/// `output_item.done` and the final `response.completed` often each deliver
-/// it once.
-fn push_reasoning_item(items: &mut Vec<serde_json::Value>, item: serde_json::Value) {
-    if let Some(id) = item.get("id").and_then(serde_json::Value::as_str) {
-        let duplicate = items.iter().any(|seen| {
-            seen.get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|seen_id| seen_id == id)
-        });
-        if duplicate {
-            return;
-        }
-    }
-    items.push(item);
-}
-
-/// Drain an **Anthropic** Messages stream. The framing and cancel rhythm are
-/// the ones every drain uses; folding a frame into a round is
-/// [`crate::anthropic::MessageAccumulator`]'s job, kept separate from the
-/// byte loop so it stays as testable as a pure per-frame parser would be.
-fn drain_anthropic(
-    rx: &Receiver<Result<Vec<u8>>>,
-    cancel: &CancelToken,
-    mut on_delta: impl FnMut(Delta),
-) -> Result<StreamOutcome> {
-    use crate::anthropic::Step;
-
-    let mut acc = crate::anthropic::MessageAccumulator::default();
-    let mut text = String::new();
-    let mut reasoning = String::new();
-    pump_lines(rx, cancel, &mut |line: &[u8]| {
-        let frame = match std::str::from_utf8(line) {
-            Ok(frame) => frame,
-            Err(_) => return SseStep::Continue,
-        };
-        // An `event:` line names the same thing the payload's own `type`
-        // does, so only `data` is read — one fewer place the two can disagree.
-        let data = match sse_data(frame) {
-            Some(data) => data,
-            None => return SseStep::Continue,
-        };
-        match acc.on_frame(data) {
-            Step::Delta(delta) => {
-                text.push_str(&delta.response);
-                reasoning.push_str(&delta.reasoning);
-                on_delta(delta);
-                SseStep::Continue
-            }
-            Step::Continue => SseStep::Continue,
-            Step::Done => SseStep::Done,
-            Step::Failed(message) => in_band_failure(message),
-        }
-    })?;
-    let thinking = acc.thinking_blocks().to_vec();
-    let (tool_calls, finish_reason, usage) = acc.finish();
-    let mut outcome = StreamOutcome {
-        text: crate::thinking::ChatStreamResult {
-            response: text,
-            reasoning,
-        },
-        tool_calls,
-        finish_reason,
-        usage,
-        ..StreamOutcome::default()
-    };
-    outcome.anthropic_thinking = (!thinking.is_empty()).then_some(thinking);
-    Ok(outcome)
-}
-
-/// [`drain_stream`]'s Ollama sibling, running on the same [`pump_lines`]
-/// byte loop — an NDJSON stream is one JSON object per line, exactly what
-/// the pump already hands out — so Esc is honoured identically on all four
-/// wire formats. The folding is [`crate::ollama::ChatAccumulator`]'s.
-fn drain_ollama(
-    rx: &Receiver<Result<Vec<u8>>>,
-    cancel: &CancelToken,
-    mut on_delta: impl FnMut(Delta),
-) -> Result<StreamOutcome> {
-    use crate::ollama::Step;
-
-    let mut acc = crate::ollama::ChatAccumulator::default();
-    pump_lines(rx, cancel, &mut |line: &[u8]| {
-        let text = match std::str::from_utf8(line) {
-            Ok(text) => text,
-            Err(_) => return SseStep::Continue,
-        };
-        match acc.on_line(text) {
-            Step::Delta(delta) => {
-                on_delta(delta);
-                // The final frame may carry its own text; it is still the
-                // final frame.
-                match acc.is_finished() {
-                    true => SseStep::Done,
-                    false => SseStep::Continue,
-                }
-            }
-            Step::Continue => SseStep::Continue,
-            Step::Done => SseStep::Done,
-            Step::Failed(message) => in_band_failure(message),
-        }
-    })?;
-    if let Some(tail) = acc.flush() {
-        on_delta(tail);
-    }
-    let text = acc.text();
-    let (tool_calls, finish_reason, usage) = acc.finish();
-    Ok(StreamOutcome {
-        usage,
-        finish_reason,
-        tool_calls,
-        text,
-        ..StreamOutcome::default()
-    })
-}
-
-/// Split transport bytes into SSE lines and hand each to `on_line`, polling
-/// `cancel` between chunks so Esc is honoured within
-/// [`CANCEL_POLL_INTERVAL`] however long the network blocks. Returns at the
-/// first [`SseStep::Done`], at a clean EOF (flushing a final incomplete
-/// line first), or with the failure that ends the stream.
-///
-/// Shared by every wire format — cancellation discipline and the transport
-/// contract are identical however a frame is spelled.
-fn pump_lines(
+/// 从一个字节通道里切行，交给 `on_line`；取消每
+/// [`CANCEL_POLL_INTERVAL`] 轮询一次，所以即使传输卡在长网络操作里，
+/// Esc/退出也能及时被确认。通道断开是干净的 EOF：先冲刷最后一个缓冲行，
+/// 没有结尾换行的流仍能解析。四种 wire 共用这条循环，只是帧词汇不同。
+pub(crate) fn pump_lines(
     rx: &Receiver<Result<Vec<u8>>>,
     cancel: &CancelToken,
     on_line: &mut impl FnMut(&[u8]) -> SseStep,
@@ -1123,9 +721,8 @@ fn pump_lines(
             Ok(Err(error)) => return Err(error),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
-                // A clean EOF. A server that wrote its last frame without a
-                // trailing newline still gets it parsed; a bare `[DONE]`
-                // becomes a no-op line.
+                // 干净的 EOF。服务器最后一行没有结尾换行也要解析；光秃秃的
+                // `[DONE]` 会变成空操作行。
                 if !line.is_empty()
                     && let SseStep::Fail(error) = on_line(&line)
                 {
@@ -1380,7 +977,7 @@ impl ToolCallAccumulator {
 }
 
 /// What one processed SSE line means to the drain loop.
-enum SseStep {
+pub(crate) enum SseStep {
     /// Keep reading (a delta was emitted, or the line was skippable).
     Continue,
     /// The `data: [DONE]` sentinel — the stream is complete.
@@ -1480,7 +1077,7 @@ fn process_payload(
 }
 
 /// An SSE-frame failure with no HTTP status of its own.
-fn in_band_failure(message: String) -> SseStep {
+pub(crate) fn in_band_failure(message: String) -> SseStep {
     SseStep::Fail(LlmError::Api {
         status: 0,
         body: message,
@@ -1560,7 +1157,7 @@ fn is_sse_framing(line: &[u8]) -> bool {
 /// Extract the `data:` payload of an SSE line, or `None` for a comment, an
 /// empty line, or another field. One optional space after the colon is
 /// stripped.
-fn sse_data(line: &str) -> Option<&str> {
+pub(crate) fn sse_data(line: &str) -> Option<&str> {
     let payload = line.strip_prefix("data:")?;
     let payload = match payload.strip_prefix(' ') {
         Some(trimmed) => trimmed,
@@ -1779,6 +1376,58 @@ fn parse_sse_data(data: &str) -> (String, String) {
         }
     }
     (content, reasoning)
+}
+
+pub(crate) struct ChatWire;
+
+impl crate::wires::Wire for ChatWire {
+    fn path(&self) -> &'static str {
+        "/chat/completions"
+    }
+
+    fn body(
+        &self,
+        cfg: &ModelConfig,
+        tools: &[Value],
+        messages: Vec<ChatMessage>,
+    ) -> Result<(BodyReader, u64)> {
+        streamed_request(chat_request(cfg, tools, Cow::Owned(messages)).into_owned())
+    }
+
+    fn replay(
+        &self,
+        cfg: &ModelConfig,
+        outcome: &mut StreamOutcome,
+    ) -> Option<crate::wire::ProviderReasoning> {
+        use crate::wire::{ProviderReasoning, ReasoningReplay, ReasoningRoute};
+        let route = crate::wire::ChatReasoningRoute::for_config(cfg)?;
+        let replay = if let Some(details) = outcome.chat_reasoning_details.take() {
+            ReasoningReplay::Details(details.blocks.into(), details.bytes)
+        } else {
+            let text = &outcome.text.reasoning;
+            if text.is_empty() || text.len() > crate::chat_reasoning::REPLAY_MAX_BYTES {
+                return None;
+            }
+            ReasoningReplay::Text(std::sync::Arc::from(text.as_str()))
+        };
+        Some(ProviderReasoning {
+            route: ReasoningRoute::Chat(route),
+            replay,
+        })
+    }
+
+    fn drain(
+        &self,
+        rx: &std::sync::mpsc::Receiver<Result<Vec<u8>>>,
+        cancel: &CancelToken,
+        on_delta: &mut dyn FnMut(Delta),
+    ) -> Result<StreamOutcome> {
+        drain_stream(rx, cancel, on_delta)
+    }
+
+    fn chat_listing_fallback(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

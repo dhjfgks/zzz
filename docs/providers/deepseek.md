@@ -1,0 +1,31 @@
+# DeepSeek 直连：缓存命中与推理字段
+
+`providers.toml` 里的 `[providers.deepseek]` 是 DeepSeek **自己的** API，不是聚合器：
+
+- base **没有** `/v1` 前缀，chat 与列表路径是 `{base}/chat/completions`、
+  `{base}/models`；
+- 思考模式用 DeepSeek 自己的 `thinking: {"type": …}` 对象，而不是 OpenRouter 的
+  `reasoning`，所以 block 里配 `reasoning_param = "deepseek"`；
+- 工具轮次的推理留在内存里，只能在同一条已验证的路由上回放
+  （`docs/research/deepseek-adaptation.md`、`docs/architecture/unfinished-replies.md`）。
+
+## 缓存命中的顶层拼写
+
+DeepSeek 在**顶层**用 `prompt_cache_hit_tokens` 报缓存读取，它的
+`prompt_cache_miss_tokens` 是补数，所以没有写入计数；Kimi 则用顶层的
+`cached_tokens`。OpenAI / OpenRouter 把命中放在 `prompt_tokens_details.read` 里。
+只读嵌套形态会把 DeepSeek 和 Kimi 的缓存读取当成全新输入计费，让一次命中缓存的
+回合显得比实际更慢、更贵。所以解析时嵌套读数为先、`hits`（顶层）为后
+（`crates/zeroth-providers/src/openai.rs` 的 `counts`，测试
+`drain_stream_reads_deepseek_and_kimi_cache_hit_spellings`）。
+
+## 静态 catalog 兜底
+
+当 provider 自己的 `/models` 不提供答案时，block 的静态 catalog 行给出窗口与
+最大输出（`docs/research/deepseek-adaptation.md`）。`[[models]]` 下的共享行让
+同一个模型经过网关时仍保留窗口、视觉与推理阶梯——provider 自己的同名行优先。
+
+## 测试对应
+
+- `crates/zeroth-providers/src/openai/tests.rs` 的缓存拼写测试；
+- `scripts/smoke/` 中 DeepSeek 相关相位。

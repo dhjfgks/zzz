@@ -116,6 +116,9 @@ fn queued_signature(app: &App, width: u16) -> u64 {
         tool.interrupt_cost().hash(&mut hasher);
     }
     app.command_elapsed().map(|d| d.as_secs()).hash(&mut hasher);
+    // The `/queue` panel renders over either branch, so its selection belongs
+    // to the key in both.
+    app.overlays.queue_menu.hash(&mut hasher);
     if let Some(agent) = app.viewed_agent() {
         // The branch itself is part of the key: the same texts render as a
         // different page depending on whose session is on screen.
@@ -128,6 +131,86 @@ fn queued_signature(app: &App, width: u16) -> u64 {
         app.composer.queued.hash(&mut hasher);
     }
     hasher.finish()
+}
+
+/// `/queue` 管理列表一次最多显示的行数（选中行始终在窗口里）。
+const QUEUE_MENU_WINDOW: usize = 8;
+
+/// `/queue` 面板的行：标题、窗口内的待处理项、空状态与快捷键提示。
+fn queue_menu_lines(
+    app: &App,
+    menu: &zeroth_app::app::QueueMenu,
+    inner: u16,
+) -> Vec<Line<'static>> {
+    use zeroth_state::i18n::ui;
+    let rows = app.queue_menu_rows();
+    let title = format!("{} ({})", ui::queue_menu_title(), rows.len());
+    let mut lines = vec![Line::from(vec![
+        Span::raw(QUEUED_INDENT),
+        Span::styled(
+            truncate_cols(&title, inner as usize),
+            Style::new().fg(footer_color()),
+        ),
+    ])];
+    if rows.is_empty() {
+        lines.push(Line::from(vec![
+            Span::raw(QUEUED_INDENT),
+            Span::styled(
+                truncate_cols(ui::queue_menu_empty(), inner as usize),
+                Style::new().fg(footer_color()),
+            ),
+        ]));
+    } else {
+        let selected = menu.selected.min(rows.len() - 1);
+        let start = selected
+            .saturating_sub(QUEUE_MENU_WINDOW / 2)
+            .min(rows.len().saturating_sub(QUEUE_MENU_WINDOW));
+        let end = (start + QUEUE_MENU_WINDOW).min(rows.len());
+        if start > 0 {
+            lines.push(Line::from(vec![
+                Span::raw(QUEUED_INDENT),
+                Span::styled(
+                    truncate_cols(&format!("↑ {start} more"), inner as usize),
+                    Style::new().fg(footer_color()),
+                ),
+            ]));
+        }
+        for (offset, row) in rows[start..end].iter().enumerate() {
+            let absolute = start + offset;
+            let marker = if absolute == selected { "→ " } else { "  " };
+            let images = if row.images > 0 {
+                format!("  [{}]", ui::queue_menu_images(row.images))
+            } else {
+                String::new()
+            };
+            let prefix = format!("{marker}{}  {images}  ", row.label);
+            let room = usize::from(inner).saturating_sub(cols(&prefix));
+            let text = truncate_cols(&row.text.replace('\n', " "), room);
+            lines.push(Line::from(vec![
+                Span::raw(QUEUED_INDENT),
+                Span::styled(prefix, Style::new().fg(footer_color())),
+                Span::raw(text),
+            ]));
+        }
+        let more = rows.len().saturating_sub(end);
+        if more > 0 {
+            lines.push(Line::from(vec![
+                Span::raw(QUEUED_INDENT),
+                Span::styled(
+                    truncate_cols(&format!("↓ {more} more"), inner as usize),
+                    Style::new().fg(footer_color()),
+                ),
+            ]));
+        }
+    }
+    lines.push(Line::from(vec![
+        Span::raw(QUEUED_INDENT),
+        Span::styled(
+            truncate_cols(ui::queue_menu_hint(), inner as usize),
+            Style::new().fg(footer_color()),
+        ),
+    ]));
+    lines
 }
 
 /// The styled lines for the messages waiting above the box: each rendered like
@@ -209,10 +292,13 @@ fn build_queued_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     // 标签同时是**等待行**（`docs/ui/redesign.md` §1.13）：只写「待发送」不够，
     // 用户要知道自己在跟什么抢时间、抢输了会怎样，才能决定要不要按
     // ctrl+enter 立刻打断。三段缺一不可：在等谁、等了多久、打断的代价。
+    if let Some(menu) = app.overlays.queue_menu.as_ref() {
+        return queue_menu_lines(app, menu, inner);
+    }
     if !app.steered.is_empty() {
         lines.push(steer_waiting_row(app, inner));
-        for text in &app.steered {
-            lines.extend(user_rows(text));
+        for entry in &app.steered {
+            lines.extend(user_rows(&entry.text));
         }
         // 按键说明紧跟这些消息：它们下一步会怎样（注入本回合 / 排队 / 立刻发送 /
         // 停止）本来就该写在消息旁边，而不是藏在帮助页里。

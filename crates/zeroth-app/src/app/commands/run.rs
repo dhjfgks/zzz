@@ -345,6 +345,12 @@ impl App {
                 // is offered. docs/tools/skills.md.
                 Action::OpenSkillsMenu
             }
+            CommandEffect::Queue => {
+                // /queue works mid-turn too — it manages only the queued
+                // input, never the running request (docs/input/queue.md).
+                self.open_queue_menu();
+                Action::OpenQueueMenu
+            }
             CommandEffect::Theme => {
                 // /theme works mid-turn like /mascot: it only replaces the
                 // composer, and a switch purge-rebuilds the screen in the new
@@ -385,6 +391,9 @@ impl App {
             // line; the real path is `/remember <fact>` typed with args
             // (`try_slash_command_input`). See docs/state/agent-memory.md.
             CommandEffect::Remember => Action::Toast(REMEMBER_USAGE_NOTICE.to_string()),
+            // 从面板点选的 `/search` 没有查询词，回一句用法；真正的路径是
+            // `/search <text>` 输入形式。
+            CommandEffect::Search => Action::Toast(SEARCH_USAGE_NOTICE.to_string()),
             // A bare `/bug` (from the palette) has no problem to file — the
             // usage line; the real path is `/bug <problem>` typed with args
             // (`try_slash_command_input`). See docs/state/bug.md.
@@ -434,6 +443,17 @@ impl App {
                 }
             }
             "/remember" => Action::Toast(REMEMBER_USAGE_NOTICE.to_string()),
+            // `/search <text>` —— 在过去的会话正文里找这个词。和 `/resume`
+            // 一样在任务进行中拒绝：两者最后都要换掉整个选择器/会话视图，
+            // 与正在流的回合竞争。扫描本身是 fs I/O，留在边界层。
+            "/search" if !rest.trim().is_empty() => {
+                if self.turn_active() {
+                    Action::Toast(RESUME_BUSY_NOTICE.to_string())
+                } else {
+                    Action::SearchSessions(rest.trim().to_string())
+                }
+            }
+            "/search" => Action::Toast(SEARCH_USAGE_NOTICE.to_string()),
             "/bug" if !rest.is_empty() => {
                 if self.turn_active() {
                     Action::Toast(BUG_BUSY_NOTICE.to_string())

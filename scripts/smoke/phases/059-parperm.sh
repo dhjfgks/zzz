@@ -58,7 +58,7 @@ final="$(tmux capture-pane -t "$S59" -p)"
 dump "final pane (the conversation must be whole)" "$final"
 
 # The footer is the box's last row: row 44 of 44 means it is back flush.
-footer_row="$(printf '%s\n' "$final" | grep -nF 'dummy_model_name ·' | tail -1 | cut -d: -f1)"
+footer_row="$(printf '%s\n' "$final" | grep -nF '✻ dummy_model_name' | tail -1 | cut -d: -f1)"
 history="$(tmux capture-pane -t "$S59" -p -S -200)"
 echoed="$(printf '%s\n' "$history" | grep -cF '❯ parallel permission demo')"
 

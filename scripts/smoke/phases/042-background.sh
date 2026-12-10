@@ -7,7 +7,7 @@ smoke_begin
 # BACKGROUND SHELLS (docs/tools/background.md). A long-running `!` command can
 # be pushed into the background with Ctrl+B. From there the cell settles onto
 # the fixed row `⎿ Running in the background (↓ to manage)`, the footer picks
-# up `· 1 shell`, and ↓ LIGHTS THAT COUNT in cyan while the rest of the footer
+# up `1 shell`, and ↓ LIGHTS THAT COUNT in cyan while the rest of the footer
 # stays as it was — no band opens yet; Enter does that. The manager's list page
 # leads (another Enter) to a details page whose output box tails the still-live
 # stream. Pressing `x` stops the shell and commits the red `was stopped by the
@@ -30,7 +30,7 @@ done
 EOS
 
 # Run it from the short `~/work` cwd: this phase asserts the footer TAIL
-# (`· 1 shell`), which a deep checkout path would push off an 80-column row.
+# (`1 shell`), which a deep checkout path would push off an 80-column row.
 launch -c "$(work_dir)" "$BG" 80 24 "$APP_ABS"
 submit "$BG" "!sh $stream"
 
@@ -50,7 +50,7 @@ dump "running ! command with the Ctrl+B hint" "$hint_frame"
 # backgrounded row and the footer starts counting shells.
 keys "$BG" C-b
 wait_for 3 "$BG" -F "Running in the background (↓ to manage)"
-wait_for 3 "$BG" -F "· 1 shell"
+wait_for 3 "$BG" -F "1 shell"
 cell_frame="$(pane "$BG")"
 dump "cell resolved backgrounded + footer count" "$cell_frame"
 
@@ -113,12 +113,12 @@ expect_lacks "$early_frame" -F "(ctrl+b to run in background)" "the Ctrl+B hint 
 expect_has "$early_frame" -F "Running…" "the ! command was not visibly running early in its run (can't trust the no-hint check)"
 expect_has "$hint_frame" -F "(ctrl+b to run in background)" "the running ! command never showed the Ctrl+B hint (even after the delay)"
 expect_has "$cell_frame" -F "Running in the background (↓ to manage)" "Ctrl+B did not resolve the cell as backgrounded"
-expect_has "$cell_frame" -F "· 1 shell" "the footer never counted the running background shell"
+expect_has "$cell_frame" -F "1 shell" "the footer never counted the running background shell"
 
 # ↓ must only focus the count: the whole footer row still reads
-# model · cwd · 1 shell, the count sits on the cyan background, and the
+# the stats row, the count sits on the cyan background, and the
 # manager's list is nowhere on screen.
-expect_has "$focus_frame" -E 'dummy_model_name · .* · 1 shell' "↓ did not keep the whole footer row (model · cwd · 1 shell) while highlighting the indicator"
+expect_has "$focus_frame" -E '1 shell.*✻ dummy_model_name' "↓ did not keep the whole footer row (1 shell … model) while highlighting the indicator"
 expect_lacks "$focus_frame" -F "1 active shell" "↓ opened the manager band outright (it must light the footer indicator and wait for Enter)"
 expect_has "$focus_ansi" '48;2;127;233;245' "the focused shell indicator is not painted on the cyan background"
 
@@ -139,5 +139,5 @@ expect_has "$stopped_frame" -F "was stopped by the user" "stopping the shell com
 expect_lacks "$closed_frame" -F "No tasks currently running" "stopping the last shell left the manager on its empty page"
 expect_lacks "$closed_frame" -F "Shell details" "stopping the last shell left the details page open"
 expect_lacks "$closed_frame" -F "active shell" "stopping the last shell left the manager band open"
-expect_has "$closed_frame" -E 'dummy_model_name · ' "the composer/footer did not come back after the band closed"
-expect_lacks "$closed_frame" -F "· 1 shell" "the footer still counts a shell after the stop"
+expect_has "$closed_frame" -E '✻ dummy_model_name ' "the composer/footer did not come back after the band closed"
+expect_lacks "$closed_frame" -F "1 shell" "the footer still counts a shell after the stop"

@@ -94,6 +94,10 @@ impl App {
             if self.secrets_page.is_some() {
                 return self.on_key_secrets_page(key);
             }
+            // …the `/queue` management panel (`docs/input/queue.md`)…
+            if self.overlays.queue_menu.is_some() {
+                return self.on_key_queue_menu(key);
+            }
             // …the `/skills` menu (`docs/tools/skills.md`)…
             if self.menus.skills_menu.is_some() {
                 return self.on_key_skills(key);
@@ -500,7 +504,7 @@ impl App {
             // the other intent — a separate turn — and `!` commands and
             // attachments fall back to queueing (steer_draft routes both).
             return match self.steer_draft() {
-                Some(text) => Action::Steer(text),
+                Some(entry) => Action::Steer(entry),
                 None => Action::None,
             };
         }

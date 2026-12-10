@@ -4,7 +4,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
 
-# The footer carries a six-cell context bar and a percentage. Give the dummy a
+# The footer carries the context share against the window. Give the dummy a
 # deliberately tiny window (ZEROTH_CONTEXT_WINDOW=100) and a single exchange
 # blows past the 90% compaction threshold, at which point the loop runs the
 # summarization turn unprompted — no /compact is ever typed. The committed
@@ -30,7 +30,7 @@ dump "auto-compact after one turn" "$compacted"
 tmux kill-session -t "$compact_sess" 2>/dev/null
 note "footer gauge + threshold-triggered auto-compact"
 
-expect_has "$idle_gauge" -E '▱▱▱▱▱▱ 0%' "the footer does not show the context gauge under ZEROTH_CONTEXT_WINDOW"
+expect_has "$idle_gauge" -F "0.0%/100" "the footer does not show the context share under ZEROTH_CONTEXT_WINDOW"
 expect_has "$compacted" -F "Context compacted" "no auto-compaction happened past the 90% threshold"
 expect_has "$compacted" -E "tokens( · [0-9]+[hms][0-9ms ]*)? · auto" "the marker cell is missing the '· {before} → {after} tokens[ · {elapsed}] · auto' clause"
 expect_has "$compacted" -F "hello there" "the transcript above the auto marker was not preserved"

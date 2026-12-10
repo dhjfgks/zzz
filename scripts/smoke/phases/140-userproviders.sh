@@ -144,7 +144,7 @@ UP_APP="env NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 $CFG_ENV_NOHIST ZEROTH_STARTUP
 leave_page() {
 	local tries
 	for tries in 1 2 3 4; do
-		if pane_has "$1" -F "dummy_model_name ·" || pane_has "$1" -F "✻ coder-large ·"; then
+		if pane_has "$1" -F "✻ dummy_model_name" || pane_has "$1" -F "✻ coder-large ·"; then
 			return 0
 		fi
 		keys "$1" Escape

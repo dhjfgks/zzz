@@ -133,6 +133,11 @@ pub const ASK_TOOL_NAME: &str = "askuserquestion";
 
 /// `name` 是否是延迟工具——它的完整 JSON Schema 不随每次初始请求发送，而是
 /// 通过 [`TOOL_SEARCH_TOOL`] 按需加载。
+///
+/// 判断标准不是 schema 大小，而是**延迟之后它还回不回得来**。bash 伴随工具、
+/// agent 伴随工具和任务工具都是模型已经明确要了才需要的，延迟它们只省一次
+/// 往返的输入；`remember` 和网页工具不同，它们是被"想起来"才用的——延迟等于
+/// 给每次使用加一道门槛，用得越少就越想不起来。
 #[must_use]
 pub fn is_deferred_tool(name: &str) -> bool {
     matches!(
@@ -148,9 +153,6 @@ pub fn is_deferred_tool(name: &str) -> bool {
             | "taskget"
             | "tasklist"
             | "taskupdate"
-            | "web_search"
-            | "web_fetch"
-            | "remember"
     )
 }
 
@@ -328,8 +330,10 @@ pub(crate) fn glob_spec() -> Value {
          node_modules/, .venv/ and __pycache__/, so the list is what the project \
          itself considers source. Each path is a JSON string on its own line — \
          decode it before passing it to read. Pass `include_ignored: true` to include \
-         .gitignore-ignored or hidden files (still skips .git/). Prefer this over \
-         bash find/ls.",
+         .gitignore-ignored or hidden files (still skips .git/). Pass `sort: \
+         \"mtime\"` for the most recently changed first, and `directories_only: \
+         true` to list directories instead of files. Prefer this over bash \
+         find/ls.",
         json!({
             "type": "object",
             "additionalProperties": false,
@@ -337,8 +341,10 @@ pub(crate) fn glob_spec() -> Value {
             "properties": {
                 "pattern": { "type": "string", "description": "Glob pattern (e.g. \"**/*.rs\", \"src/**/*.ts\")." },
                 "path": { "type": "string", "description": "Root directory to search (defaults to cwd)." },
-                "limit": { "type": "integer", "description": "Max paths to return (default 200)." },
-                "include_ignored": { "type": "boolean", "description": "Include .gitignore-ignored and hidden files (still skips .git/)." }
+                "limit": { "type": "integer", "description": "Max paths to return (default 200). Applies after sorting." },
+                "include_ignored": { "type": "boolean", "description": "Include .gitignore-ignored and hidden files (still skips .git/)." },
+                "sort": { "type": "string", "enum": ["name", "mtime"], "description": "Order of results: path name (default), or mtime newest first." },
+                "directories_only": { "type": "boolean", "description": "List directories only. A directory appears if some file lives under it, so empty directories are absent." }
             }
         }),
     )

@@ -397,6 +397,12 @@ fn save_session_index(root: &Path, index: &SessionIndex) {
 /// it ever bites. Readdir only — no file contents are touched. Shared by the
 /// `/resume` listing and the CLI id finder (`docs/cli/cli.md`).
 fn rollout_candidates(root: &Path) -> Vec<PathBuf> {
+    rollout_candidates_capped(root, RESUME_WALK_CAP)
+}
+
+/// [`rollout_candidates`] with an explicit cap — `/search` walks the same tree
+/// and wants the same newest-first order with its own bound.
+pub(crate) fn rollout_candidates_capped(root: &Path, cap: usize) -> Vec<PathBuf> {
     let mut files = Vec::new();
     'walk: for year in numeric_dirs_desc(root) {
         for month in numeric_dirs_desc(&year) {
@@ -417,8 +423,8 @@ fn rollout_candidates(root: &Path) -> Vec<PathBuf> {
                 names.sort();
                 names.reverse();
                 files.extend(names);
-                if files.len() >= RESUME_WALK_CAP {
-                    files.truncate(RESUME_WALK_CAP);
+                if files.len() >= cap {
+                    files.truncate(cap);
                     break 'walk;
                 }
             }
@@ -617,6 +623,30 @@ impl Session<'_> {
             picker.held = held;
         }
         self.screen.enter_overlay()?;
+        self.draw_resume_picker()
+    }
+
+    /// `/search <text>`: scan past rollouts for the word, then open the same
+    /// picker `/resume` uses with the hits already applied.
+    ///
+    /// The scan is skipped for a query that finds nothing — the picker still
+    /// opens, so an empty result reads as "no conversation mentions this" in
+    /// the row area rather than a closed overlay and a silent no-op.
+    pub(crate) fn search_sessions(&mut self, query: &str) -> std::io::Result<()> {
+        // No sessions dir at all: `/resume` still opens (empty) and says why.
+        let root = self
+            .conversation
+            .recorder
+            .root()
+            .map(std::path::Path::to_path_buf);
+        let Some(root) = root else {
+            return self.open_resume_picker();
+        };
+        let hits = super::session_search::search_contents(&root, query);
+        self.open_resume_picker()?;
+        self.conversation
+            .app
+            .apply_resume_content_search(query.to_string(), hits);
         self.draw_resume_picker()
     }
 

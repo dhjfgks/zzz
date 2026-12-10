@@ -57,7 +57,6 @@ pub struct LiveCheckpoint {
 
 #[derive(uniffi::Enum)]
 pub enum LiveSkill {
-    ZerothProject,
     FrontendDesign,
 }
 
@@ -161,7 +160,6 @@ pub fn run_live_chat(
         summary: checkpoint.summary,
     });
     let skill = skill.map(|skill| match skill {
-        LiveSkill::ZerothProject => chat::Skill::ZerothProject,
         LiveSkill::FrontendDesign => chat::Skill::FrontendDesign,
     });
     let result = chat::go::run(

@@ -39,6 +39,12 @@ pub struct GlobArgs {
     /// 是否包含被 `.gitignore` 忽略及隐藏的文件（仍跳过 `.git/`）。
     #[serde(default, deserialize_with = "lenient::flag")]
     pub include_ignored: bool,
+    /// 排序：缺省按路径名；`mtime` 按修改时间，新的在前。
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// 只列目录。目录取自有文件落在其中的祖先目录，所以空目录不会出现。
+    #[serde(default, deserialize_with = "lenient::flag")]
+    pub directories_only: bool,
 }
 
 /// `web_search` 的参数（`docs/tools/web-search.md`）。

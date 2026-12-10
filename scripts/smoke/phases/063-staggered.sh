@@ -68,7 +68,7 @@ wait_settled 15 "$staggered_sess" -F "Both files are written" >/dev/null
 sleep 0.5
 final_pane="$(pane "$staggered_sess")"
 dump "final pane (the box must be back flush at the bottom)" "$final_pane"
-footer_row="$(row_of "$final_pane" 'dummy_model_name ·')"
+footer_row="$(row_of "$final_pane" '✻ dummy_model_name')"
 
 history="$(pane "$staggered_sess" -S -300)"
 conversation_copies="$(printf '%s\n' "$history" | grep -cF '❯ staggered permission demo')"

@@ -78,3 +78,10 @@
 - 内存：`tests/write_preview_memory.rs`（仅 Linux；读 `/proc/self/status`）。
 - 端到端：`scripts/smoke/phases/138-writestream.sh`、`138b-writelongline.sh`、
   `138c-writeminified.sh`。
+
+## 高吞吐：预览只按帧走
+
+`ToolCallDelta` 是 live-only 事件：事件循环按批折叠它们，一批只请求一帧
+（32 ms 节奏），不为每个参数片段跑一遍环底簿记。于是参数到得再快，`write`
+预览的更新频率仍由帧调度器决定，而不是由 token 数决定；完整内容仍在草稿里，
+只是不每片都重绘。见 `docs/architecture/input-latency.md`。

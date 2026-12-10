@@ -1,5 +1,5 @@
 //! 实时状态行——会话的转圈动画、流光动词、token 计数（样式见
-//! `docs/ui/spinner.md`，默认 `gravity`）——以及它落盘后那条压暗的
+//! `docs/ui/spinner.md`，默认 `pulse`）——以及它落盘后那条压暗的
 //! `Done for Ns` 摘要。另见 `docs/ui/status-indicator.md`。
 
 use super::theme::*;
@@ -358,7 +358,7 @@ pub fn format_token_count(tokens: usize) -> String {
 /// 纯函数——它格式化（已由边界打戳的）[`TurnStatus`]，因此可用显式值做
 /// 单元测试。
 ///
-/// 这是目录默认样式（[`Spinner::Gravity`]，小球在盲文轨道上）下的
+/// 这是目录默认样式（[`Spinner::Pulse`]，一个点在一格里呼吸）下的
 /// [`styled_status_line`]；条带本身会传入会话自己选定的样式
 ///（`docs/ui/spinner.md`）。
 #[must_use]

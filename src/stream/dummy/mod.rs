@@ -375,8 +375,8 @@ impl Inputs {
                 events.push(StreamEvent::NoticeDelivered { seq: note.seq });
             }
         }
-        for text in self.steer.take() {
-            events.push(StreamEvent::Steered { text });
+        for entry in self.steer.take() {
+            events.push(StreamEvent::Steered { text: entry.text });
         }
         for event in events {
             if tx.send(event).is_err() {

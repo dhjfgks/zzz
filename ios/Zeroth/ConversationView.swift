@@ -332,7 +332,7 @@ struct ConversationView: View {
         HStack(spacing: 8) {
             if let selectedSkill {
                 Button { self.selectedSkill = nil } label: {
-                    Label(selectedSkill == .zerothProject ? "zeroth-project" : "frontend-design", systemImage: "xmark.circle")
+                    Label("frontend-design", systemImage: "xmark.circle")
                         .foregroundStyle(ink.accent)
                         .lineLimit(1)
                 }
@@ -341,7 +341,6 @@ struct ConversationView: View {
                 .accessibilityIdentifier("removeSkill")
             } else {
                 Menu {
-                    Button("zeroth-project") { selectedSkill = .zerothProject }
                     Button("frontend-design") { selectedSkill = .frontendDesign }
                 } label: {
                     Label("Skills", systemImage: "sparkle")

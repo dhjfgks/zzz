@@ -24,7 +24,7 @@ use crate::agents::AgentStatus;
 use crate::checkpoint::Checkpoint;
 use zeroth_model::hooks::{HookReport, HookSaid, RanHook};
 pub use zeroth_model::session::{
-    SessionSnippet, SessionSummary, project_name_from_cwd, relative_age, title_of,
+    ContentHit, SessionSnippet, SessionSummary, project_name_from_cwd, relative_age, title_of,
 };
 use zeroth_model::status::TurnSummary;
 use zeroth_model::tools::{ToolCall, ToolStatus};

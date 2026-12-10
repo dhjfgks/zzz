@@ -9,6 +9,14 @@ use crate::ui::transcript::scroll_into_view;
 use crate::ui::wrap::cols;
 use zeroth_app::app::Theme;
 
+/// 一条等待投递的转向消息；transcript 只读它的文本，id 在这里无关。
+fn pending_steer(text: &str) -> zeroth_state::steer::SteerEntry {
+    zeroth_state::steer::SteerEntry {
+        id: 0,
+        text: text.to_string(),
+    }
+}
+
 /// Trimmed plain text of every line, for row-level comparisons.
 fn plain_rows(lines: &[Line]) -> Vec<String> {
     lines
@@ -941,7 +949,7 @@ fn overlay_shows_a_message_handed_to_the_running_turn() {
     app.record_user_message("go");
     app.begin_stream();
     app.push_chunk("working");
-    app.steered.push_back("also check the tests".to_string());
+    app.steered.push_back(pending_steer("also check the tests"));
     let text = plain_rows(TranscriptCache::default().lines(&app, 40)).join("\n");
     assert!(
         text.contains("❯ also check the tests"),
@@ -959,7 +967,7 @@ fn queueing_into_steered_invalidates_the_cache() {
     let before = plain_rows(cache.lines(&app, 40)).join("\n");
     assert!(!before.contains("❯ later"));
 
-    app.steered.push_back("later".to_string());
+    app.steered.push_back(pending_steer("later"));
     let after = plain_rows(cache.lines(&app, 40)).join("\n");
     assert!(
         after.contains("❯ later"),
@@ -1110,7 +1118,7 @@ fn expanded_item_uses_the_transcript_form() {
 #[test]
 fn reclaiming_a_steer_repaints_its_pending_label() {
     let mut app = App::new();
-    app.steered.push_back("same message".into());
+    app.steered.push_back(pending_steer("same message"));
     let mut cache = TranscriptCache::default();
     let before = plain_rows(cache.lines(&app, 80)).join("\n");
     assert!(before.contains("Pending current turn"), "{before}");

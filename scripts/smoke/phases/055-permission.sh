@@ -133,7 +133,7 @@ if [ -z "$done_frame" ]; then
 fi
 # The restored draft may land while the reply still streams; its Enter/Tab
 # hint replaces the model/cwd chain, while the mode stays pinned right.
-expect_has "$done_frame" -E "^  (dummy_model_name · .*|Enter steers · Tab queues +)edit$" \
+expect_has "$done_frame" -E "(✻ dummy_model_name.*|Enter steers · Tab queues +)edit$" \
 	"the footer's right-edge mode did not flip to edit after option 2"
 if [ -z "$silent_frame" ]; then
 	fail "the allow-listed second request asked again"

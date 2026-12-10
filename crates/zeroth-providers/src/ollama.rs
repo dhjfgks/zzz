@@ -1073,6 +1073,136 @@ pub fn connection_advice(base: &str, error: &str) -> Option<String> {
     unresolved.then(|| zeroth_state::i18n::app::ollama_unresolved(base))
 }
 
+// ---------------------------------------------------------------------------
+// 线格式注册与流解析
+// ---------------------------------------------------------------------------
+
+/// Ollama 原生 wire 的零尺寸注册实现。
+pub(crate) struct OllamaWire;
+
+impl crate::wires::Wire for OllamaWire {
+    fn path(&self) -> &'static str {
+        "/api/chat"
+    }
+
+    fn accept(&self) -> &'static str {
+        "application/x-ndjson"
+    }
+
+    fn body(
+        &self,
+        cfg: &ModelConfig,
+        tools: &[Value],
+        messages: Vec<ChatMessage>,
+    ) -> Result<(crate::body::BodyReader, u64)> {
+        crate::body::streamed_request(RequestSource::new(cfg.clone(), tools.to_vec(), messages))
+    }
+
+    fn drain(
+        &self,
+        rx: &std::sync::mpsc::Receiver<Result<Vec<u8>>>,
+        cancel: &zeroth_model::cancel::CancelToken,
+        on_delta: &mut dyn FnMut(Delta),
+    ) -> Result<crate::openai::StreamOutcome> {
+        drain_ollama(rx, cancel, on_delta)
+    }
+
+    fn models_url(&self, base: &str) -> String {
+        // Ollama 的 `/v1/models` 只给名字，`/api/tags` 才带窗口与能力。
+        format!("{}/api/tags", base.trim_end_matches('/'))
+    }
+
+    fn parse_listing(
+        &self,
+        client: &reqwest::blocking::Client,
+        cfg: &ModelConfig,
+        auth: &crate::auth::RequestAuth,
+        base: &str,
+        body: &str,
+        cancel: &zeroth_model::cancel::CancelToken,
+    ) -> Result<Vec<ModelEntry>> {
+        crate::models::ollama_catalog(client, cfg, auth, base, body, cancel)
+    }
+
+    fn chat_base(&self, provider: &crate::config::Provider, override_base: Option<&str>) -> String {
+        host_url(override_base.unwrap_or(&provider.kwargs.api_base))
+    }
+
+    fn base_is_url(&self) -> bool {
+        false
+    }
+
+    fn explain(&self, cfg: &ModelConfig, base: &str, error: LlmError) -> LlmError {
+        match error {
+            LlmError::Http(message) => match connection_advice(base, &message) {
+                Some(advice) => LlmError::Http(advice),
+                None => LlmError::Http(message),
+            },
+            // 本机没起来的服务不是要等过去的故障：拒绝会变成有界重试的
+            // `ollama serve` 提示，几秒内显示。远程主机（Ollama 云端、
+            // 别处的 `OLLAMA_HOST`）继续等待（`docs/providers/offline.md`）。
+            LlmError::Unreachable { host, message } => {
+                let local = is_local_base(base);
+                match connection_advice(base, &message).filter(|_| local) {
+                    Some(advice) => LlmError::Http(advice),
+                    None => LlmError::Unreachable { host, message },
+                }
+            }
+            LlmError::Api { status, body } => match advice(status, &body, &cfg.model) {
+                Some(advice) => LlmError::Api {
+                    status,
+                    body: advice,
+                },
+                None => LlmError::Api { status, body },
+            },
+            other => other,
+        }
+    }
+}
+
+/// 消费一条 Ollama 流：NDJSON 每行一个 JSON 对象，正好是 `pump_lines`
+/// 已经交出的东西，所以 Esc 在四种 wire 上的行为完全一致。折叠交给
+/// [`ChatAccumulator`]。
+pub(crate) fn drain_ollama(
+    rx: &std::sync::mpsc::Receiver<Result<Vec<u8>>>,
+    cancel: &zeroth_model::cancel::CancelToken,
+    mut on_delta: impl FnMut(Delta),
+) -> Result<crate::openai::StreamOutcome> {
+    use crate::openai::{SseStep, in_band_failure, pump_lines};
+
+    let mut acc = ChatAccumulator::default();
+    pump_lines(rx, cancel, &mut |line: &[u8]| {
+        let Ok(text) = std::str::from_utf8(line) else {
+            return SseStep::Continue;
+        };
+        match acc.on_line(text) {
+            Step::Delta(delta) => {
+                on_delta(delta);
+                // 最后一帧可能自带文本，但它仍然是最后一帧。
+                match acc.is_finished() {
+                    true => SseStep::Done,
+                    false => SseStep::Continue,
+                }
+            }
+            Step::Continue => SseStep::Continue,
+            Step::Done => SseStep::Done,
+            Step::Failed(message) => in_band_failure(message),
+        }
+    })?;
+    if let Some(tail) = acc.flush() {
+        on_delta(tail);
+    }
+    let text = acc.text();
+    let (tool_calls, finish_reason, usage) = acc.finish();
+    Ok(crate::openai::StreamOutcome {
+        usage,
+        finish_reason,
+        tool_calls,
+        text,
+        ..crate::openai::StreamOutcome::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

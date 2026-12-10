@@ -35,6 +35,7 @@
 //! ```
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt;
 
@@ -43,6 +44,16 @@ use zeroth::term::InlineViewport;
 use super::Session;
 use super::actions::Flow;
 use super::startup::Startup;
+
+/// Most reply events folded in one loop iteration. A fast model can put far
+/// more than this in the unbounded reply channel; the cap keeps input and the
+/// draw branch responsive between batches.
+const REPLY_BATCH_MAX: usize = 128;
+
+/// How long one iteration may spend draining reply events. Two milliseconds is
+/// the urgent-key floor: a burst never holds a keystroke longer than its own
+/// frame budget.
+const REPLY_BATCH_BUDGET: Duration = Duration::from_millis(2);
 
 /// Run the app to completion.
 ///
@@ -89,7 +100,7 @@ pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Resu
         // commit history, open a permission, or move a checkpoint, so the
         // loop-bottom mirror/gauge/hook work can wait for the next real
         // event; the draw request it already scheduled is the only work owed.
-        let mut chunk_only = false;
+        let mut live_only = false;
         tokio::select! {
             // 1. Terminal input. The events branch always matches (it binds the
             //    Option), so `select!` can never run out of armed branches.
@@ -106,10 +117,24 @@ pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Resu
 
             // 2. A streamed reply event. App state is always updated; lines are
             //    only committed to scrollback in the conversation view (in an
-            //    overlay we hold off and repaint on return).
+            //    overlay we hold off and repaint on return). Drain a bounded
+            //    burst first: a fast model can outrun the loop one event at a
+            //    time, and the frame request / loop-bottom bookkeeping then
+            //    runs once per batch instead of once per delta.
             Some(event) = session.conversation.reply_rx.recv() => {
-                chunk_only = matches!(&event, zeroth::stream::StreamEvent::Chunk(_));
-                session.on_reply_event(event);
+                let mut events = Vec::with_capacity(REPLY_BATCH_MAX);
+                events.push(event);
+                let deadline = Instant::now() + REPLY_BATCH_BUDGET;
+                while events.len() < REPLY_BATCH_MAX && Instant::now() < deadline {
+                    match session.conversation.reply_rx.try_recv() {
+                        Ok(next) => events.push(next),
+                        Err(_) => break,
+                    }
+                }
+                live_only = events
+                    .iter()
+                    .all(zeroth::stream::StreamEvent::is_live_delta);
+                session.on_reply_batch(events);
             }
 
             // 3. A coalesced draw tick: refresh the injected times, then paint.
@@ -170,7 +195,7 @@ pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Resu
             () = sleep_until_optional(session.conversation.pressure_deadline) => session.on_pressure_due(),
             Some(sample) = session.conversation.pressure_rx.recv() => session.on_pressure_sample(sample),
         }
-        if !chunk_only {
+        if !live_only {
             session.after_iteration();
         }
     }

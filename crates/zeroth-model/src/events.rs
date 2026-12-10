@@ -700,6 +700,25 @@ impl StreamEvent {
     /// (`docs/providers/offline.md`, *A connection lost mid-reply*).
     ///
     /// The match is exhaustive on purpose, so a new event must pick a side.
+    /// Whether this event only extends a **live** buffer — reply text,
+    /// reasoning, streamed tool arguments or output — and never touches
+    /// history. The TUI can fold a burst of these without running its
+    /// loop-bottom bookkeeping after each one; the next event that is not a
+    /// live delta (`ToolEnd`, `StreamDone`, a new round, …) runs it once.
+    #[must_use]
+    pub const fn is_live_delta(&self) -> bool {
+        matches!(
+            self,
+            Self::Chunk(_)
+                | Self::ThinkingChunk(_)
+                | Self::ToolCallDelta(_)
+                | Self::ToolOutput { .. }
+                | Self::ToolScreen { .. }
+                | Self::ToolTitle { .. }
+                | Self::ToolNote { .. }
+        )
+    }
+
     #[must_use]
     pub const fn is_attempt_output(&self) -> bool {
         match self {
@@ -717,6 +736,67 @@ impl StreamEvent {
             Self::Retrying { .. } | Self::Offline { .. } => false,
             Self::Usage(_) | Self::Permission(_) | Self::AskUser(_) => false,
             Self::Error(_) | Self::StreamDone => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_deltas_are_the_append_only_events() {
+        let live = [
+            StreamEvent::Chunk("x".into()),
+            StreamEvent::ThinkingChunk("x".into()),
+            StreamEvent::ToolCallDelta(ToolCallFragment {
+                index: 0,
+                name: "write".into(),
+                arguments: "{".into(),
+            }),
+            StreamEvent::ToolOutput {
+                call_id: None,
+                chunk: "x".into(),
+            },
+            StreamEvent::ToolScreen {
+                call_id: None,
+                settled: "x".into(),
+                live: "y".into(),
+            },
+            StreamEvent::ToolTitle {
+                call_id: None,
+                title: "x".into(),
+            },
+            StreamEvent::ToolNote {
+                call_id: None,
+                note: "x".into(),
+            },
+        ];
+        for event in &live {
+            assert!(event.is_live_delta(), "{event:?}");
+        }
+        let boundary = [
+            StreamEvent::ThinkingStart,
+            StreamEvent::ThinkingEnd,
+            StreamEvent::ToolStart {
+                call_id: None,
+                name: "x".into(),
+                args: "x".into(),
+                detail: None,
+                arguments: None,
+            },
+            StreamEvent::ToolEnd {
+                call_id: None,
+                output: "x".into(),
+                ok: true,
+                truncated: false,
+                run: ToolRun::default(),
+            },
+            StreamEvent::Usage(TokenUsage::default()),
+            StreamEvent::StreamDone,
+        ];
+        for event in &boundary {
+            assert!(!event.is_live_delta(), "{event:?}");
         }
     }
 }

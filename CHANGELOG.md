@@ -9,41 +9,104 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Fixed
 
+- A `web_fetch` cell's URL is now the link itself, with the target taken
+  verbatim from the `url` argument: parentheses, commas and periods survive an
+  ellipsized display. The fetch layer already passed them through; only the
+  cell had no link carrier.
 - `glob` and `grep` write every path as a JSON string (`"src/main.rs":12:…`) and
   parse `rg --null` internally, so a filename containing newlines, carriage
-  returns or colons can neither split a row nor forge a `file:line:` prefix.
-  The TUI unquotes paths for display and links; old unquoted output still parses.
+  returns or colons can neither split a row nor forge a `file:line:` prefix. The
+  TUI unquotes paths for display and links; old unquoted output still parses.
 - On macOS, glob matching normalizes the pattern and walked path to NFC before
   comparing, matching APFS's normalization-insensitive `read`/`open`: an NFC
   pattern now finds an NFD on-disk name instead of reporting a different result
   from the two tools.
-
 - A lone file path with spaces or non-ASCII characters now becomes one clickable
   link row instead of a few fragments: the whole line is the target, with spaces
   and UTF-8 bytes percent-encoded in its `file://` URI. A prose line that merely
   starts with a path still links only that token; a relative path still resolves
   against the session cwd, and a missing file still reports `file not found`
   when opened.
+- Returning to the terminal tab no longer redraws the screen. Terminals re-report
+  the current geometry for reasons unrelated to layout (tab switch, window
+  re-show, tmux re-attach), and `resized` treated that as a resize: it threw away
+  the diff baseline and repainted everything — about 9 KB of identical output in
+  the full-screen mode. A same-size report is now a no-op, and a height-only
+  change keeps the committed scrollback instead of reflowing it.
+- `ZEROTH_TIMING`'s `request.context-bytes` now reports each chat/tool request's
+  exact `Content-Length`, including tool arguments and images, instead of one
+  text-only sum taken at the human turn's start. The old number could miss most
+  of a long tool loop's upload (`docs/providers/request-size.md`).
 
 ### Changed
 
+- A fast reply no longer pays loop-bottom bookkeeping once per delta: the TUI
+  drains reply events in a bounded batch, skips the loop-bottom work for
+  live-only deltas (text, reasoning, streamed tool arguments/output) and asks
+  for one frame per batch at 32 ms. In `experiments/throughput` a 5,000-line
+  `write` against a burst stub dropped event-loop iterations from about 33k to
+  5k and the final answer from about 0.33s to 0.17s.
+- The main conversation now has an action guard. After six read-only tool rounds it
+  adds a visible `Action check` note; a text-only completion that promised a change
+  without an `edit`/`write` gets one `No action yet` continuation. User messages
+  delivered mid-turn take precedence: a pending steer is delivered before any
+  synthetic note, resets the read-only budget, and the turn keeps going. Subagents
+  and compact turns keep the old behavior (`docs/architecture/unfinished-replies.md`,
+  `docs/input/queue.md`).
+- The agent prompt now says never to end on a promise of future work, to make the
+  first edit after about four read-only calls (or ask the one blocking question),
+  and not to read the same file twice in a turn.
+- Old tool-call arguments and same-turn Chat reasoning are folded in the same age
+  tiers as tool outputs. A `write`/`edit` payload or bash heredoc no longer
+  re-uploads in full for the life of a session, and a long tool chain stops
+  replaying every earlier `reasoning_content` / `reasoning_details`. Anthropic
+  thinking blocks and Responses encrypted reasoning items still replay verbatim,
+  and folded arguments stay valid JSON.
 - The agent prompt now states the shell rule for a path whose name begins with
   `-`: write it as `./-name` or put `--` before the operand list.
+- The default status spinner is now `pulse` — one dot breathing from dim to bright.
+  It moves without sweeping or hopping, so the earlier default (`gravity`, a ball
+  hopping a braille track) is still one `/spinner` away, but a session that has
+  never touched `spinner.json` starts on the quieter style.
 
 ### Added
 
+- `/queue` opens a pending-message manager above the composer. Every steered or
+  queued message is listed in dispatch order and can be cancelled or recalled
+  individually — first, middle or last — with `Ctrl+X` clearing the backlog.
+  Steered messages now carry a stable id, so a cancel cannot hit the wrong
+  duplicate and loses the race safely to the backend's `take`: a message the
+  model already read is reported as delivered instead of vanishing.
 - Tool details settle as soon as each call ends. While a turn is in flight, a
   finished tool keeps one branch line — `Edit(f) · +1 -1`, `Read(f) · 16 lines`,
   or a command's first output/error line — and only the running call keeps its
   live tail. Click or Ctrl+O expands the body; the turn-end C11 collapse is
   unchanged.
-
 - `/usage` opens a read-only ledger of every request since launch — requests,
   input/output, cache reads/writes and the cache share, as the provider reported
   them. The footer's second row keeps only the context gauge and the background
   shell count; the lifetime tally moved to this page, and `/context` dropped its
   `Since launch` row so the same ledger has one home.
-
+- The built-in `zeroth-project` skill is gone. Self-description lives in the
+  prompt, which is the thing already being sent; seeding a copy to every user's
+  disk and then telling the model to go read it was one indirection too many.
+  `frontend-design` remains the only seeded skill, and its assets are the only
+  thing `include_bytes!` reaches for — the old `logo.png` was never committed,
+  so a fresh clone could not build.
+- `glob` gained `sort: "mtime"` (newest first, applied before `limit` so the
+  cutoff cannot drop what just changed) and `directories_only` (directories
+  derived from where files actually live, so empty ones stay out).
+- `remember` is no longer a deferred tool: a schema fetched by `tool_search`
+  first is a tool the model reaches for less, and memory only works if it is
+  cheap to use.
+- `/search <text>` finds past conversations that mention it: it scans the
+  `message` records of every rollout (skipping `tool` output and reasoning
+  noise), then opens `/resume` with only the hits and a per-row `[N hits]`
+  badge. About 240 ms over 191 sessions / 130 MB.
+- Wire formats now register through one `wires::Wire` trait instead of a
+  `match WireApi` in every module: adding a wire is one new file, one trait
+  implementation and one registry line. The model listing, auth header, base
+  grammar and failure advice are wire-owned defaults.
 - The input box keeps a text selection: drag inside it to select, `Cmd+A` (or
   `Ctrl+Shift+A` where the terminal does not forward `Cmd`), and typing or
   `Backspace` replaces the selected run in one step.
@@ -75,6 +138,20 @@ whole conversation in context, drives real tools, and stays out of the way.
   installed version's own shape.
 
 ### Changed
+
+- The footer is two fixed rows instead of one. The location — cwd and
+  `(branch*)` — sits on top; the cumulative tally (`↑ ↓ R W CH%`), the context
+  share (`9.7%/272k (auto)`), the shell count and the model chain share the row
+  below, with the permission mode still pinned to the right edge. One row
+  could not hold "where I am", "what this session cost" and "how full the
+  window is" without every part becoming an abbreviation that ate the next
+  one's budget; two rows give each its own theme. The six-cell `▰▰▱▱▱▱ 34%`
+  bar is gone — six cells cannot show a decimal, and 34% used to land in the
+  third cell as 33%, so the bar and the number contradicted each other. The
+  height is constant whenever a session exists, so a shell starting or the
+  context filling still cannot move the conversation.
+- `CH{share}%` only appears once something has been read from the cache; a
+  `CH0.0%` on a fresh session measured nothing.
 
 - The codebase is its own project from top to bottom: every crate, prompt,
   script and test carries Zeroth's own expression, measured rather than

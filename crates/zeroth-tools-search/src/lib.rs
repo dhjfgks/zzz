@@ -205,6 +205,54 @@ pub fn is_plain_literal(pattern: &str) -> bool {
         })
 }
 
+/// 文件清单里出现过的全部祖先目录，去重后按字典序。
+///
+/// 只保留**有文件落在里面**的目录：空目录 git 不跟踪，也就不在项目对源码的
+/// 认知里（与 `rg --files` 的 ignore 语义同源）。
+fn directories_of(files: &[String]) -> Vec<String> {
+    let mut dirs: Vec<String> = files
+        .iter()
+        .flat_map(|rel| {
+            let mut out = Vec::new();
+            let mut rest = rel.as_str();
+            while let Some((parent, _)) = rest.rsplit_once('/') {
+                out.push(parent.to_string());
+                rest = parent;
+            }
+            out
+        })
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+/// 按 `sort` 排好匹配（默认字典序）。`mtime` 走文件的修改时间，新的在前——
+/// "最近改过哪些文件"是最常见的一问，而字典序在这种问题上只给出无关的名字。
+///
+/// 排序在截断**之前**，否则 `limit` 会先砍掉刚改过的那些。路径用
+/// `symlink_metadata` 取时间：软链接不该被跟随，否则一个环就能把这里挂住；
+/// 取不到时间（比如刚被删掉）的排在最后，顺序仍是确定的。
+fn sort_matches(matches: &mut [String], root: &Path, sort: Option<&str>) {
+    if !matches!(sort, Some("mtime" | "modified" | "newest")) {
+        matches.sort();
+        return;
+    }
+    let stamp = |rel: &String| {
+        std::fs::symlink_metadata(root.join(rel))
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    let mut keyed: Vec<(Option<std::time::SystemTime>, String)> = matches
+        .iter()
+        .map(|rel| (stamp(rel), rel.clone()))
+        .collect();
+    keyed.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (slot, (_, rel)) in matches.iter_mut().zip(keyed) {
+        *slot = rel;
+    }
+}
+
 pub fn run_glob(arguments: &str, work_dir: &Path, cancel: &CancelToken) -> ToolOutcome {
     let args: zeroth_tools::GlobArgs = match zeroth_tools::parse_args(arguments) {
         Ok(args) => args,
@@ -231,11 +279,19 @@ pub fn run_glob(arguments: &str, work_dir: &Path, cancel: &CancelToken) -> ToolO
     if cancel.is_cancelled() {
         return ToolOutcome::error("Interrupted by user");
     }
-    let mut matches: Vec<String> = relatives
+    // 只要目录时，从文件清单反推祖先目录：`rg --files` 只列文件，但目录的
+    // ignore 语义与文件同源，比另起一次遍历（还要自己实现 .gitignore）更一致。
+    // 空目录不在 git 里，所以这里也看不到它们——这正是"项目认为的源码"。
+    let candidates: Vec<String> = if args.directories_only {
+        directories_of(&relatives)
+    } else {
+        relatives
+    };
+    let mut matches: Vec<String> = candidates
         .into_iter()
         .filter(|rel| glob_match(&args.pattern, rel))
         .collect();
-    matches.sort();
+    sort_matches(&mut matches, &root, args.sort.as_deref());
     let total = matches.len();
     if total == 0 {
         return ToolOutcome::ok("(no matches)");
@@ -512,6 +568,78 @@ mod tests {
         assert!(glob_match("**/*.rs", "src/main.rs"));
         assert!(glob_match("src/**/lib.rs", "src/a/b/lib.rs"));
         assert!(!glob_match("src/*.rs", "src/a/lib.rs"));
+    }
+
+    /// `sort: "mtime"` 新的在前，且在 `limit` **之前**排——否则被砍掉的正好是
+    /// 刚改过的那些，这个参数就没有意义了。
+    #[test]
+    fn run_glob_sorts_by_mtime_newest_first_before_truncating() {
+        let dir = TempDir::new("glob_mtime");
+        fs::create_dir_all(dir.0.join("src")).unwrap();
+        let old = dir.0.join("src/old.rs");
+        let new = dir.0.join("src/new.rs");
+        fs::write(&old, "").unwrap();
+        fs::write(&new, "").unwrap();
+        // 把 old 的时间拨回一小时；文件系统时间戳精度不一，给足间隔。
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+
+        let cancel = CancelToken::new();
+        let sorted = run_glob(r#"{"pattern":"**/*.rs","sort":"mtime"}"#, &dir.0, &cancel);
+        assert!(sorted.ok, "{}", sorted.output);
+        let new_at = sorted.output.find("src/new.rs").unwrap();
+        let old_at = sorted.output.find("src/old.rs").unwrap();
+        assert!(
+            new_at < old_at,
+            "mtime 排序应把新文件排在前面: {}",
+            sorted.output
+        );
+
+        // limit 1 留下的必须是新文件——排序发生在截断之前。
+        let limited = run_glob(
+            r#"{"pattern":"**/*.rs","sort":"mtime","limit":1}"#,
+            &dir.0,
+            &cancel,
+        );
+        assert!(limited.truncated);
+        assert!(limited.output.contains("src/new.rs"), "{}", limited.output);
+    }
+
+    /// `directories_only`：目录由"有文件落在其中"反推，所以空的 `target/` 之类
+    /// 不会冒出来，而 `src/auth`、`src` 都在。
+    #[test]
+    fn run_glob_lists_directories_only() {
+        let dir = TempDir::new("glob_dirs");
+        fs::create_dir_all(dir.0.join("src/auth")).unwrap();
+        fs::create_dir_all(dir.0.join("empty")).unwrap();
+        fs::write(dir.0.join("src/auth/token.rs"), "").unwrap();
+        fs::write(dir.0.join("src/lib.rs"), "").unwrap();
+
+        let cancel = CancelToken::new();
+        let out = run_glob(
+            r#"{"pattern":"src/**","directories_only":true}"#,
+            &dir.0,
+            &cancel,
+        );
+        assert!(out.ok, "{}", out.output);
+        assert!(out.output.contains("src/auth"), "{}", out.output);
+        assert!(!out.output.contains("token.rs"), "文件不该出现在目录列表里");
+        assert!(!out.output.contains("empty"), "空目录不该出现");
+    }
+
+    #[test]
+    fn directories_of_is_deduped_and_sorted() {
+        let dirs = directories_of(&[
+            "src/a/one.rs".to_string(),
+            "src/a/two.rs".to_string(),
+            "src/lib.rs".to_string(),
+        ]);
+        assert_eq!(dirs, vec!["src".to_string(), "src/a".to_string()]);
     }
 
     #[test]

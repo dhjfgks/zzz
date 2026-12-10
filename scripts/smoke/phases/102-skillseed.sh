@@ -36,7 +36,6 @@ skillseed_menu="$(tmux capture-pane -t "$S102" -p)"
 echo "==== Phase 102: /skills on the first launch ===="
 printf '%s\n' "$skillseed_menu"
 expect_has "$skillseed_menu" -F "frontend-design" "the first launch's /skills does not list frontend-design"
-expect_has "$skillseed_menu" -F "zeroth-project" "the first launch's /skills does not list zeroth-project"
 if printf '%s' "$skillseed_menu" | grep -q "web-search"; then
 	fail "web-search is still seeded as a skill — search is the native web_search/web_fetch tools now"
 fi
@@ -55,9 +54,6 @@ done
 if ! grep -q "^name: frontend-design" "$SK_CFG/skills/frontend-design/SKILL.md" 2>/dev/null; then
 	fail "the seeded SKILL.md has no name field"
 fi
-if ! grep -q "^name: zeroth-project" "$SK_CFG/skills/zeroth-project/SKILL.md" 2>/dev/null; then
-	fail "the first launch did not seed zeroth-project/SKILL.md"
-fi
 for seeded in SKILL.md LICENSE.txt; do
 	if ! cmp -s "$SMOKE_ROOT/prompts/skills/frontend-design/$seeded" "$SK_CFG/skills/frontend-design/$seeded"; then
 		fail "the first launch did not seed the authored frontend-design/$seeded"
@@ -68,11 +64,15 @@ done
 if [ -d "$SK_CFG/skills/web-search" ]; then
 	fail "the first launch seeded skills/web-search, which is retired"
 fi
+# Self-description is part of the prompt now, not a seeded skill: a fresh
+# install must not get a zeroth-project directory it then has to be told to read.
+if [ -d "$SK_CFG/skills/zeroth-project" ]; then
+	fail "the first launch seeded skills/zeroth-project, which is part of the prompt now"
+fi
 # Edit files, delete seeded references, relaunch: edits survive and deleted
 # built-in files are repaired — a seed that overwrote would discard the
 # user's own copy on every restart.
 printf '%s\n' "---" "name: frontend-design" "description: MINE-NOT-YOURS." "---" >"$SK_CFG/skills/frontend-design/SKILL.md"
-printf '%s\n' "---" "name: zeroth-project" "description: MY-PROJECT-NOTES." "---" >"$SK_CFG/skills/zeroth-project/SKILL.md"
 rm -f "$SK_CFG/skills/frontend-design/LICENSE.txt"
 tmux new-session -d -s "$S102" -x 100 -y 24 "$APP_SK"
 sleep 1.2
@@ -81,9 +81,6 @@ sleep 0.6
 tmux kill-session -t "$S102" 2>/dev/null
 if ! grep -q "MINE-NOT-YOURS" "$SK_CFG/skills/frontend-design/SKILL.md" 2>/dev/null; then
 	fail "the relaunch clobbered an edited SKILL.md"
-fi
-if ! grep -q "MY-PROJECT-NOTES" "$SK_CFG/skills/zeroth-project/SKILL.md" 2>/dev/null; then
-	fail "the relaunch clobbered an edited zeroth-project/SKILL.md"
 fi
 if [ ! -f "$SK_CFG/skills/frontend-design/LICENSE.txt" ]; then
 	fail "a deleted built-in file did not come back on the next launch"

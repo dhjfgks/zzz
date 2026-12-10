@@ -36,6 +36,24 @@ impl App {
         self.nav.view = View::ResumePicker;
     }
 
+    /// 把 `/search` 的正文搜索结果挂到已经打开的 `/resume` 选择器上。
+    ///
+    /// 查询词同时写进 `query`，所以打开即可看到命中的会话；用户改动输入后
+    /// [`ResumePicker::content_search_active`] 自动失效，退回到标题匹配。
+    pub fn apply_resume_content_search(
+        &mut self,
+        query: String,
+        hits: std::collections::BTreeMap<std::path::PathBuf, ContentHit>,
+    ) {
+        let Some(picker) = self.overlays.resume_picker.as_mut() else {
+            return;
+        };
+        picker.query = query.clone();
+        picker.content_query = query;
+        picker.content_hits = hits;
+        picker.selected = 0;
+    }
+
     /// Resume the highlighted (filtered) row — Enter's action, shared with a
     /// click on a row so the two can never pick different sessions. An empty
     /// list has nothing to resume and the picker stays up.

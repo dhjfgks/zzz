@@ -37,6 +37,11 @@ pub const COPY_EMPTY_NOTICE: &str = "No agent response to copy";
 /// user needn't keep. See `docs/state/resume.md` / `docs/ui/toast.md`.
 pub const RESUME_BUSY_NOTICE: &str = "/resume is disabled while a task is in progress";
 
+/// `/search` 没有查询词时的用法提示。`/search` 要从面板点选也得带上参数，
+/// 所以这个 toast 是那条路径的答复（真正的路径是 `/search <query>` 输入形式）。
+pub const SEARCH_USAGE_NOTICE: &str =
+    "Usage: /search <text> — finds past conversations mentioning it";
+
 /// The transient toast shown when `/init` is run while a turn is active —
 /// disables it during a task (`available_during_task`); submitting would
 /// race the running stream with a second turn. The `/compact` toast pattern.
@@ -148,6 +153,10 @@ pub enum CommandEffect {
     /// [`RESUME_BUSY_NOTICE`] toast while a turn is active (blocks it
     /// mid-task; it swaps the whole conversation). See `docs/state/resume.md`.
     Resume,
+    /// 在所有会话的**正文**里搜索 `/search <query>`，然后用 `/resume` 选择器
+    /// 只展示命中的会话。需要参数，所以从面板点选时回一条 `SEARCH_USAGE_NOTICE`
+    /// toast；真正的路径是输入形式。扫描的 I/O 在边界层，状态只装命中表。
+    Search,
     /// Review the working tree and index in a full-screen Git diff viewer.
     Diff,
     /// Open the inline `/model` picker. Works **mid-turn** — it only replaces the
@@ -184,6 +193,10 @@ pub enum CommandEffect {
     /// replaces the composer, and a toggle binds the *next* turn's request.
     /// See `docs/tools/skills.md`.
     Skills,
+    /// Open `/queue`: the pending steered and follow-up messages, each one
+    /// cancellable or recallable. Works mid-turn — it touches only the queued
+    /// input, never the running request (`docs/input/queue.md`).
+    Queue,
     /// Open the inline `/theme` picker: the colour themes, previewed on real
     /// cells. Works **mid-turn** like `/settings` — it only replaces the
     /// composer. See `docs/ui/theme.md`.
@@ -370,6 +383,7 @@ pub const COMMANDS: &[SlashCommand] = &[
         CommandEffect::Usage,
     ),
     SlashCommand::builtin("resume", "Resume a saved chat", CommandEffect::Resume),
+    SlashCommand::builtin("search", "Search past conversations", CommandEffect::Search),
     // The directory the tools run in — session-only cousin of `-C`,
     // and `/cd`: the conversation stays, the work moves. The
     // path is typed as an argument, so the palette row explains, and Enter on
@@ -418,6 +432,11 @@ pub const COMMANDS: &[SlashCommand] = &[
         "skills",
         "Browse skills and enable or disable each one",
         CommandEffect::Skills,
+    ),
+    SlashCommand::builtin(
+        "queue",
+        "Cancel or recall pending steered and queued messages",
+        CommandEffect::Queue,
     ),
     SlashCommand::builtin(
         "donate",

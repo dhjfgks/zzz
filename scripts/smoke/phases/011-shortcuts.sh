@@ -41,7 +41,7 @@ expect_lacks "$open_80" -E '^(/ for|\$ for|esc to|ctrl\+)' "a shortcuts row stil
 expect_lacks "$hidden_80" -F "for commands" "a second '?' did not close the shortcuts band"
 # Opening the overlay must not steal the footer's row from the session.
 expect_has "$open_80" -F "dummy_model_name" "the session footer vanished while the shortcuts band is open"
-expect_has "$hidden_80" -F "dummy_model_name ·" "the session footer is missing after the shortcuts band closed"
+expect_has "$hidden_80" -F "✻ dummy_model_name" "the session footer is missing after the shortcuts band closed"
 expect_has "$draft_80" -F "❯ really?" "'?' inside a draft was not typed as a literal character"
 expect_lacks "$draft_80" -F "for commands" "typing a draft ending in '?' re-opened the shortcuts band"
 

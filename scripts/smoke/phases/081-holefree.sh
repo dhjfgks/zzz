@@ -46,6 +46,6 @@ expect_has "$returned" -E "$SUMMARY_RE" "the turn summary never reached the term
 
 screen="$(pane "$S81")"
 expect_has "$screen" "^❯" "the composer is missing from the returned screen"
-expect_has "$screen" -E "dummy_model_name · .*manual$" "the session footer is missing from the returned screen"
+expect_has "$screen" -E "✻ dummy_model_name .*manual$" "the session footer is missing from the returned screen"
 
 tmux kill-session -t "$S81" 2>/dev/null

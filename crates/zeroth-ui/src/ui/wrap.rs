@@ -485,8 +485,9 @@ pub(super) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     }
 }
 
-/// 把一串 span 夹到 `width` 显示列，溢出时补一个暗色 `…`——头部元数据行，
-/// 截法与 [`footer_line`] 完全一样。保留每个留下的 span 的样式。
+/// 把一串 span 夹到 `width` 显示列，溢出时补一个暗色 `…`——头部元数据行。
+/// 截法与 [`truncate_spans`] 相同：保留每个留下的 span 的样式，只在末尾补一个
+/// 省略号，不切断中间的字形宽度。
 pub(super) fn clamp_spans(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
     let total: usize = spans.iter().map(|span| cols(&span.content)).sum();
     if total <= width {

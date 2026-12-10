@@ -93,6 +93,7 @@ pub(crate) mod recorder;
 pub(crate) mod resume;
 pub(crate) mod screen;
 pub(crate) mod secrets;
+pub(crate) mod session_search;
 pub(crate) mod settings;
 pub(crate) mod shell;
 pub(crate) mod spinner;

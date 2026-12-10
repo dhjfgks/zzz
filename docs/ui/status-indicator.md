@@ -13,10 +13,11 @@
 
 ## 转圈
 
-- 默认 **gravity**：一颗球沿盲文轨道跳跃，到墙边反弹。目录里还有 `comet`（最初的
-  Larson 扫描）、`wave`、`sparkle`、`dots`、`blocks`（吉祥物的象限方块）、`pulse`
-  （工具子弹的呼吸）、`bars`、`line`（无特殊字形的字体用 ASCII）。
-- 选择存进 `{config_home}/spinner.json`（`{"spinner": "gravity"}`），坏文件按默认
+- 默认 **pulse**：一个点由暗到亮地呼吸——运行中工具子弹的脉搏，只占一格，
+  不扫不跳。目录里还有 `comet`（最初的 Larson 扫描）、`gravity`（球在盲文轨道上
+  跳跃）、`wave`、`sparkle`、`dots`、`blocks`（吉祥物的象限方块）、`bars`、`line`
+  （无特殊字形的字体用 ASCII）。
+- 选择存进 `{config_home}/spinner.json`（`{"spinner": "pulse"}`），坏文件按默认
   启动——偏好文件不能阻碍启动。
 - `/spinner` 是**活页**：列表里选中哪一行，页顶的样板就按那个样式转，所以挑选时
   看到的就是选中后的样子。它与 `/theme` 同一套选择器布局（边框、`❯` 搜索行、

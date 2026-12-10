@@ -372,13 +372,18 @@ fn enter_mid_turn_hands_the_message_to_the_running_turn() {
     // drains at its next round boundary, rather than postponing it.
     let mut app = live_turn();
     app.editor.input = TextArea::from_text("also check the tests");
-    assert_eq!(
-        app.on_key(key(KeyCode::Enter)),
-        Action::Steer("also check the tests".to_string()),
-        "the text is handed over for steering"
+    let action = app.on_key(key(KeyCode::Enter));
+    assert!(
+        matches!(&action, Action::Steer(entry) if entry.text == "also check the tests"),
+        "the text is handed over for steering: {action:?}"
     );
+    let texts: Vec<&str> = app
+        .steered
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
     assert_eq!(
-        app.steered,
+        texts,
         ["also check the tests"],
         "it is displayed above the box until taken"
     );
@@ -392,7 +397,12 @@ fn consecutive_enters_steer_in_submission_order() {
     for text in ["first", "second"] {
         enter(&mut app, text);
     }
-    assert_eq!(app.steered, ["first", "second"]);
+    let texts: Vec<&str> = app
+        .steered
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["first", "second"]);
 }
 
 #[test]
@@ -546,14 +556,24 @@ fn alt_up_edits_a_follow_up_turn_before_reaching_the_running_one() {
     tab(&mut app, "later");
     assert_eq!(app.on_key(alt(KeyCode::Up)), Action::None);
     assert_eq!(app.editor.input.text(), "later");
-    assert_eq!(app.steered, ["now"], "the running turn keeps its message");
+    let texts: Vec<&str> = app
+        .steered
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["now"], "the running turn keeps its message");
 }
 
 #[test]
 fn recall_steered_puts_the_message_back_in_the_composer() {
     let mut app = live_turn();
     enter(&mut app, "oops typo");
-    app.recall_steered("oops typo");
+    let entry = app
+        .steered
+        .front()
+        .cloned()
+        .expect("the steered entry is on the strip");
+    app.recall_steered(&entry);
     assert_eq!(
         app.editor.input.text(),
         "oops typo",

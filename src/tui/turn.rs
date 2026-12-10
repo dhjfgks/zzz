@@ -578,14 +578,11 @@ impl Conversation {
             self.app.listings.as_deref(),
             &self.app.conversation.history,
         );
-        // 这一回合要上传多少字节（`ZEROTH_TIMING=1` 时记一行）：每次请求都发
-        // 整份上下文，缓存只省 prefill、不省上传，所以"要等 10 秒"通常是这个
-        // 数字大，而不是 provider 慢（`docs/providers/request-size.md`）。
-        let request_bytes: u64 = context
-            .iter()
-            .map(|message| message.text.len() as u64)
-            .sum();
-        super::timing::note("request.context-bytes", request_bytes);
+        // 这一回合的上下文消息数（`ZEROTH_TIMING=1`）。上传字节数改由后端在
+        // **每个真实请求**发出前用精确的 Content-Length 记录
+        // （`LlmBackend::with_request_observer`）：在这里数 `text` 会漏掉工具
+        // 参数和图片，而且工具循环里的每一轮都量不到
+        // （`docs/providers/request-size.md`）。
         super::timing::note("request.messages", context.len() as u64);
         // The UserPromptSubmit hook must see the persisted transcript even
         // when the reply starts before the next host event-loop iteration.

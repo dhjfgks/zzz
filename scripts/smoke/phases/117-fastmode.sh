@@ -39,7 +39,7 @@ keys "$S117" Escape
 sleep 0.4
 footer="$(pane "$S117")"
 dump "the footer after the band closes" "$footer"
-expect_has "$footer" -F "dummy_model_name ·" "the footer is gone"
+expect_has "$footer" -F "✻ dummy_model_name" "the footer is gone"
 expect_lacks "$footer" -F "dummy_model_name fast" "the footer wears a tier the model does not list"
 
 tmux kill-session -t "$S117" 2>/dev/null

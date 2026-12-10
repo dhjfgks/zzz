@@ -58,6 +58,10 @@ pub struct InlineViewport {
     sink: CrosstermBackend<Target>,
     /// 完整的终端区域，`(0, 0, width, height)`。
     canvas: Rect,
+    /// 上一次 [`resized`](InlineViewport::resized) 是否改变了**宽度**。高度
+    /// 变化不需要重排：换行只由宽度决定，所以 scrollback 里已提交的行仍然
+    /// 成立，可以就地重绘而不必清屏重来。
+    width_changed: bool,
     /// live region：全宽、`height` 行，以其顶行作为锚点。
     region: Rect,
     /// 上一次绘制的 live-region buffer。保留它是为了让相同几何下的后续 [`draw`] 只发送发生变化的单元格（一次单字符编辑只传输几个单元格，而不是整个区域）。任何会把它下面的屏幕内容移走的事情都会使其失效（`None`）——`insert_before`、`reflow`、overlay、resize——之后的下一次绘制会完整重绘。
@@ -238,6 +242,7 @@ impl InlineViewport {
             headless: false,
             owns_screen: false,
             screen_seat: None,
+            width_changed: false,
         })
     }
 
@@ -448,6 +453,7 @@ impl InlineViewport {
             headless: true,
             owns_screen: false,
             screen_seat: None,
+            width_changed: false,
         }
     }
 
@@ -815,7 +821,17 @@ impl InlineViewport {
     ///
     /// [`reflow`]: InlineViewport::reflow
     pub fn resized(&mut self, width: u16, height: u16) -> bool {
-        let changed = (width, height) != (self.canvas.width, self.canvas.height);
+        // 尺寸没变就是**什么都没发生**：终端会为一些与布局无关的原因发 resize
+        // （切回一个标签页、窗口重新显示、tmux 重新附着都会重报一次当前尺寸），
+        // 而下面几行会作废 `baseline` 与 overlay 基线——一次全屏重绘。重绘相同
+        // 内容看起来就是屏幕一跳，而且在拥有屏幕的模式里等于 9 KB 的无效输出。
+        // 尺寸相同的时候，跟踪的所有东西都仍然成立，直接返回。
+        if (width, height) == (self.canvas.width, self.canvas.height) {
+            self.width_changed = false;
+            return false;
+        }
+        self.width_changed = width != self.canvas.width;
+        let changed = true;
         self.canvas = Rect::new(0, 0, width, height);
         let view_height = self.region.height.clamp(1, height.max(1));
         let view_top = self.region.y.min(height.saturating_sub(view_height));
@@ -836,6 +852,13 @@ impl InlineViewport {
     ///
     /// [`insert_before`]: InlineViewport::insert_before
     /// [`draw`]: InlineViewport::draw
+    /// 上一次 [`resized`](InlineViewport::resized) 是否改变了宽度——调用方据此
+    /// 决定要不要重排。高度变化不影响换行，所以只需就地重绘 live region。
+    #[must_use]
+    pub const fn width_changed(&self) -> bool {
+        self.width_changed
+    }
+
     pub fn reflow(
         &mut self,
         tail: Vec<Line<'static>>,

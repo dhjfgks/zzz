@@ -1,0 +1,30 @@
+# `zeroth -p --jobs FILE`：一个进程里的多个会话
+
+`-p --jobs` 在一个进程里跑多个无屏会话（`src/tui/batch.rs`）。`--jobs` 指向一个
+JSONL 文件，每行是一次独立会话；`--concurrency` 限制同时在飞的任务数（`None`
+由批处理器选默认值）。这是多线程核心的第一个客户（`docs/architecture/multithread-core.md`）。
+
+## 每个 job 就是一次 `-p`
+
+每个 job 跑的是同一个 `headless::run`（`docs/cli/headless.md`），在自己的 OS 线程、
+自己的 current-thread runtime 上。它管自己的线程与 runtime，从不进入 async mains。
+
+job 之间共享的只有两样：
+
+- **config home**：读多写少，首次运行的种子原子写入；
+- **stdout**：每个 job 通过自己的 thread-local reporter sink 到达 stdout，所以进程
+  不会出现交错的行（`src/tui/headless.rs` 的 `OUTPUT`、`OutputSink`）。普通 `-p`
+  运行时这个 sink 是 `None`，`write` 照常写 stdout/stderr。
+
+## 报告事实，不重解析日志
+
+`run_job` 返回 `JobOutcome`：退出码加上批处理器要报告的事实，不必再去解析日志
+（`--print` 只关心 `exit_code`）。`run` 是它的薄封装，普通 `-p` 用退出码作进程状态，
+批处理调用 `run_job` 拿全部事实。共享的 `Host` 提供批处理器已经解析好的进程级
+文件。
+
+## 测试对应
+
+- `src/tui/batch.rs` 的池/并发测试；
+- `scripts/smoke/phases/155-batch.sh`；
+- `docs/cli/headless.md`（单次无屏运行的输出格式）。

@@ -80,6 +80,12 @@ pub(super) fn session_backend(
     // 通过参数传入，而不是每次构建都从环境变量重新读取
     //（`docs/state/settings.md`）。
     let mut backend = LlmBackend::configure(cfg, system_prompt, tools)
+        // 每个真实请求的精确请求体字节数（`ZEROTH_TIMING`）：缓存只省
+        // prefill，不省上传；工具循环里的每一轮都要量
+        // （`docs/providers/request-size.md`）。
+        .with_request_observer(|bytes| {
+            crate::tui::timing::note("request.context-bytes", bytes);
+        })
         .with_max_retries(max_retries)
         .with_max_tool_calls(max_tool_calls)
         // prompt 的运行时那一半，用于 body 替换 persona 的

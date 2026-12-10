@@ -564,15 +564,15 @@ trust_hooks() {
 # work_dir [NAME] — create and echo a short working directory for the app,
 # under the phase's isolated HOME so the footer shows it as `~/{NAME}`.
 #
-# A phase whose assertions read the footer's TAIL — the `· N shells` count or
-# the context gauge — must run in one (with `$APP_ABS`/`$BIN_ABS`, since $BIN
-# may be relative to the repo). The footer places the cwd ahead of those
-# segments and truncates from the right, and HOME is a temp tree, so the repo
-# cwd no longer abbreviates to `~/…`; it renders absolute and the tail's fate
-# depends on how deep the developer cloned. A 43-character checkout already
-# clips `· 1 shell` to `· 1 sh…` at 80 columns — phase 42 failed and phase
-# 43's wait for the same text timed out silently, neither having anything to
-# do with what they test. `~/work` is six columns anywhere.
+# A phase whose assertions read the footer's STATS row — the `N shells` count,
+# the context share or the model chain — must run in one (with
+# `$APP_ABS`/`$BIN_ABS`, since $BIN may be relative to the repo). The stats row
+# shares its width with the location row above it, and HOME is a temp tree, so
+# the repo cwd no longer abbreviates to `~/…`; it renders absolute and the
+# rows' fate depends on how deep the developer cloned. A 43-character checkout
+# already clipped the count at 80 columns — phase 42 failed and phase 43's
+# wait for the same text timed out silently, neither having anything to do
+# with what they test. `~/work` is six columns anywhere.
 work_dir() {
 	local dir="$SMOKE_HOME/${1:-work}"
 	mkdir -p "$dir"
@@ -818,7 +818,9 @@ expect_file_lacks() {
 # byte-wise C locale.)
 count_bare_prompts() { printf '%s\n' "$1" | grep -cE -e '^❯[[:space:]]*$'; }
 count_rules() { printf '%s\n' "$1" | grep -cE -e '^(─)+$'; }
-count_footers() { printf '%s\n' "$1" | grep -cF -e 'dummy_model_name ·'; }
+# count_footers PANE — how many frames carry the stub model's footer line.
+# 页脚是两行后模型名带 ✻ 前缀且不再与工作目录同行，标记随之一并换掉。
+count_footers() { printf '%s\n' "$1" | grep -cF -e '✻ dummy_model_name'; }
 count_msg_lines() { printf '%s\n' "$1" | grep -cF -e "❯ $2"; }
 # The committed turn summaries in a capture, whatever verbs they wear.
 count_summaries() { printf '%s\n' "$1" | grep -cE -e "^$SUMMARY_RE"; }

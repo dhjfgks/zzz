@@ -223,6 +223,55 @@ pub fn queued_next_label() -> &'static str {
     }
 }
 
+pub fn queue_menu_title() -> &'static str {
+    match lang() {
+        Lang::En => "Pending messages",
+        Lang::Zh => "待处理消息",
+    }
+}
+
+pub fn queue_menu_empty() -> &'static str {
+    match lang() {
+        Lang::En => "Nothing is waiting.",
+        Lang::Zh => "没有待处理的消息",
+    }
+}
+
+pub fn queue_menu_this_turn() -> &'static str {
+    match lang() {
+        Lang::En => "This turn",
+        Lang::Zh => "本轮",
+    }
+}
+
+pub fn queue_menu_next_turn() -> &'static str {
+    match lang() {
+        Lang::En => "Next turn",
+        Lang::Zh => "下一轮",
+    }
+}
+
+pub fn queue_menu_shell() -> &'static str {
+    match lang() {
+        Lang::En => "Shell",
+        Lang::Zh => "Shell 命令",
+    }
+}
+
+pub fn queue_menu_hint() -> &'static str {
+    match lang() {
+        Lang::En => "x cancel · Enter recall · Ctrl+X clear · Esc close",
+        Lang::Zh => "x 取消 · Enter 召回 · Ctrl+X 清空 · Esc 关闭",
+    }
+}
+
+pub fn queue_menu_images(count: usize) -> String {
+    match lang() {
+        Lang::En => format!("{count} image(s)"),
+        Lang::Zh => format!("{count} 张图片"),
+    }
+}
+
 pub fn footer_steer_queue_hint() -> &'static str {
     match lang() {
         Lang::En => "Enter steers · Tab queues",

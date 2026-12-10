@@ -16,4 +16,7 @@ pub struct Overlays {
     pub history_search: Option<HistorySearch>,
     pub file_search: Option<FileSearch>,
     pub skill_picker: Option<SkillPicker>,
+    /// `/queue` 的逐条管理面板（`docs/input/queue.md`）。它不替换 composer；
+    /// 打开时排队带变成管理列表，按键由它独占。
+    pub queue_menu: Option<QueueMenu>,
 }

@@ -21,7 +21,7 @@ OVERLAY_APP="env $CFG_ENV_NOHIST ZEROTH_STARTUP_DELAY_MS=1200 $BIN"
 launch "$PO" 80 44 "$OVERLAY_APP"
 
 # Where the composer/footer ended up: the last footer row in a capture.
-footer_row() { printf '%s\n' "$1" | grep -nF 'dummy_model_name ·' | tail -1 | cut -d: -f1; }
+footer_row() { printf '%s\n' "$1" | grep -nF '✻ dummy_model_name' | tail -1 | cut -d: -f1; }
 # Once the turn is running the status line is up; absent again means settled.
 settled() { ! pane_has "$PO" -F "esc to interrupt"; }
 

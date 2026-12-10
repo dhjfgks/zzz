@@ -30,6 +30,7 @@ pub mod thinking;
 pub mod tool_arguments;
 pub mod util;
 pub mod wire;
+pub mod wires;
 
 pub use crate::wire::{
     CacheControl, ChatMessage, ContentPart, LlmError, MessageContent, ToolCallSpec,

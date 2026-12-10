@@ -24,10 +24,11 @@ use zeroth_kernel::ask::AskRequest;
 use zeroth_kernel::permission::{
     PermissionDecision, PermissionKind, PermissionMode, PermissionRequest,
 };
-use zeroth_kernel::session::SessionSummary;
+use zeroth_kernel::session::{ContentHit, SessionSummary};
 use zeroth_kernel::stream::{AgentCallDone, AgentSpec, StreamEvent, ToolCallSummary};
 use zeroth_model::catalog::{ModelEntry, ReasoningSupport, ServiceTier, SpeedState, ThinkingMode};
 use zeroth_model::types::AgentStatus;
+use zeroth_state::steer::SteerEntry;
 
 use std::path::PathBuf;
 
@@ -54,6 +55,7 @@ mod file_picker;
 mod input_history;
 mod keys;
 mod queue;
+mod queue_menu;
 
 // The turn machinery: streams, tools, agents, and their live displays.
 mod agent;
@@ -185,6 +187,7 @@ pub use self::look::{Look, LookFile, SpinnerFile};
 pub use self::menus::Menus;
 pub use self::model_picker::{ModelFetchError, ModelListRow, ModelLoad, ModelPicker};
 pub use self::overlays::Overlays;
+pub use self::queue_menu::{QueueMenu, QueueRow, QueueTarget};
 pub use self::resume::{ResumeControl, ResumeFilter, ResumeListRow, ResumePicker, ResumeSort};
 pub use self::secrets::{SecretField, SecretForm, SecretsPage};
 pub use self::settings::{SettingRow, SettingsPicker};
@@ -259,7 +262,11 @@ pub struct App {
     /// [`deliver_steered`]: App::deliver_steered
     /// [`reclaim_steered`]: App::reclaim_steered
     /// [`StreamEvent::Steered`]: zeroth_kernel::stream::StreamEvent::Steered
-    pub steered: VecDeque<String>,
+    pub steered: VecDeque<SteerEntry>,
+    /// The next identity handed to a steered message. `/queue` uses it to
+    /// remove one exact entry from the shared queue, even when two messages
+    /// have the same text (`docs/input/queue.md`).
+    next_steer_id: u64,
     /// Did a steered message reach this turn? [`begin_stream`](App::begin_stream)
     /// clears it. The Esc undo reads the history tail to decide whether the
     /// turn is still an untouched submission; a delivered steer leaves a user

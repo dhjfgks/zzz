@@ -28,7 +28,7 @@ DEFAULT_LAUNCH="env -u ZEROTH_PERMISSION_MODE $MODE_ENV $BIN"
 SEEDED_LAUNCH="env ZEROTH_PERMISSION_MODE=edit $MODE_ENV $BIN"
 
 # footer_mode CAPTURE MODE MESSAGE — the footer ends in MODE.
-footer_mode() { expect_has "$1" -E "dummy_model_name · .*$2\$" "$3"; }
+footer_mode() { expect_has "$1" -E "✻ dummy_model_name .*$2\$" "$3"; }
 # occurrences NEEDLE HAYSTACK — how many lines carry NEEDLE.
 occurrences() { grep -cF "$1" <<<"$2"; }
 

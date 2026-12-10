@@ -101,7 +101,7 @@ expect_has "$picker_open" -F "alpha_smoke.txt" "typing '@alpha' listed no matchi
 expect_has "$picker_open" -F "dummy_model_name" "the footer vanished while the picker was open"
 
 expect_has "$composer" -F "❯ see alpha_smoke.txt" "Enter did not insert the highlighted path (expected '❯ see alpha_smoke.txt')"
-expect_has "$composer" -F "dummy_model_name ·" "the footer did not return after the picker accepted a file"
+expect_has "$composer" -F "✻ dummy_model_name" "the footer did not return after the picker accepted a file"
 
 # The columned layout: marker, name, the `./` parent column, the kind label.
 expect_has "$picker_open" -E "→ alpha_smoke\.txt +\./ +File" "the picker row is not the columned '→ name  ./  File' layout"

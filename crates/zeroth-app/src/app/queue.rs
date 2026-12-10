@@ -67,7 +67,7 @@ impl App {
     /// 转交 [`queue_draft`](App::queue_draft)，调用方问一次即可。
     ///
     /// 与普通提交一样，文本会记入 ↑ 历史。
-    pub(super) fn steer_draft(&mut self) -> Option<String> {
+    pub(super) fn steer_draft(&mut self) -> Option<SteerEntry> {
         if self.shell_mode || !self.images.is_empty() {
             self.queue_draft(/*new_batch*/ false);
             return None;
@@ -75,8 +75,11 @@ impl App {
         let text = self.take_input();
         self.consumed_into_turn();
         self.composer.input_history.record(&text);
-        self.steered.push_back(text.clone());
-        Some(text)
+        let id = self.next_steer_id;
+        self.next_steer_id = self.next_steer_id.wrapping_add(1);
+        let entry = SteerEntry { id, text };
+        self.steered.push_back(entry.clone());
+        Some(entry)
     }
 
     /// 运行中的回合已经把 `text` 收进上下文（[`StreamEvent::Steered`]）：
@@ -106,7 +109,7 @@ impl App {
         if self.steered.is_empty() {
             return;
         }
-        let texts: Vec<String> = self.steered.drain(..).collect();
+        let texts: Vec<String> = self.steered.drain(..).map(|entry| entry.text).collect();
         self.composer.queued.push_front(QueuedTurn::Messages {
             texts,
             images: Vec::new(),
@@ -131,13 +134,29 @@ impl App {
         self.composer.queued.push_back(QueuedTurn::Shell(command));
     }
 
-    /// 对一条已转向消息按 Alt+Up：把 `text` 放回输入区，供编辑、补充或丢弃。
-    /// 边界会先从共享队列收回它
-    /// （[`SteerQueue::take_last`](zeroth_state::steer::SteerQueue::take_last)）——
-    /// 只有那边知道回合是否已经读过——再把文本交给这里。
-    pub fn recall_steered(&mut self, text: &str) {
-        self.remove_steered_from_back(text);
-        self.recall_input(text);
+    /// 对一条已转向消息按 Alt+Up：把 `entry.text` 放回输入区，供编辑、补充或
+    /// 丢弃。边界先从共享队列按 id 收回它——只有那边知道回合是否已经读过——
+    /// 再把条目交给这里（`docs/input/queue.md`）。
+    pub fn recall_steered(&mut self, entry: &SteerEntry) {
+        self.remove_steered_by_id(entry.id);
+        self.recall_input(&entry.text);
+    }
+
+    /// `/queue` 取消一条还没被模型读到的转向消息；共享队列由边界先按 id 删。
+    /// 返回镜像里是否真的有这一条。
+    pub fn cancel_steer(&mut self, id: u64) -> bool {
+        self.remove_steered_by_id(id).is_some()
+    }
+
+    /// 清空镜像里的全部待投递转向消息；共享队列由边界的
+    /// [`SteerQueue::clear`](zeroth_state::steer::SteerQueue::clear) 清。
+    pub fn clear_steers(&mut self) {
+        self.steered.clear();
+    }
+
+    /// 取消/召回输给了后端的 `take`：模型已经读了，给一句提示而不是静默失败。
+    pub fn steer_already_delivered(&mut self) {
+        self.show_toast("That message was already delivered.", ToastKind::Info);
     }
 
     /// Alt+Up 的纯逻辑部分：把**最后一条排队的后续项**拉回输入区（见按键
@@ -235,20 +254,17 @@ impl App {
 
     /// 从等待转向的记录里拿掉**最早**一条 `text`，返回是否真的找到并移除。
     fn remove_steered_from_front(&mut self, text: &str) -> bool {
-        let found = self.steered.iter().position(|pending| pending == text);
+        let found = self.steered.iter().position(|pending| pending.text == text);
         if let Some(index) = found {
             self.steered.remove(index);
         }
         found.is_some()
     }
 
-    /// 从等待转向的记录里拿掉**最近**一条 `text`，返回是否真的找到并移除。
-    fn remove_steered_from_back(&mut self, text: &str) -> bool {
-        let found = self.steered.iter().rposition(|pending| pending == text);
-        if let Some(index) = found {
-            self.steered.remove(index);
-        }
-        found.is_some()
+    /// 从等待转向的记录里按稳定 id 拿掉一条，返回它。
+    fn remove_steered_by_id(&mut self, id: u64) -> Option<SteerEntry> {
+        let index = self.steered.iter().position(|pending| pending.id == id)?;
+        self.steered.remove(index)
     }
 
     /// 输入区被收进回合/队列后，顺带关掉挂在它上面的浮层。

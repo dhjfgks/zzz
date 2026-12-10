@@ -2361,6 +2361,8 @@ fn partition_initial_specs_and_search_deferred_specs() {
     all.extend(task_specs());
     all.extend(web_specs());
     all.push(schedule_wakeup_spec());
+    // `remember` 只在 Project memory 开启时提供，但一旦提供就该常驻。
+    all.push(remember_spec());
     let (initial, deferred) = partition_initial_specs(all);
 
     let initial_names: Vec<&str> = initial
@@ -2382,12 +2384,18 @@ fn partition_initial_specs_and_search_deferred_specs() {
     assert!(!initial_names.contains(&"bashlist"));
     assert!(!initial_names.contains(&"agentsend"));
     assert!(!initial_names.contains(&"taskcreate"));
-    assert!(!initial_names.contains(&"web_search"));
+    // 网页工具常驻：两个 schema 合起来不到 1.5 KB（约 364 token），而延迟
+    // 它们要把"搜一次 → 再调一次"当成每次上网的固定开销。
+    assert!(initial_names.contains(&"web_search"));
+    assert!(initial_names.contains(&"web_fetch"));
+    // `remember` 同理，而且比网页工具更该常驻：它是被"想起来"才用的工具，
+    // 多一道 `tool_search` 就意味着它更常被忘掉。约 1.2 KB。
+    assert!(initial_names.contains(&"remember"));
 
     let bash_deferred = search_deferred_specs(&deferred, "bash");
     assert_eq!(bash_deferred.len(), 4);
-    let web = search_deferred_specs(&deferred, "web");
-    assert_eq!(web.len(), 2);
+    assert_eq!(search_deferred_specs(&deferred, "web").len(), 0);
+    assert_eq!(search_deferred_specs(&deferred, "remember").len(), 0);
     let all_deferred = search_deferred_specs(&deferred, "*");
     assert_eq!(all_deferred.len(), deferred.len());
 }

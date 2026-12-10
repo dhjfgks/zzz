@@ -624,6 +624,202 @@ fn usage_from(response: &Value) -> Option<TokenUsage> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// 线格式注册与流解析
+// ---------------------------------------------------------------------------
+
+/// Responses wire 的零尺寸注册实现。
+pub(crate) struct ResponsesWire;
+
+impl crate::wires::Wire for ResponsesWire {
+    fn path(&self) -> &'static str {
+        "/responses"
+    }
+
+    fn body(
+        &self,
+        cfg: &ModelConfig,
+        tools: &[Value],
+        messages: Vec<ChatMessage>,
+    ) -> crate::Result<(crate::body::BodyReader, u64)> {
+        crate::body::streamed_request(RequestSource::new(cfg.clone(), tools.to_vec(), messages))
+    }
+
+    fn replay(
+        &self,
+        cfg: &ModelConfig,
+        outcome: &mut crate::openai::StreamOutcome,
+    ) -> Option<crate::wire::ProviderReasoning> {
+        use crate::wire::{ProviderReasoning, ReasoningReplay, ReasoningRoute, ReasoningRouteKey};
+        let stored = outcome.responses_reasoning.take()?;
+        let encrypted: Vec<Value> = stored
+            .into_iter()
+            .filter(|item| {
+                item.get("encrypted_content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|content| !content.is_empty())
+            })
+            .collect();
+        if encrypted.is_empty() {
+            return None;
+        }
+        Some(ProviderReasoning {
+            route: ReasoningRoute::Responses(ReasoningRouteKey::for_config(cfg)),
+            replay: ReasoningReplay::ResponsesItems(encrypted.into()),
+        })
+    }
+
+    fn drain(
+        &self,
+        rx: &std::sync::mpsc::Receiver<crate::Result<Vec<u8>>>,
+        cancel: &zeroth_model::cancel::CancelToken,
+        on_delta: &mut dyn FnMut(crate::openai::Delta),
+    ) -> crate::Result<crate::openai::StreamOutcome> {
+        drain_responses(rx, cancel, on_delta)
+    }
+}
+
+/// 消费一条 **Responses** 流。帧词汇与 Chat Completions 不同，但取消节奏
+/// 与传输契约一致；工具调用以完整条目到达，而不是碎片累积。
+pub(crate) fn drain_responses(
+    rx: &std::sync::mpsc::Receiver<crate::Result<Vec<u8>>>,
+    cancel: &zeroth_model::cancel::CancelToken,
+    mut on_delta: impl FnMut(crate::openai::Delta),
+) -> crate::Result<crate::openai::StreamOutcome> {
+    use crate::openai::{Delta, StreamOutcome};
+    use crate::openai::{SseStep, pump_lines, sse_data};
+    use zeroth_model::events::TokenUsage;
+    use zeroth_model::tools::ToolCallRequest;
+
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    let mut tool_calls: Vec<ToolCallRequest> = Vec::new();
+    let mut finish_reason: Option<String> = None;
+    let mut usage: Option<TokenUsage> = None;
+    let mut reasoning_items: Vec<serde_json::Value> = Vec::new();
+    // 每帧属于哪个调用、每个调用已经发过什么：这决定一个完成条目还欠
+    // 预览和计数器多少。
+    let mut previews = ToolStreams::default();
+    pump_lines(rx, cancel, &mut |line: &[u8]| {
+        let Ok(frame) = std::str::from_utf8(line) else {
+            return SseStep::Continue;
+        };
+        let Some(data) = sse_data(frame) else {
+            return SseStep::Continue;
+        };
+        if data == "[DONE]" {
+            return SseStep::Done;
+        }
+        match parse_event(data) {
+            ResponseEvent::Text(chunk) => {
+                if !chunk.is_empty() {
+                    text.push_str(&chunk);
+                    on_delta(Delta {
+                        response: chunk,
+                        ..Delta::default()
+                    });
+                }
+            }
+            ResponseEvent::Reasoning(chunk) => {
+                if !chunk.is_empty() {
+                    reasoning.push_str(&chunk);
+                    on_delta(Delta {
+                        reasoning: chunk,
+                        ..Delta::default()
+                    });
+                }
+            }
+            ResponseEvent::ToolOpened { slot, name } => {
+                if let Some(piece) = previews.opened(slot, &name) {
+                    on_delta(Delta {
+                        tool_calls: vec![piece],
+                        ..Delta::default()
+                    });
+                }
+            }
+            ResponseEvent::ToolFragment { slot, delta } => {
+                if !delta.is_empty() {
+                    on_delta(Delta {
+                        tool_calls: vec![previews.fragment(slot, delta)],
+                        ..Delta::default()
+                    });
+                }
+            }
+            ResponseEvent::ToolCall { slot, call } => {
+                if let Some(piece) = previews.finished(slot, &call) {
+                    on_delta(Delta {
+                        tool_calls: vec![piece],
+                        ..Delta::default()
+                    });
+                }
+                tool_calls.push(call);
+            }
+            ResponseEvent::ReasoningItem(item) => {
+                push_reasoning_item(&mut reasoning_items, item);
+            }
+            ResponseEvent::Completed {
+                usage: reported,
+                status,
+                reason,
+                reasoning_items: final_items,
+            } => {
+                for item in final_items.unwrap_or_default() {
+                    push_reasoning_item(&mut reasoning_items, item);
+                }
+                if reported.is_some() {
+                    usage = reported;
+                }
+                // 请求了工具的一轮是**为了**这些工具而结束，agent 循环据此
+                // 决定是否再来一轮。未完成的一轮要说明为什么提前停下：
+                // 是原因而不是光秃秃的 `incomplete` 状态区分了输出上限截断
+                // 与其他截断（docs/architecture/unfinished-replies.md）。
+                finish_reason = Some(if tool_calls.is_empty() {
+                    reason.or(status).unwrap_or_else(|| "stop".to_string())
+                } else {
+                    "tool_calls".to_string()
+                });
+                return SseStep::Done;
+            }
+            ResponseEvent::Failed(message) => {
+                return SseStep::Fail(crate::LlmError::Api {
+                    status: 0,
+                    body: message,
+                });
+            }
+            ResponseEvent::Ignored => {}
+        }
+        SseStep::Continue
+    })?;
+    let mut outcome = StreamOutcome {
+        text: crate::thinking::ChatStreamResult {
+            response: text,
+            reasoning,
+        },
+        tool_calls,
+        ..StreamOutcome::default()
+    };
+    outcome.finish_reason = finish_reason;
+    outcome.usage = usage;
+    outcome.responses_reasoning = (!reasoning_items.is_empty()).then_some(reasoning_items);
+    Ok(outcome)
+}
+
+/// 按 `id` 去重地加入一条推理条目：流里的 `output_item.done` 和最终的
+/// `response.completed` 常常各投递一次。
+fn push_reasoning_item(items: &mut Vec<serde_json::Value>, item: serde_json::Value) {
+    if let Some(id) = item.get("id").and_then(serde_json::Value::as_str) {
+        let duplicate = items.iter().any(|seen| {
+            seen.get("id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|seen_id| seen_id == id)
+        });
+        if duplicate {
+            return;
+        }
+    }
+    items.push(item);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

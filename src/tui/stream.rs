@@ -41,6 +41,11 @@ use zeroth::ui;
 
 use super::Session;
 
+/// How soon a live reply delta asks for its next frame. The status line's own
+/// animation re-arms at 80 ms; text and a streaming `write` preview read better
+/// at ~30 fps, and a fast reply's batches are already coalesced in the loop.
+const STREAM_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(32);
+
 /// One backend tool result. What the model sees and what the cell shows are
 /// not always the same string, so both survive until recording.
 enum ToolResolution<'a> {
@@ -885,6 +890,37 @@ impl Session<'_> {
     /// snapshots final when group entries are recorded
     /// (`docs/agents/agent-tool.md`).
     pub(crate) fn on_reply_event(&mut self, event: StreamEvent) {
+        let ended = self.on_reply_event_inner(event);
+        self.schedule_after_reply(ended);
+    }
+
+    /// Fold a **batch** of reply events drained from the channel, then ask for
+    /// one frame. A fast model can make the channel run ahead of the loop; one
+    /// event per `select!` arm paid the per-event frame request and loop-bottom
+    /// bookkeeping for every delta. The batch keeps the same order and the same
+    /// end-of-stream dispatch, and schedules a single frame at the end.
+    pub(crate) fn on_reply_batch(&mut self, events: Vec<StreamEvent>) {
+        let mut ended = false;
+        for event in events {
+            ended |= self.on_reply_event_inner(event);
+        }
+        self.schedule_after_reply(ended);
+    }
+
+    /// The frame request after one event or a batch. Coalesce chunks onto the
+    /// status cadence (~30 fps) instead of drawing once per chunk: a model
+    /// streaming 50 chunks/s would otherwise render 50 frames/s of the same
+    /// text. A keystroke can still pull the pending frame forward via the
+    /// scheduler's urgent path, and the turn's last event draws immediately.
+    fn schedule_after_reply(&self, ended: bool) {
+        if ended {
+            self.frame.schedule_frame();
+        } else {
+            self.frame.schedule_frame_in(STREAM_FRAME_INTERVAL);
+        }
+    }
+
+    fn on_reply_event_inner(&mut self, event: StreamEvent) -> bool {
         // For a launched agent group, start each member's runtime clock. The
         // boundary owns these clocks (docs/agents/agent-tool.md).
         if let StreamEvent::AgentBatch { agents, .. } = &event {
@@ -926,17 +962,7 @@ impl Session<'_> {
             // invariant 4.
             self.dispatch_after_turn();
         }
-        if ended {
-            self.frame.schedule_frame();
-        } else {
-            // Coalesce chunks onto the status cadence (~30 fps) instead of
-            // drawing once per chunk: a model streaming 50 chunks/s would
-            // otherwise render 50 frames/s of the same text. A keystroke can
-            // still pull the pending frame forward via the scheduler's urgent
-            // path, and the turn's last event draws immediately.
-            self.frame
-                .schedule_frame_in(std::time::Duration::from_millis(80));
-        }
+        ended
     }
 }
 

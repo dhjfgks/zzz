@@ -265,6 +265,14 @@ impl App {
         }
     }
 
+    /// `/settings` 的 **Auto compact** 开关本身——不是"该压缩了"，而是"允许
+    /// 自己压"。页脚的 `(auto)` 标注读它：阈值那条函数读的是同一份设置，
+    /// 所以标注不会和实际行为脱节。
+    #[must_use]
+    pub const fn auto_compact_enabled(&self) -> bool {
+        self.settings.auto_compact
+    }
+
     /// Whether the loop should start an **auto-compact** turn at the next idle
     /// boundary: the `/settings` **Auto compact** knob is on, the window is
     /// known, the gauge is past 90% threshold, no turn is in flight,

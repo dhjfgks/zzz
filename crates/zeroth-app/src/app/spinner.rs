@@ -26,11 +26,10 @@ const SPINNER_PAGE: usize = TOOL_VIEW_PAGE;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Spinner {
     /// 彗星：在两道暗墙之间做一次 Larson 扫描。目录出现之前状态行就是这个
-    /// 样子，列表也仍以它开头；默认值已改为 [`Gravity`](Self::Gravity)。
+    /// 样子，列表也仍以它开头。
     Comet,
     /// 一颗球沿盲文轨道跳跃，到墙边反弹 —— 彗星的轨迹，外加四行真正的
-    /// 纵向运动。默认值：没有 `spinner.json` 条目时用它。
-    #[default]
+    /// 纵向运动。
     Gravity,
     /// 一道波沿同一条盲文轨道滚下，并在墙边反射。
     Wave,
@@ -40,7 +39,10 @@ pub enum Spinner {
     Dots,
     /// 吉祥物自己的象限方块字形，按横幅渐变旋转。
     Blocks,
-    /// 一个点由暗到亮地呼吸 —— 运行中工具项目符号的脉搏。
+    /// 一个点由暗到亮地呼吸 —— 运行中工具项目符号的脉搏。默认值：没有
+    /// `spinner.json` 条目时用它。它只在一格里明灭，不扫不跳，最适合
+    /// 「知道它在跑就行」的场合。
+    #[default]
     Pulse,
     /// 一根像电平表一样起落的横条。
     Bars,

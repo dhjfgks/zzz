@@ -17,16 +17,21 @@ use zeroth_tools::{ToolCallRequest, ToolOutcome};
 
 /// Built-in skills shipped inside the binary, keyed by `<name>/<file>`.
 ///
-/// `frontend-design` covers intentional UI work; `zeroth-project` explains this
-/// project's identity and commands (`docs/tools/skills.md`). Web search is a
-/// native tool pair, `web_search`/`web_fetch`, rather than a skill
+/// `frontend-design` covers intentional UI work (`docs/tools/skills.md`). Web
+/// search is a native tool pair, `web_search`/`web_fetch`, rather than a skill
 /// (`docs/tools/web-search.md`). Because a skill is a directory, companion
 /// files are seeded alongside its `SKILL.md`.
 ///
 /// [`sync_builtin_skills`] writes this exact set, so a fresh install sees the
 /// content authored under `prompts/skills/` and embedded with `include_str!` /
 /// `include_bytes!`; users may edit the on-disk copies afterwards.
-const BUILTIN_SKILL_FILES: [(&str, &[u8]); 4] = [
+///
+/// Anything shipped here must exist in the repository: `include_bytes!` is
+/// resolved at compile time, so a missing file breaks a fresh clone before any
+/// test can run. Self-description ("how do I use this?") is part of the prompt,
+/// not a seeded skill — a copy on every user's disk that the prompt then has to
+/// tell them to read is one indirection too many.
+const BUILTIN_SKILL_FILES: [(&str, &[u8]); 2] = [
     (
         "frontend-design/SKILL.md",
         include_bytes!("../../../prompts/skills/frontend-design/SKILL.md"),
@@ -35,17 +40,6 @@ const BUILTIN_SKILL_FILES: [(&str, &[u8]); 4] = [
     (
         "frontend-design/LICENSE.txt",
         include_bytes!("../../../prompts/skills/frontend-design/LICENSE.txt"),
-    ),
-    (
-        "zeroth-project/SKILL.md",
-        include_bytes!("../../../prompts/skills/zeroth-project/SKILL.md"),
-    ),
-    // The project mark at 256 px: a few tens of KB instead of the original
-    // 1254 px / 508 KB. Once seeded this is an ordinary file the skill body can
-    // reference, not image bytes pushed into model context.
-    (
-        "zeroth-project/logo.png",
-        include_bytes!("../../../prompts/skills/zeroth-project/logo.png"),
     ),
 ];
 
@@ -641,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn the_zeroth_project_skill_supplies_identity_beyond_the_prompt() {
+    fn the_prompt_carries_no_persona_or_site_noise() {
         let main_prompt = include_str!("../../../prompts/zeroth.md");
         assert!(
             !main_prompt.contains("Black Cat"),
@@ -658,8 +652,6 @@ mod tests {
                 );
             }
         }
-        assert!(main_prompt.contains("zeroth-project"));
-
         // `remember` is optional (`Settings::project_memory`,
         // `docs/state/agent-memory.md`), so the prompt cannot command a tool the
         // request may omit; the instruction has to be conditional.
@@ -670,26 +662,6 @@ mod tests {
                 "the prompt may only ask for `remember` when it is offered: {line}"
             );
         }
-
-        let scratch = tempfile::tempdir().expect("tempdir");
-        let skills_dir = scratch.path().join("skills");
-        let sync_errors = sync_builtin_skills(&skills_dir);
-        assert!(sync_errors.is_empty(), "{sync_errors:?}");
-        let (skills, faults) = discover_skills(&[skills_dir]);
-        assert!(faults.is_empty(), "{faults:?}");
-        let catalogue = SkillRegistry::new(skills);
-        let tool_req = ToolCallRequest {
-            id: "call_self".into(),
-            name: "skill".into(),
-            arguments: r#"{"skill":"zeroth-project"}"#.into(),
-        };
-        let mut seen = LoadedSkills::default();
-        let result = run_skill_tool(&catalogue, &mut seen, &tool_req);
-        let body = result.context.as_deref().unwrap_or(&result.output);
-        assert!(result.ok, "{}", result.output);
-        assert!(body.contains("yxxbc"), "{body}");
-        assert!(body.contains("Black Cat"), "{body}");
-        assert!(body.contains("https://zeroth.yxxbc.bid"), "{body}");
     }
 
     #[test]
@@ -1218,52 +1190,30 @@ mod tests {
         // sync owns that name. Disable it via `/skills`, not a local edit.
         let scratch = tempfile::tempdir().expect("tempdir");
         let base = scratch.path().to_path_buf();
-        seed_skill(&base, "zeroth-project", &skill_doc("Mine.", "my own body"));
+        seed_skill(&base, "frontend-design", &skill_doc("Mine.", "my own body"));
 
         assert!(sync_builtin_skills(&base).is_empty());
 
-        let seeded = std::fs::read_to_string(base.join("zeroth-project").join(SKILL_FILE_NAME))
+        let seeded = std::fs::read_to_string(base.join("frontend-design").join(SKILL_FILE_NAME))
             .expect("read");
         assert!(
             !seeded.contains("my own body"),
             "the built-in wins its name"
         );
-        assert!(seeded.contains("zeroth-project"));
+        assert!(seeded.contains("frontend-design"));
     }
 
     #[test]
-    fn the_seeded_zeroth_project_loads_when_asked() {
+    fn sync_repairs_a_builtin_skill() {
         let scratch = tempfile::tempdir().expect("tempdir");
         let base = scratch.path().join("skills");
-        assert!(sync_builtin_skills(&base).is_empty());
-        let (skills, faults) = discover_skills(std::slice::from_ref(&base));
-        assert!(faults.is_empty(), "{faults:?}");
-        let catalogue = SkillRegistry::new(skills);
-        let listing = catalogue.listing(crate::skills::listing_budget(None));
-        assert!(listing.contains("zeroth-project"), "{listing}");
-        assert!(
-            !listing.contains("Use this skill for factual questions"),
-            "body stays on demand"
+        seed_skill(
+            &base,
+            "frontend-design",
+            &skill_doc("Mine.", "custom notes"),
         );
-
-        let tool_req = ToolCallRequest {
-            id: "project".into(),
-            name: "skill".into(),
-            arguments: serde_json::json!({"skill": "zeroth-project"}).to_string(),
-        };
-        let result = run_skill_tool(&catalogue, &mut LoadedSkills::default(), &tool_req);
-        assert!(result.ok, "{}", result.output);
-        let body = result.context.expect("loaded body");
-        assert!(body.contains("zeroth.yxxbc.bid"));
-    }
-
-    #[test]
-    fn sync_repairs_the_zeroth_project_skill() {
-        let scratch = tempfile::tempdir().expect("tempdir");
-        let base = scratch.path().join("skills");
-        seed_skill(&base, "zeroth-project", &skill_doc("Mine.", "custom notes"));
         assert!(sync_builtin_skills(&base).is_empty());
-        let path = base.join("zeroth-project").join(SKILL_FILE_NAME);
+        let path = base.join("frontend-design").join(SKILL_FILE_NAME);
         assert!(
             !std::fs::read_to_string(&path)
                 .expect("read")
@@ -1273,7 +1223,7 @@ mod tests {
         assert!(sync_builtin_skills(&base).is_empty());
         let (skills, faults) = discover_skills(&[base]);
         assert!(faults.is_empty(), "{faults:?}");
-        assert!(skills.iter().any(|skill| skill.name == "zeroth-project"));
+        assert!(skills.iter().any(|skill| skill.name == "frontend-design"));
     }
 
     #[test]

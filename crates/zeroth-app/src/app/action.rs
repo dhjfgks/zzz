@@ -85,19 +85,34 @@ pub enum Action {
     /// echoes `❯ !command`, calls [`App::begin_shell`], and spawns it. See
     /// `docs/input/shell-command.md`.
     RunShell(String),
-    /// Enter while a **model turn is running**: hand this text to that turn
+    /// Enter while a **model turn is running**: hand this message to that turn
     /// (`docs/input/queue.md`). `App::steer_draft` has already consumed the
-    /// composer and parked the text in [`App::steered`]; the boundary pushes
+    /// composer and parked the entry in [`App::steered`]; the boundary pushes
     /// it onto the shared [`SteerQueue`](zeroth_state::steer::SteerQueue) the
     /// backend drains at its next round boundary, so the model reads it
-    /// **within** the turn instead of after it.
-    Steer(String),
+    /// **within** the turn instead of after it. The entry's id is what
+    /// `/queue` later uses to cancel or recall exactly that message.
+    Steer(zeroth_state::steer::SteerEntry),
     /// Alt+Up with no follow-up turn left to edit, over a message handed to
     /// the turn already running: ask the boundary for it back. Only the shared
     /// queue knows whether the turn has read it yet — if it has not, the
-    /// boundary hands the text to [`App::recall_steered`]; if it has, there is
+    /// boundary hands the entry to [`App::recall_steered`]; if it has, there is
     /// nothing to edit and the press does nothing. See `docs/input/queue.md`.
     ReclaimSteered,
+    /// `/queue` cancelled a steered message: delete it from the shared queue by
+    /// id. If the backend already took it, the model has read it and the
+    /// boundary reports that instead (`docs/input/queue.md`).
+    CancelSteer {
+        id: u64,
+    },
+    /// `/queue` recalled a steered message into the composer: remove it from
+    /// the shared queue by id and hand the entry back to the app. The
+    /// already-delivered case is [`CancelSteer`](Action::CancelSteer)'s.
+    RecallSteer {
+        id: u64,
+    },
+    /// `/queue`'s `Ctrl+X`: drop every still-undelivered steered message.
+    ClearSteers,
     /// [`ReclaimSteered`](Action::ReclaimSteered) inside an **agent session
     /// view**, with no follow-up turn of that agent's left to edit: ask the
     /// boundary for the message its loop has not read yet. Only the agent
@@ -124,6 +139,10 @@ pub enum Action {
     /// scans the sessions dir (the fs I/O stays at the boundary) and hands the
     /// result to [`App::open_resume_picker`]. See `docs/state/resume.md`.
     OpenResumePicker,
+    /// `/search <query>` — 在所有会话的**正文**里找这个查询词，然后打开
+    /// `/resume` 选择器并只留下命中的会话。扫描是 fs I/O，留在边界；状态
+    /// 通过 [`App::apply_resume_content_search`] 挂到选择器上。
+    SearchSessions(String),
     /// The `/resume` picker was dismissed (Esc on an empty query, or Ctrl+C —
     /// from-a-session picker closes rather than quits): [`App::nav`]
     /// is already back on the conversation; the loop leaves the alternate
@@ -243,6 +262,9 @@ pub enum Action {
     /// same injection seam), so the menu and the set the model is offered can
     /// never disagree. See `docs/tools/skills.md`.
     OpenSkillsMenu,
+    /// `/queue` opened the pending-message manager. The pure open already
+    /// happened; the loop just schedules the frame (`docs/input/queue.md`).
+    OpenQueueMenu,
     /// The `/skills` menu was dismissed (Esc on an empty query, or Ctrl+C):
     /// `App::menus.skills_menu` is already cleared; the loop just repaints the
     /// collapsed region.

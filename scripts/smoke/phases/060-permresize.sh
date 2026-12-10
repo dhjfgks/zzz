@@ -54,7 +54,7 @@ sleep 0.6
 
 final_view="$(pane "$S60")"
 dump "final pane (the box must be back flush at the bottom)" "$final_view"
-footer_row="$(printf '%s\n' "$final_view" | grep -nF 'dummy_model_name ·' | tail -1 | cut -d: -f1)"
+footer_row="$(printf '%s\n' "$final_view" | grep -nF '✻ dummy_model_name' | tail -1 | cut -d: -f1)"
 history_view="$(pane "$S60" -S -200)"
 request_copies="$(printf '%s\n' "$history_view" | grep -cF '❯ permission demo please')"
 

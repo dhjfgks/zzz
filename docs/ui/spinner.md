@@ -1,7 +1,7 @@
 # `/spinner`：转圈样式的目录与选择器
 
 状态行开头的转圈可以换成九种样式之一。选中的样式存在
-`{config_home}/spinner.json`（`{"spinner": "gravity"}`），缺省 **gravity**。
+`{config_home}/spinner.json`（`{"spinner": "pulse"}`），缺省 **pulse**。
 状态行本身的构成见 `docs/ui/status-indicator.md`；这里只讲目录与选择器。实现：
 `crates/zeroth-app/src/app/spinner.rs`（枚举、名字、说明、持久化键）、
 `crates/zeroth-ui/src/ui/spinner_view.rs`（选择器）。
@@ -13,12 +13,12 @@
 | 名字 | 说明 |
 | --- | --- |
 | `comet` | 在两道暗墙之间做一次扫描（最初的样式，目录仍以它开头） |
-| `gravity` | 一颗球沿盲文轨道跳跃、到墙边反弹（**默认**） |
+| `gravity` | 一颗球沿盲文轨道跳跃、到墙边反弹 |
 | `wave` | 一道波沿轨道滚下并反射 |
 | `sparkle` | 一点火花在横幅的青色里绽开成星 |
 | `dots` | 经典盲文点 |
 | `blocks` | 吉祥物的象限方块，按横幅渐变转 |
-| `pulse` | 一个点由暗到亮地呼吸——运行中工具子弹的脉搏 |
+| `pulse` | 一个点由暗到亮地呼吸——运行中工具子弹的脉搏（**默认**） |
 | `bars` | 一根像电平表一样起落的横条 |
 | `line` | 经典 ASCII 转线（没有上述字形的字体用） |
 

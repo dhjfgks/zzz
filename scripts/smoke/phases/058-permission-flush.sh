@@ -57,7 +57,7 @@ sleep 0.5
 
 closing_view="$(pane "$S58")"
 dump "after answering (the box must be back flush at the bottom)" "$closing_view"
-footer_row="$(printf '%s\n' "$closing_view" | grep -nF 'dummy_model_name ·' | tail -1 | cut -d: -f1)"
+footer_row="$(printf '%s\n' "$closing_view" | grep -nF '✻ dummy_model_name' | tail -1 | cut -d: -f1)"
 
 # The close's purge-rebuild replaces screen and scrollback together, so the
 # conversation must be whole and appear exactly once in both.

@@ -6,7 +6,6 @@ mod web;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skill {
-    ZerothProject,
     FrontendDesign,
 }
 
@@ -79,19 +78,17 @@ const SUMMARY_LIMIT: usize = 12 * 1024;
 const RECENT_TURNS: usize = 2;
 
 impl Skill {
-    pub const ALL: [Self; 2] = [Self::ZerothProject, Self::FrontendDesign];
+    pub const ALL: [Self; 1] = [Self::FrontendDesign];
 
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::ZerothProject => "zeroth-project",
             Self::FrontendDesign => "frontend-design",
         }
     }
 
     const fn body(self) -> &'static str {
         match self {
-            Self::ZerothProject => include_str!("../../../prompts/skills/zeroth-project/SKILL.md"),
             Self::FrontendDesign => {
                 include_str!("../../../prompts/skills/frontend-design/SKILL.md")
             }

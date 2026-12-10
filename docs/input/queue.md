@@ -16,10 +16,14 @@ agent 循环跑在自己的线程上；界面上两者都显示在输入框上�
    放进应用侧的镜像 `App::steered`，同时压进共享的 `SteerQueue`。
 2. agent 循环在**每个轮次开头**（上一轮工具结果已经进上下文）调一次
    `SteerQueue::take`，得到全部待投递消息；位置决定语义：新消息在工具结果之后，
-   模型能据此调整下一步。
+   模型能据此调整下一步。主对话还会在**每个工具轮结束时**再取一次，让用户在
+   工具运行期间敲的话在下一轮请求之前就到达，而不是等到再下一个边界。
 3. 模型真的收到之后，后端发 `StreamEvent::Steered`，界面把它落成一条**真正的用户
    消息**：先冲刷此前流式出来的助手文本（不变式 4），气泡落在正确的位置，输入框
    上方那一行消失，文字计入本回合的 `↑`。
+4. 每条 steer 都是**新的请求意图**：主对话的行动守卫（`docs/architecture/
+   unfinished-replies.md`）以它替换上一轮的请求、重置只读预算；拿着插话之前的
+   探索次数去催模型改代码是错的。
 
 **哪些回合不能转向**：`!` shell 回合（那边没有对话在等消息）和 `/compact` 回合
 （请求是针对固定交接提示词的，塞进用户消息会弄坏摘要）。这两种照旧排队成后续
@@ -31,7 +35,9 @@ agent 循环跑在自己的线程上；界面上两者都显示在输入框上�
 
 **回合结束却没来取**（模型直接给了最终答案）：等待中的文本成为**下一回合**——
 一个批次放到后续队列的**队首**，排在本来就打算晚点跑的 `Tab` 项之前。没有等待项
-时什么也不造。
+时什么也不造。唯一的例外是**未完成的回合**：模型以一句"现在直接修"收尾却没有调用
+工具时，行动守卫会在结束前先投递排队的 steer——用户的话比合成的提示更该被读到；
+这条消息留在本回合里，不会被收回成下一回合。普通的正常完成仍走上面的收回规则。
 
 `Ctrl+B` / Esc 结束等待与转向无关；Esc 的两种中断见 `docs/input/interrupt.md`。
 
@@ -56,6 +62,38 @@ agent 循环跑在自己的线程上；界面上两者都显示在输入框上�
 - 队列本身**没有上限**，界面上以输入框上方的行数呈现；行进滚动区（放不下时尾随，
   见 `docs/ui/view-flow.md`）。
 
+## `/queue`：逐条取消与召回
+
+`Alt+Up` 只能召回**最后一条**；要取消开头或中间的消息，用 `/queue` 打开待处理
+队列面板。它把两类消息按派发顺序列在一起：
+
+1. **本轮转向**（已经交给运行中的回合、但模型尚未读到的 steer）；
+2. **后续回合**（`Tab` / 非可转向回合排队下来的消息，以及 shell 条目）。
+
+**一行是一条消息**，不是一批：一个批次里三连 Enter 排进来的三条可以单独取消
+中间那条，剩下两条仍作为一个回合派发；取消到批次为空时整批消失。带图片的
+批次不拆行——图片挂在批次上，拆开会把附件和文本分开——整批作为一个可取消项。
+
+按键：
+
+| 键 | 行为 |
+| --- | --- |
+| `↑` / `↓`、`PageUp` / `PageDown`、`Home` / `End` | 移动高亮 |
+| `x` / `Delete` | 取消高亮项：从共享队列/后续队列移除，**不**放回输入框 |
+| `Enter` | 召回高亮项到输入框（steer 需要先从共享队列移除） |
+| `Ctrl+X` | 清空全部待处理项（已投递的 steer 不受影响） |
+| `Esc` / `Ctrl+C` | 关闭面板 |
+
+**已经投递的 steer 不能取消**：它已经从缩进行变成 `❯ …` 用户气泡，模型读到
+了。后端 `take` 与面板取消的竞态由共享队列的稳定 id 裁决：取消/召回拿着 id
+去队列里删，删不到就说明模型已经读了，面板给一句提示并保留该行，等
+`StreamEvent::Steered` 把它变成真实消息。
+
+**agent 会话视图**里的 `/queue` 只列主对话的积压；那个视图里的 `Alt+Up` 仍
+召回该 agent 自己的待处理消息（`AgentRegistry::take_last_input`）。
+
+`Alt+Up` 保留为“召回最后一条”的快捷方式；`/queue` 是任意一条。
+
 ## 与其它功能的关系
 
 - 排队消息进入回合的方式与任何用户消息相同：记入历史、写 rollout、计入用量。
@@ -77,7 +115,29 @@ agent 循环跑在自己的线程上；界面上两者都显示在输入框上�
   `enter_during_a_shell_turn_still_queues_a_follow_up`、
   `a_bang_command_mid_turn_queues_as_a_standalone_shell_entry`）。
 - 跨线程队列：`crates/zeroth-state/src/steer.rs`
-  （`a_message_is_delivered_once`、`take_last_only_reclaims_an_undelivered_message`）。
+  （`a_message_is_delivered_once`、`remove_targets_the_id_not_the_text`、
+  `clear_drops_only_what_the_loop_has_not_taken`）。
+- `/queue` 管理列表（应用逻辑）：`crates/zeroth-app/src/app/tests/queue_menu.rs`
+  （`the_rows_lay_steers_before_follow_up_turns`、
+  `cancelling_the_first_steer_uses_its_stable_id`、
+  `cancelling_the_middle_steer_uses_its_stable_id`、
+  `cancelling_the_middle_follow_up_text_keeps_the_rest_of_the_batch`、
+  `recalling_the_first_follow_up_entry_edits_it`、
+  `recalling_a_middle_steer_asks_the_boundary_by_id`、
+  `recalling_a_shell_entry_restores_the_bang`、
+  `an_image_batch_is_one_unsplittable_row`、`ctrl_x_clears_both_pending_sets`、
+  `the_selection_clamps_when_rows_disappear`、`the_queue_command_opens_the_panel`）。
+  渲染：`crates/zeroth-ui/src/ui/tests/queue_menu.rs`
+  （`the_panel_lists_every_pending_message_with_the_selection`、
+  `a_long_queue_windows_around_the_selection` 等）。
+- 行动守卫让位于转向：`crates/zeroth-kernel/src/agent/tests.rs` 的
+  `a_steer_at_a_stalled_completion_is_delivered_instead_of_the_note`、
+  `a_steer_between_tool_rounds_arrives_before_the_next_request_and_resets_the_budget`、
+  `multiple_steers_at_a_stalled_completion_are_delivered_in_order`、
+  `an_escape_at_a_stalled_completion_sends_nothing`、
+  `an_escape_during_a_tool_round_skips_the_action_note_and_pending_steer`、
+  `a_steer_resets_the_read_only_budget`；端到端见
+  `scripts/smoke/phases/169-actionguard.sh`。
 - 端到端：`scripts/smoke/phases/012-queue.sh`、`013-queueint.sh`、
   `021-tabqueue.sh`、`024-shellqueue.sh`、`029-queueoverlay.sh`、`096-agentqueue.sh`、
   `097-unsteer.sh`、`162-restorequeue.sh`。

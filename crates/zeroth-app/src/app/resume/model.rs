@@ -72,6 +72,14 @@ pub struct ResumePicker {
     pub sort: ResumeSort,
     /// 当前 Tab 焦点的工具栏控件。
     pub focus: ResumeControl,
+    /// `/search` 做的一次正文搜索：匹配到正文的会话及其命中数。
+    ///
+    /// 与 [`query`](ResumePicker::query) 配对使用：只有当 `content_query`
+    /// 仍等于当前输入时才参与过滤，所以用户改一个字就自动退回普通匹配，
+    /// 不会留下与输入不符的结果。
+    pub content_hits: BTreeMap<std::path::PathBuf, ContentHit>,
+    /// 生成 [`content_hits`](ResumePicker::content_hits) 时用的查询词。
+    pub content_query: String,
     /// 打开选择器时正被另一个活进程写着的 rollout → 该进程 pid。
     ///
     /// 一个 rollout 只能有一个写者（`docs/state/resume.md`），所以这些行在
@@ -81,6 +89,36 @@ pub struct ResumePicker {
 }
 
 impl ResumePicker {
+    /// 正文搜索是否仍在生效：查询词被改过就失效。
+    #[must_use]
+    pub fn content_search_active(&self) -> bool {
+        !self.content_query.is_empty() && self.content_query == self.query
+    }
+
+    /// 这一行是否满足当前查询。
+    ///
+    /// 正文搜索生效时**只**看命中表：`/search` 的语义是"正文里出现过这个词"，
+    /// 把标题恰好同名的会话也留下会让结果读起来像错的。
+    #[must_use]
+    fn matches_query(&self, session: &SessionSummary, query: &str) -> bool {
+        if self.content_search_active() {
+            return self.content_hits.contains_key(&session.path);
+        }
+        query.is_empty()
+            || session.preview.to_lowercase().contains(query)
+            || session.project_name.to_lowercase().contains(query)
+            || session.cwd.to_lowercase().contains(query)
+    }
+
+    /// 正文搜索的命中数，供列表行右侧展示；不在正文搜索结果里时为 `None`。
+    #[must_use]
+    pub fn content_hit(&self, session: &SessionSummary) -> Option<&ContentHit> {
+        match self.content_search_active() {
+            true => self.content_hits.get(&session.path),
+            false => None,
+        }
+    }
+
     /// 当前过滤与搜索条件下命中的全部会话，顺序与界面列表中的会话出现顺序完全一致。
     #[must_use]
     pub fn matches(&self) -> Vec<&SessionSummary> {
@@ -92,12 +130,7 @@ impl ResumePicker {
                 self.filter == ResumeFilter::All
                     || session.matches_project(&self.project_id, &self.project_name, &self.cwd)
             })
-            .filter(|session| {
-                query.is_empty()
-                    || session.preview.to_lowercase().contains(&query)
-                    || session.project_name.to_lowercase().contains(&query)
-                    || session.cwd.to_lowercase().contains(&query)
-            })
+            .filter(|session| self.matches_query(session, &query))
             .collect();
 
         let sort_key = |s: &&SessionSummary| match self.sort {
@@ -126,12 +159,7 @@ impl ResumePicker {
                 self.filter == ResumeFilter::All
                     || session.matches_project(&self.project_id, &self.project_name, &self.cwd)
             })
-            .filter(|session| {
-                query.is_empty()
-                    || session.preview.to_lowercase().contains(&query)
-                    || session.project_name.to_lowercase().contains(&query)
-                    || session.cwd.to_lowercase().contains(&query)
-            })
+            .filter(|session| self.matches_query(session, &query))
             .collect();
 
         if rows.is_empty() {

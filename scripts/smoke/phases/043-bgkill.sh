@@ -15,7 +15,7 @@ live_pane=""
 
 # The dummy's 2.5s pre-stream delay is the window the kill lands in; the turn's
 # own tool batch then delivers the held note. A short `~/work` cwd leaves room
-# for the footer's `· 1 shell` tail (see work_dir).
+# for the footer's `1 shell` tail (see work_dir).
 tmux new-session -d -s "$S43" -x 80 -y 24 -c "$(work_dir)" \
 	"env $CFG_ENV_NOHIST ZEROTH_STARTUP_DELAY_MS=2500 $BIN_ABS"
 sleep 0.4
@@ -25,7 +25,7 @@ submit "$S43" '!sleep 300'
 # the shell is running and may be backgrounded.
 wait_for 8 "$S43" -F "(ctrl+b to run in background)" || fail "the shell never started running"
 keys "$S43" C-b
-wait_for 3 "$S43" -F "· 1 shell" || fail "backgrounding the shell never updated the footer"
+wait_for 3 "$S43" -F "1 shell" || fail "backgrounding the shell never updated the footer"
 
 # Begin a dummy turn, then stop the shell during its pre-stream pause. ↓ lights
 # the footer indicator, Enter opens the manager over the in-flight turn, and x

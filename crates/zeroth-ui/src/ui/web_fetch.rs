@@ -163,7 +163,21 @@ fn header(tool: &ToolCall, width: u16, pulse: Option<Duration>) -> Line<'static>
             Style::new().fg(brand_color(brand.tone())),
         ));
     }
-    spans.push(Span::styled(url, Style::new().fg(tool_output_color())));
+    // The visited URL is the one thing the collapsed cell names, so it is the
+    // link — carrying the **verbatim** argument, never a `find_urls` trim of
+    // the display text. A long URL may be cut with `…`; the carrier keeps it
+    // whole (`docs/tools/web-search.md` *Rendering*).
+    let style = if url_host(&tool.args).is_some() {
+        zeroth_text::links::linked(
+            Style::new()
+                .fg(link_url_color())
+                .add_modifier(ratatui::style::Modifier::UNDERLINED),
+            tool.args.trim(),
+        )
+    } else {
+        Style::new().fg(tool_output_color())
+    };
+    spans.push(Span::styled(url, style));
     Line::from(spans)
 }
 
