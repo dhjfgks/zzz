@@ -5052,21 +5052,21 @@ mod web_fetch {
         // host keeps the bare URL the test above pins.
         let request = tool(
             "WebFetch",
-            "https://github.com/yxxbc/zeroth",
+            "https://cnb.cool/yxxbc/ZZZ",
             ToolStatus::Ok,
             &fetched_body(&fetched_page()),
         );
         let rendered = collapsed(&request, 80);
         assert_eq!(
             plain(&rendered[0]),
-            "● ⎇ https://github.com/yxxbc/zeroth",
+            "● \u{2302} https://cnb.cool/yxxbc/ZZZ",
             "{:?}",
             bare(&rendered)
         );
         let mark = rendered[0]
             .spans
             .iter()
-            .find(|span| span.content == "⎇ ")
+            .find(|span| span.content == "\u{2302} ")
             .expect("the brand mark");
         assert_eq!(
             mark.style.fg,

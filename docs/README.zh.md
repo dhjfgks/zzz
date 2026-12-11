@@ -1,7 +1,7 @@
 # 文档双语约定（README 的中文孪生页说明）
 
 中文环境的项目说明见仓库根的 `README.md` 与本章；这一页记**双语文档的结构约定**，
-CI 的 `docs · zh parity` job 检查它（`.github/workflows/ci.yml`）。
+CI 的 `docs · zh parity` job 检查它（`.cnb.yml`）。
 
 ## 结构必须一致，正文可以漂移
 
@@ -29,7 +29,7 @@ python3 scripts/docs/zh_parity.py <page>
 ## 界面语言是另一件事
 
 这里说的是**文档**的双语，不是 TUI 界面语言——后者由 `ZEROTH_LANG` / locale 决定，见
-`docs/research/i18n.md`。安装脚本的收尾文案跟随界面语言（`docs/ops/release.md`）。
+`docs/ui/i18n.md`。安装脚本的收尾文案跟随界面语言（`install.sh`）。
 
 ## 测试对应
 

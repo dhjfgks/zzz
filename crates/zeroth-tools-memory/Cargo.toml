@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "The remember tool and the agent-memory files it writes"
 license = "Apache-2.0"
-repository = "https://github.com/yxxbc/zeroth"
+repository = "https://cnb.cool/yxxbc/ZZZ"
 publish = false
 
 [dependencies]

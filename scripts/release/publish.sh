@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# scripts/release/publish.sh — 用 dist/ 中的产物为某个版本创建 GitHub release。
+# scripts/release/publish.sh — 用 dist/ 里的产物创建 CNB Release。
 #
 #   scripts/release.sh publish 0.1.0                     # 用 dist/，说明取自 CHANGELOG.md
 #   scripts/release.sh publish 0.1.0 out/ --notes notes.md
-#   scripts/release.sh publish 0.1.0 --dry-run           # 只打印 gh 命令，不碰任何东西
+#   scripts/release.sh publish 0.1.0 --dry-run           # 只打印将要调用的接口，不碰任何东西
 #
-# 前提是 `gh` 已登录（CI 里由 workflow 注入 GH_TOKEN），且 tag 已经推到远端——
-# `--verify-tag` 会拒绝现场创建 tag。下面的顺序保证上传中途失败也不会留下烂摊子：
-# 先复核产物，用各资产的校验和拼出 SHA256SUMS，然后一次调用把 release 建成草稿
-# （同时带上说明和全部资产），最后才转为正式发布（非预发布版本会标记为 latest）。
-# 已发布的 release 绝不改动——这里把 release 视为不可变，修复意味着发新版本——
-# 只有遗留的草稿（上传途中挂掉的那种）会被替换掉。
+# 前提：CNB_TOKEN 或 CNB_TOKEN_FILE 指向一个有 repo-release:rw 的令牌，且
+# tag 已推到远端。流程：先复核产物并写 SHA256SUMS，再创建 Release，然后对每个
+# 归档逐个走 CNB 的预签名上传：GET 上传地址 → PUT 文件 → POST 确认。
+# 已发布的 Release 视为不可变：检测到同 tag 的 Release 就拒绝，修复要发新版本。
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -39,13 +37,9 @@ while [ $# -gt 0 ]; do
 		;;
 	*)
 		case "$rel$out_dir" in
-		"")
-			rel="$1"
-			;;
+		"") rel="$1" ;;
 		*)
-			if [ -n "$out_dir" ]; then
-				die "publish: unexpected argument $1"
-			fi
+			if [ -n "$out_dir" ]; then die "publish: unexpected argument $1"; fi
 			out_dir="$1"
 			;;
 		esac
@@ -60,9 +54,7 @@ is_semver "$rel" || die "publish: '$rel' is not a semver version"
 tag="$(tag_of "$rel")"
 repo="$(repo_slug)"
 
-# 东西还没离开本机之前，先把资产验一遍。
 bash "$RELEASE_LIB_DIR/verify.sh" "$out_dir" --version "$rel"
-
 shopt -s nullglob
 write_sha256sums "$out_dir" >/dev/null
 info "wrote $out_dir/SHA256SUMS"
@@ -74,44 +66,81 @@ if [ -z "$notes_file" ]; then
 fi
 [ -s "$notes_file" ] || die "publish: notes file $notes_file is empty"
 
-# 各资产的 .sha256 继续留在 dist 里（verify 会逐个读取），但上传的只有归档
-# 和唯一的 SHA256SUMS：如果连四个校验和文件也一起传，构建产物在资产列表里
-# 会被挤到下面；而 install.sh 正是靠 SHA256SUMS 来校验的。
 uploads=("$out_dir"/*.tar.gz "$out_dir/SHA256SUMS")
-create_cmd=(gh release create "$tag" -R "$repo" --draft --verify-tag --title "$tag" --notes-file "$notes_file")
-edit_cmd=()
-if is_prerelease "$rel"; then
-	create_cmd+=(--prerelease)
-	edit_cmd=(gh release edit "$tag" -R "$repo" --draft=false)
-else
-	edit_cmd=(gh release edit "$tag" -R "$repo" --draft=false --latest)
-fi
+api="${CNB_API_ENDPOINT:-${CNB_API_URL:-https://api.cnb.cool}}"
 
 if [ "$preview" -eq 1 ]; then
-	info "dry run — would run:"
-	{
-		printf '  '
-		printf '%q ' "${create_cmd[@]}" "${uploads[@]}"
-		printf '\n  '
-		printf '%q ' "${edit_cmd[@]}"
-		printf '\n'
-	} >&2
+	info "dry run — would create release $tag in $repo with ${#uploads[@]} files via $api"
+	printf 'POST %s/%s/-/releases\n' "$api" "$repo" >&2
+	for asset in "${uploads[@]}"; do
+		printf '  PUT %s  (then confirm)\n' "$(basename "$asset")" >&2
+	done
 	ok "dry run complete: $tag with ${#uploads[@]} files (nothing published)"
 	exit 0
 fi
 
-command -v gh >/dev/null 2>&1 || die "publish: gh (the GitHub CLI) is not installed"
-if draft_state="$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft 2>/dev/null)"; then
-	if [ "$draft_state" = "false" ]; then
-		die "publish: $repo already has a published release $tag — releases are immutable; cut a new version instead"
-	fi
-	warn "replacing the leftover draft release $tag"
-	gh release delete "$tag" -R "$repo" --yes
+if [ -n "${CNB_TOKEN_FILE:-}" ]; then
+	[ -f "$CNB_TOKEN_FILE" ] || die "publish: no token file at $CNB_TOKEN_FILE"
+	token="$(cat "$CNB_TOKEN_FILE")"
+else
+	token="${CNB_TOKEN:-${ZEROTH_CNB_TOKEN:-}}"
+fi
+[ -n "$token" ] || die "publish: no CNB token — set CNB_TOKEN or CNB_TOKEN_FILE"
+
+# JSON 字符串转义：说明文字里可能有引号、反斜杠和换行。
+json_string() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
+
+if curl -fsS -H "Authorization: Bearer $token" \
+	"$api/$repo/-/releases/tags/$tag" >/dev/null 2>&1; then
+	die "publish: $repo already has a release $tag — releases are immutable; cut a new version instead"
 fi
 
-info "creating $tag as a draft with ${#uploads[@]} files"
-"${create_cmd[@]}" "${uploads[@]}"
-info "publishing $tag"
-"${edit_cmd[@]}"
-url="$(gh release view "$tag" -R "$repo" --json url --jq .url)"
-ok "published $url"
+body_file="$(mktemp)"
+python3 - "$tag" "$tag" "$notes_file" "$rel" >"$body_file" <<'PY'
+import json, sys
+tag, title, notes_file, version = sys.argv[1:5]
+with open(notes_file, encoding='utf-8') as f:
+    body = f.read()
+print(json.dumps({
+    "tag_name": tag,
+    "name": title,
+    "body": body,
+    "prerelease": "-" in version.lstrip('v'),
+    "draft": False,
+    "make_latest": "false" if "-" in version.lstrip('v') else "true",
+}))
+PY
+
+info "creating release $tag"
+release_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
+	-H 'Content-Type: application/json' --data-binary "@$body_file" \
+	"$api/$repo/-/releases")" || die "publish: could not create release $tag"
+release_id="$(printf '%s\n' "$release_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+
+for asset in "${uploads[@]}"; do
+	name="$(basename "$asset")"
+	size="$(wc -c <"$asset" | tr -d ' ')"
+	info "uploading $name ($size bytes)"
+	url_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
+		-H 'Content-Type: application/json' \
+		--data "{\"asset_name\":\"$name\",\"overwrite\":false,\"size\":$size}" \
+		"$api/$repo/-/releases/$release_id/asset-upload-url")" ||
+		die "publish: could not get an upload URL for $name"
+	upload_url="$(printf '%s\n' "$url_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"])')"
+	verify_url="$(printf '%s\n' "$url_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verify_url"])')"
+	curl -fsS -X PUT -H 'Content-Type: application/octet-stream' \
+		--data-binary "@$asset" "$upload_url" ||
+		die "publish: PUT of $name failed"
+	# verify_url 是完整地址（可能与 api 的 host 不同），直接从它取出
+	# /.../asset-upload-confirmation/... 路径，仍带 Bearer 令牌确认。
+	case "$verify_url" in
+	*"/asset-upload-confirmation/"*) ;;
+	*) die "publish: malformed verify_url for $name: $verify_url" ;;
+	esac
+	confirm_path="/${verify_url#*://*/}"
+	curl -fsS -X POST -H "Authorization: Bearer $token" "$api$confirm_path" >/dev/null ||
+		die "publish: confirmation of $name failed"
+	ok "$name"
+done
+
+ok "published $tag at https://cnb.cool/$repo/-/releases/tag/$tag"

@@ -412,7 +412,7 @@ const STALLED_NOTE: &str = "[system] Your last message ended the turn without an
 /// 只在 [`run_agent_parallel`]（主对话后端）启用；subagent 走 [`run_agent`]，
 /// 它的 explore 类报告本来就不该被逼着改文件，compact 的摘要回合同理。
 ///
-/// 用户中途插话优先：每条 steer 会覆盖 [`last_request`](Self::last_request)
+/// 用户中途插话优先：每条 steer 会覆盖最近一条用户请求
 /// 并重置只读预算；在"承诺后结束"的守卫要追加合成提示之前，先投递排队的用户
 /// 消息——用户的话比守卫的提示更该被读到，而且它通常已经说明下一步。
 #[derive(Debug, Clone, Default)]

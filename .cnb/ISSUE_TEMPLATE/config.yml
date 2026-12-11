@@ -1,0 +1,13 @@
+# Issue 选择页。漏洞报告绝不能变成公开 issue——SECURITY.md 写的是私密
+# 邮箱地址，这里只给一个 mailto 入口。
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: mailto:xynrin@icloud.com?subject=SECURITY%3A%20vulnerability%20report
+    about: 漏洞报告走私密邮箱，不要开公开 issue（见 SECURITY.md）。
+  - name: Report an accessibility barrier
+    url: https://cnb.cool/yxxbc/ZZZ/-/issues/new?labels=accessibility
+    about: 屏幕阅读器、对比度、动效或键盘障碍——见 ACCESSIBILITY.md。
+  - name: Ask a question
+    url: https://cnb.cool/yxxbc/ZZZ/-/issues?label=question
+    about: 功能怎么用、是否支持某个提供商、某轮为何这样回答——用带 question 标签的 issue。

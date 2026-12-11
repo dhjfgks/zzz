@@ -25,13 +25,12 @@ STEPS="$RELEASE_LIB_DIR"
 CHECKOUT="$(cd "$RELEASE_LIB_DIR/../.." && pwd)"
 
 # The fixtures are tagless unless a case says otherwise, so the runner's own
-# ref must not leak into them: `check` falls back to GITHUB_REF_TYPE /
-# GITHUB_REF_NAME when given no tag, and the release workflow runs this ON a
+# ref must not leak into them: `check` falls back to CNB_EVENT / CNB_BRANCH when given no tag, and the release workflow runs this ON a
 # tag — so every fixture check inherited v{the release} and compared it
 # against the fixture's own version (0.4.2, 0.5.0), failing four cases in
 # exactly the run that matters most. The cases that DO want a tag set these
 # per command, which overrides the unset.
-unset GITHUB_REF_TYPE GITHUB_REF_NAME
+unset CNB_EVENT CNB_BRANCH
 T="$(mktemp -d)"
 trap 'stop_release; rm -rf "$T"' EXIT
 
@@ -277,12 +276,12 @@ expect_eq "manifest repository drops .git" "https://github.com/example/zeroth" "
 expect_eq "repo slug" "example/zeroth" "$(repo_slug)"
 expect_eq "lock version of the crate (not the crate named 'version')" "0.4.2" "$(lock_version zeroth)"
 expect_eq "lock version of another package" "8.8.8" "$(lock_version version)"
-expect_eq "README badge label" "0.4.2" "$(readme_badge_version)"
-expect_eq "README alt text" "0.4.2" "$(readme_alt_version)"
+expect_eq "README badge label" "0.4.2" "$(readme_badge_version "$@")"
+expect_eq "README alt text" "0.4.2" "$(readme_alt_version "$@")"
 expect_eq "the badge file is README.md" "README.md" "$(readme_badge_files | tr '\n' ' ' | sed 's/ $//')"
 mkdir -p "$T/pre"
 sed -e 's/Version-0\.4\.2-/Version-0.5.0--rc.1-/' -e 's/Version: 0\.4\.2/Version: 0.5.0-rc.1/' "$T/fx/README.md" >"$T/pre/README.md"
-RELEASE_ROOT="$T/pre" expect_eq "README badge unescapes -- to -" "0.5.0-rc.1" "$(RELEASE_ROOT="$T/pre" readme_badge_version)"
+RELEASE_ROOT="$T/pre" expect_eq "README badge unescapes -- to -" "0.5.0-rc.1" "$(RELEASE_ROOT="$T/pre" readme_badge_version "$@")"
 expect_eq "badge_escape" "0.5.0--rc.1" "$(badge_escape 0.5.0-rc.1)"
 
 # ---------------------------------------------------------------------------
@@ -325,8 +324,8 @@ expect_ok "…and with its tag" bash "$STEPS/check.sh" v0.4.2
 expect_fail "a tag for another version fails" bash "$STEPS/check.sh" v0.4.3
 expect_contains "…naming the expected tag" "$OUT" "expected v0.4.2"
 expect_fail "a malformed tag fails" bash "$STEPS/check.sh" 0.4.2
-GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.4.9 expect_fail "the workflow's tag variables are read" bash "$STEPS/check.sh"
-GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main expect_ok "a branch ref is not a tag" bash "$STEPS/check.sh"
+CNB_EVENT=tag_push CNB_BRANCH=v0.4.9 expect_fail "the workflow's tag variables are read" bash "$STEPS/check.sh"
+CNB_EVENT=push CNB_BRANCH=main expect_ok "a branch event is not a tag" bash "$STEPS/check.sh"
 
 fixture "$T/bad-lock" && sed 's/^version = "0.4.2"$/version = "0.4.1"/' "$T/fx/Cargo.lock" >"$T/bad-lock/Cargo.lock"
 RELEASE_ROOT="$T/bad-lock" expect_fail "a stale Cargo.lock fails" bash "$STEPS/check.sh"
@@ -433,15 +432,11 @@ EOF
 		expect_contains "…quoting file(1)" "$OUT" "file says"
 
 		section "publish --dry-run"
-		expect_ok "a dry run needs no gh" env PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --dry-run
-		expect_contains "…printing the draft create" "$OUT" "gh release create v0.4.2 -R example/zeroth --draft --verify-tag"
-		expect_contains "…with the notes" "$OUT" "--notes-file"
-		expect_contains "…titled by the tag alone" "$OUT" "--title v0.4.2 --notes-file"
-		expect_lacks "…never the tag plus the changelog's title" "$OUT" "A\\ fixed\\ thing"
+		expect_ok "a dry run needs no token" env -u CNB_TOKEN -u CNB_TOKEN_FILE PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --dry-run
+		expect_contains "…printing the CNB create call" "$OUT" "POST https://api.cnb.cool/example/zeroth/-/releases"
 		expect_contains "…uploading the archive" "$OUT" "zeroth-v0.4.2-$host.tar.gz"
 		expect_contains "…and SHA256SUMS" "$OUT" "SHA256SUMS"
 		expect_lacks "…but no per-asset checksum files" "$OUT" ".tar.gz.sha256"
-		expect_contains "…and the publish flip" "$OUT" "gh release edit v0.4.2 -R example/zeroth --draft=false --latest"
 		if [ -f "$T/dist/SHA256SUMS" ]; then pass "…after writing SHA256SUMS"; else flunk "no SHA256SUMS written"; fi
 		expect_ok "the dist still verifies with SHA256SUMS" bash "$STEPS/verify.sh" "$T/dist"
 		expect_fail "publish refuses a dist that fails verify" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-badsum" --dry-run
@@ -701,7 +696,7 @@ RELEASE_ROOT="$T/prep" RELEASE_DATE=2026-10-01 expect_ok "prepare rolls a fixtur
 expect_eq "…Cargo.toml bumped (dependencies untouched)" "0.5.0 9.9.9" "$(RELEASE_ROOT="$T/prep" manifest_version) $(grep -c '"9.9.9"' "$T/prep/Cargo.toml" >/dev/null && echo 9.9.9)"
 expect_eq "…Cargo.lock's crate entry bumped" "0.5.0" "$(RELEASE_ROOT="$T/prep" lock_version zeroth)"
 expect_eq "…the other lock entries untouched" "8.8.8" "$(RELEASE_ROOT="$T/prep" lock_version version)"
-expect_eq "…README badge bumped" "0.5.0 0.5.0" "$(RELEASE_ROOT="$T/prep" readme_badge_version) $(RELEASE_ROOT="$T/prep" readme_alt_version)"
+expect_eq "…README badge bumped" "0.5.0 0.5.0" "$(RELEASE_ROOT="$T/prep" readme_badge_version "$@") $(RELEASE_ROOT="$T/prep" readme_alt_version "$@")"
 expect_eq "…the license badge untouched" "1" "$(grep -c 'License-Apache--2.0' "$T/prep/README.md")"
 expect_eq "…changelog heading dated" "2026-10-01" "$(RELEASE_ROOT="$T/prep" changelog_date 0.5.0)"
 expect_eq "…taking the pending body" "### Added
@@ -809,7 +804,7 @@ expect_fail "a job not created yet while its workflow is queued is pending, not 
 expect_contains "…saying still running" "$OUT" "still running"
 gate_checks "$T/checks-reported.json" "${gate_all_pass[@]}" "clipboard (X11)=failure"
 expect_ok "a non-required job's failure is reported but does not gate" bash "$STEPS/gate.sh" --inspect "$T/checks-reported.json"
-expect_fail "the remote gate needs a token" env -u GITHUB_TOKEN -u GH_TOKEN bash "$STEPS/gate.sh" example/zeroth 0123456789abcdef
+expect_fail "the remote gate needs a token" env -u CNB_TOKEN -u CNB_TOKEN_FILE bash "$STEPS/gate.sh" example/zeroth 0123456789abcdef
 
 # ---------------------------------------------------------------------------
 # Every case stops the stand-in it started; one left running would outlive

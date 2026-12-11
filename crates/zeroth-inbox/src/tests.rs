@@ -5,7 +5,7 @@ use super::*;
 
 fn task() -> Task {
     Task::received(
-        TaskKey::new("yxxbc/Zeroth", 7),
+        TaskKey::new("yxxbc/ZZZ", 7),
         "someone",
         "Add a thing",
         "Please add the thing.",
@@ -18,7 +18,7 @@ fn a_task_starts_received_and_unnamed_by_anyone() {
     let task = task();
     assert_eq!(task.state, TaskState::Received);
     assert!(task.confirmed.is_none(), "nothing is approved yet");
-    assert_eq!(task.key.label(), "yxxbc/Zeroth#7");
+    assert_eq!(task.key.label(), "yxxbc/ZZZ#7");
     assert!(!task.state.settled());
 }
 

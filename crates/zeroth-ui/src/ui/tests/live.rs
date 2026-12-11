@@ -927,7 +927,7 @@ fn a_waiting_agentoutput_tails_the_agents_calls_under_its_wait_clock() {
         Some(r#"{"agent_id":"a7k2m9x4q","wait":300}"#),
     );
     app.push_tool_screen(
-        "Bash(curl -s https://api.github.com/users/devuser)\nBash(curl -s https://api.github.com/users/devuser/repos)\n",
+        "Bash(curl -s https://api.cnb.cool/user/groups)\nBash(curl -s https://api.cnb.cool/user/groups)\n",
         "",
     );
     app.set_command_elapsed(Some(Duration::from_secs(12)));
@@ -936,7 +936,7 @@ fn a_waiting_agentoutput_tails_the_agents_calls_under_its_wait_clock() {
     assert!(
         texts
             .iter()
-            .any(|t| t.contains("Bash(curl -s https://api.github.com/users/devuser/repos)")),
+            .any(|t| t.contains("Bash(curl -s https://api.cnb.cool/user/groups)")),
         "the newest call is visible: {texts:?}"
     );
     assert!(

@@ -13,12 +13,10 @@ tags are not patched, and a fix ships in a new release.
 
 ## Reporting a vulnerability
 
-**Do not open a public issue.** Use GitHub's private vulnerability reporting:
+**不要公开 issue。** 漏洞报告走私密邮箱：
 
-1. Open <https://github.com/yxxbc/Zeroth/security/advisories/new> (or the
-   repository's **Security → Report a vulnerability**).
-2. Say what you saw, how to reproduce it, and what you think it lets an
-   attacker do.
+1. 发邮件到 <xynrin@icloud.com>，主题写 `SECURITY: <简述>`。
+2. 说明看到了什么、如何复现，以及你认为攻击者能借此做什么。
 
 You get an acknowledgement when a maintainer reads it; there is no bug bounty
 and no response-time promise, but a report against the permission gate or the

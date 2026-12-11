@@ -1,4 +1,4 @@
-//! A **lone** URL line as a one-row link — `✦ github.com/yxxbc/zeroth` — the
+//! A **lone** URL line as a one-row link — `✦ cnb.cool/yxxbc/ZZZ` — the
 //! brand mark, the host, and the path dim, every cell clickable through the
 //! same OSC 8 carrier the rest of the conversation uses (`docs/ui/links.md`).
 //!
@@ -78,27 +78,27 @@ pub fn link_line_lines(text: &str, width: u16) -> Option<Vec<Line<'static>>> {
     ])])
 }
 
-/// The row's mark: a GitHub **pull request** or **issue** link wears the
-/// branch or issue glyph (the two are one `⎇` otherwise, so the reader cannot
-/// tell a PR from an issue from a repository), every other host its brand
-/// glyph (`docs/brand-icons.md`). Pure: the URL's own path says which.
+/// The row's mark: a GitHub or CNB **pull request** or **issue** link wears
+/// the branch or issue glyph, so the reader can tell a PR from an issue from a
+/// repository; every other host wears its brand glyph (`docs/brand-icons.md`).
+/// Pure: the URL's own path says which.
 fn link_mark(url: &str, brand: Brand) -> &'static str {
-    if brand == Brand::GitHub {
-        let rest = url
-            .split_once("://")
-            .map(|(_, tail)| tail)
-            .unwrap_or_default();
-        let path = rest.find('/').map(|at| &rest[at..]).unwrap_or_default();
-        let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-        return match segments.as_slice() {
-            // github.com/{owner}/{repo}/pull/{n} — a pull request.
-            [_, _, "pull", ..] | [_, _, "pulls", ..] => GITHUB_PULL_MARK,
-            // github.com/{owner}/{repo}/issues/{n} — an issue.
-            [_, _, "issues", ..] => GITHUB_ISSUE_MARK,
-            _ => brand.glyph(),
-        };
+    if !matches!(brand, Brand::GitHub | Brand::Cnb) {
+        return brand.glyph();
     }
-    brand.glyph()
+    let rest = url
+        .split_once("://")
+        .map(|(_, tail)| tail)
+        .unwrap_or_default();
+    let path = rest.find('/').map(|at| &rest[at..]).unwrap_or_default();
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let at = if brand == Brand::Cnb { 3 } else { 2 };
+    match segments.get(at).copied() {
+        Some("pull" | "pulls") if brand == Brand::GitHub => GITHUB_PULL_MARK,
+        Some("pulls") if brand == Brand::Cnb => GITHUB_PULL_MARK,
+        Some("issues") => GITHUB_ISSUE_MARK,
+        _ => brand.glyph(),
+    }
 }
 
 /// A **lone file path** line as a one-row link — `▸ src/main.rs` — the file's
@@ -175,8 +175,8 @@ mod tests {
         // carrier, so no terminal can place a picture from them.
         let paths = zeroth_model::tools::PathDisplay::new("/repo", None);
         let urls = [
-            "https://github.com/yxxbc/zeroth",
-            "https://github.com/yxxbc/zeroth/pull/1",
+            "https://cnb.cool/yxxbc/ZZZ",
+            "https://cnb.cool/yxxbc/ZZZ/-/pulls/1",
         ];
         for url in urls {
             for line in link_line_lines(url, 80).expect("a link row") {
@@ -208,21 +208,21 @@ mod tests {
 
     #[test]
     fn a_lone_url_becomes_a_marked_one_row_link() {
-        let rows = link_line_lines("https://github.com/yxxbc/zeroth", 80).expect("a link row");
+        let rows = link_line_lines("https://cnb.cool/yxxbc/ZZZ", 80).expect("a link row");
         assert_eq!(rows.len(), 1, "one row, never a card");
         let text: String = rows[0]
             .spans
             .iter()
             .map(|span| span.content.as_ref())
             .collect();
-        assert_eq!(text, "  ⎇ github.com/yxxbc/zeroth");
+        assert_eq!(text, "  \u{2302} cnb.cool/yxxbc/ZZZ");
         assert_eq!(
             style_link(&rows[0].spans[1].style).as_deref(),
-            Some("https://github.com/yxxbc/zeroth")
+            Some("https://cnb.cool/yxxbc/ZZZ")
         );
         assert_eq!(
             style_link(&rows[0].spans[2].style).as_deref(),
-            Some("https://github.com/yxxbc/zeroth")
+            Some("https://cnb.cool/yxxbc/ZZZ")
         );
     }
 
@@ -307,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn a_github_pull_and_issue_wear_their_own_marks() {
+    fn a_pull_and_issue_link_wear_their_own_marks() {
         let text = |url: &str| -> String {
             let rows = link_line_lines(url, 80).expect("a link row");
             rows[0]
@@ -316,11 +316,11 @@ mod tests {
                 .map(|span| span.content.as_ref())
                 .collect()
         };
-        let pr = text("https://github.com/yxxbc/zeroth/pull/42");
+        let pr = text("https://cnb.cool/yxxbc/ZZZ/-/pulls/42");
         assert!(pr.contains(GITHUB_PULL_MARK), "{pr:?}");
-        let issue = text("https://github.com/yxxbc/zeroth/issues/7");
+        let issue = text("https://cnb.cool/yxxbc/ZZZ/-/issues/7");
         assert!(issue.contains(GITHUB_ISSUE_MARK), "{issue:?}");
-        let repo = text("https://github.com/yxxbc/zeroth");
+        let repo = text("https://cnb.cool/yxxbc/ZZZ");
         assert!(
             !repo.contains(GITHUB_PULL_MARK) && !repo.contains(GITHUB_ISSUE_MARK),
             "a plain repo link keeps the brand mark: {repo:?}"

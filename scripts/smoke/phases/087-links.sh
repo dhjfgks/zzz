@@ -6,7 +6,7 @@ smoke_begin
 
 # Clickable links (docs/ui/links.md). A URL wider than its row hard-breaks over
 # display rows — in this 26-column pane the reply's
-# `https://github.com/yxxbc/zeroth` splits exactly the way the bug report showed
+# `https://cnb.cool/yxxbc/ZZZ` splits exactly the way the bug report showed
 # — and the terminal's own per-row URL detection then opened only the first
 # fragment. The fix puts every painted fragment under an OSC 8 hyperlink that
 # carries the FULL target.
@@ -34,7 +34,7 @@ submit "$S87" "$USER_MSG"
 # headers are file:// links too, and they land with the tool cells well before
 # the reply — breaking on the first open captured the pane mid tool-loop.
 for _ in $(seq 1 120); do
-	grep -aqE ']8;id=az[0-9]+;https://github\.com/yxxbc/zeroth' "$raw" && break
+	grep -aqE ']8;id=az[0-9]+;https://cnb\.cool/yxxbc/ZZZ' "$raw" && break
 	sleep 0.1
 done
 sleep 1.0
@@ -42,13 +42,13 @@ sleep 1.0
 pane="$(pane "$S87" -S -200)"
 dump "the 26-col pane wraps the URL (tail)" "$(printf '%s\n' "$pane" | tail -30)"
 # 全屏时滚动条再让出一列：内容宽度不足 24 列，URL 的第一段因此更短，但
-# 仍以 `https://github.com/yxx` 开头；整条 URL 不可能落在一行里。
-expect_has "$pane" -F "https://github.com/yxx" "the reply's wrapped URL prefix is missing from the pane"
-expect_lacks "$pane" -F "https://github.com/yxxbc/zeroth" "the URL fits one row; narrow the pane so this phase tests the split"
+# 仍以 `https://cnb.cool/yxxbc` 开头；整条 URL 不可能落在一行里。
+expect_has "$pane" -F "https://cnb.cool/yxxbc" "the reply's wrapped URL prefix is missing from the pane"
+expect_lacks "$pane" -F "· https://cnb.cool/yxxbc/ZZZ ·" "the reply fits one row; narrow the pane so this phase tests the split"
 
 # What the screen cannot show is in the bytes: the open carrying the whole URL
 # (ESC ] 8 ; id=azN ; url ESC \), and its close.
-grep -aqE $']8;id=az[0-9]+;https://github\\.com/yxxbc/zeroth\x1b' "$raw" ||
+grep -aqE $']8;id=az[0-9]+;https://cnb\\.cool/yxxbc/ZZZ\x1b' "$raw" ||
 	fail "no OSC 8 open carries the full URL in the raw stream"
 grep -aqF $'\x1b]8;;\x1b' "$raw" || fail "the OSC 8 close is missing from the raw stream"
 # The id carrier is stripped at the paint boundary; a leaked SGR 58 would draw
@@ -65,9 +65,9 @@ tmux new-session -d -s "$S87" -x 26 -y 40 \
 record "$S87" "$raw_off"
 sleep 0.4
 submit "$S87" "$USER_MSG"
-pane_off="$(wait_pane 12 "$S87" -S -200 -- -F "https://github.com/yxx")"
+pane_off="$(wait_pane 12 "$S87" -S -200 -- -F "https://cnb.cool/yxxbc")"
 dump "gate off — same wrap, no escapes" "$(printf '%s\n' "$pane_off" | tail -12)"
-expect_has "$pane_off" -F "https://github.com/yxx" "the wrapped URL is missing with the gate off"
+expect_has "$pane_off" -F "https://cnb.cool/yxxbc" "the wrapped URL is missing with the gate off"
 
 grep -aqF "]8;" "$raw_off" && fail "ZEROTH_HYPERLINKS=0 still emitted OSC 8"
 if grep -aqF $'\x1b[58;' "$raw_off"; then

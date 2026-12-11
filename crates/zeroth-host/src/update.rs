@@ -2,7 +2,7 @@
 //!
 //! Everything here is pure: the on-disk `update.json` shape ([`UpdateFile`]),
 //! version parsing and ordering ([`Version`], [`is_newer`]), the tag parsed
-//! out of GitHub's `/releases/latest` redirect ([`version_from_release_url`]),
+//! out of CNB's `/releases/tag/vX` URL ([`version_from_release_url`]),
 //! the once-per-day gates ([`should_check`], [`notice_due`]), repository-based
 //! links ([`latest_url`], [`release_page_url`], [`installer_url`]), the
 //! environment switch ([`enabled_by_env`]), the banner text ([`notice`]), and
@@ -459,7 +459,9 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
 #[must_use]
 pub fn version_from_release_url(url: &str) -> Option<String> {
     let clean = url.split(['?', '#']).next().unwrap_or_default();
-    let (_, raw_tag) = clean.rsplit_once("/releases/tag/")?;
+    let (_, raw_tag) = clean
+        .rsplit_once("/-/releases/tag/")
+        .or_else(|| clean.rsplit_once("/releases/tag/"))?;
     let tag = raw_tag.trim_end_matches('/');
     parse_version(tag)?;
     Some(tag.strip_prefix('v').unwrap_or(tag).to_string())
@@ -495,14 +497,14 @@ fn strip_git_suffix(repo: &str) -> &str {
 /// URL whose redirect names the newest release: `{repo}/releases/latest`.
 #[must_use]
 pub fn latest_url(repo: &str) -> String {
-    format!("{}/releases/latest", trimmed(repo))
+    format!("{}/-/releases/latest", trimmed(repo))
 }
 
 /// A release's own page: `{repo}/releases/tag/vX.Y.Z`.
 #[must_use]
 pub fn release_page_url(repo: &str, version: &str) -> String {
     let version = version.strip_prefix('v').unwrap_or(version);
-    format!("{}/releases/tag/v{version}", trimmed(repo))
+    format!("{}/-/releases/tag/v{version}", trimmed(repo))
 }
 
 /// The repository's Atom release feed: `{repo}/releases.atom`. Every channel
@@ -512,7 +514,7 @@ pub fn release_page_url(repo: &str, version: &str) -> String {
 /// NAT. The feed is an ordinary page: no token and no quota.
 #[must_use]
 pub fn releases_feed_url(repo: &str) -> String {
-    format!("{}/releases.atom", trimmed(repo))
+    format!("{}/-/releases.atom", trimmed(repo))
 }
 
 /// One asset of a release: `{repo}/releases/download/{tag}/{asset}` — what
@@ -520,7 +522,7 @@ pub fn releases_feed_url(repo: &str) -> String {
 /// fetching it.
 #[must_use]
 pub fn release_asset_url(repo: &str, tag: &str, asset: &str) -> String {
-    format!("{}/releases/download/{tag}/{asset}", trimmed(repo))
+    format!("{}/-/releases/download/{tag}/{asset}", trimmed(repo))
 }
 
 /// Archive name a release must carry for this platform: the same stem
@@ -594,6 +596,9 @@ pub fn installer_url(repo: &str) -> String {
     let normalized = strip_git_suffix(base);
     if normalized.eq_ignore_ascii_case(strip_git_suffix(DEFAULT_REPO_URL)) {
         return format!("{INSTALLER_HOST}/{INSTALLER_FILE}");
+    }
+    if let Some(slug) = normalized.strip_prefix("https://cnb.cool/") {
+        return format!("https://cnb.cool/{slug}/-/git/raw/{INSTALLER_BRANCH}:{INSTALLER_FILE}");
     }
     if let Some(slug) = normalized.strip_prefix("https://github.com/") {
         return format!(
@@ -829,7 +834,7 @@ fn releases_api_url(repo: &str, api_base: Option<&str>) -> Result<Option<String>
         return Err("update repository must name one owner/repository".to_string());
     }
     Ok(Some(format!(
-        "{}/repos/{owner}/{name}/releases?per_page=100",
+        "{}/{owner}/{name}/-/releases?page=1&page_size=100",
         trimmed(base)
     )))
 }
@@ -1089,7 +1094,8 @@ mod tests {
                 Some("http://127.0.0.1:4000/api")
             ),
             Ok(Some(
-                "http://127.0.0.1:4000/api/repos/example/zeroth/releases?per_page=100".to_string()
+                "http://127.0.0.1:4000/api/example/zeroth/-/releases?page=1&page_size=100"
+                    .to_string()
             )),
         );
         assert!(
@@ -1105,12 +1111,12 @@ mod tests {
     #[test]
     fn the_feed_url_points_at_the_release_notes_feed() {
         assert_eq!(
-            releases_feed_url("https://github.com/yxxbc/zeroth.git/"),
-            "https://github.com/yxxbc/zeroth.git/releases.atom"
+            releases_feed_url("https://cnb.cool/yxxbc/ZZZ.git/"),
+            "https://cnb.cool/yxxbc/ZZZ.git/-/releases.atom"
         );
         assert_eq!(
             releases_feed_url("http://127.0.0.1:4000/test/zeroth"),
-            "http://127.0.0.1:4000/test/zeroth/releases.atom"
+            "http://127.0.0.1:4000/test/zeroth/-/releases.atom"
         );
     }
 
@@ -1183,7 +1189,7 @@ mod tests {
     #[test]
     fn the_release_tag_comes_from_the_redirects_final_url() {
         assert_eq!(
-            version_from_release_url("https://github.com/yxxbc/zeroth/releases/tag/v0.2.0"),
+            version_from_release_url("https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.2.0"),
             Some("0.2.0".to_string())
         );
         assert_eq!(
@@ -1192,14 +1198,14 @@ mod tests {
             "a query string is not part of the tag"
         );
         assert_eq!(
-            version_from_release_url("https://github.com/yxxbc/zeroth/releases/tag/v0.2.0-rc.1"),
+            version_from_release_url("https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.2.0-rc.1"),
             Some("0.2.0-rc.1".to_string())
         );
         let not_tags = [
-            "https://github.com/yxxbc/zeroth/releases",
-            "https://github.com/yxxbc/zeroth/releases/latest",
-            "https://github.com/yxxbc/zeroth/releases/tag/nightly",
-            "https://github.com/yxxbc/zeroth/releases/tag/",
+            "https://cnb.cool/yxxbc/ZZZ/-/releases",
+            "https://cnb.cool/yxxbc/ZZZ/-/releases/latest",
+            "https://cnb.cool/yxxbc/ZZZ/-/releases/tag/nightly",
+            "https://cnb.cool/yxxbc/ZZZ/-/releases/tag/",
             "",
         ];
         for url in not_tags {
@@ -1293,14 +1299,14 @@ mod tests {
 
     #[test]
     fn urls_are_built_from_the_repository() {
-        let repo = "https://github.com/yxxbc/zeroth";
+        let repo = "https://cnb.cool/yxxbc/ZZZ";
         assert_eq!(
             latest_url(repo),
-            "https://github.com/yxxbc/zeroth/releases/latest"
+            "https://cnb.cool/yxxbc/ZZZ/-/releases/latest"
         );
         assert_eq!(
             release_page_url(repo, "0.2.0"),
-            "https://github.com/yxxbc/zeroth/releases/tag/v0.2.0"
+            "https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.2.0"
         );
         assert_eq!(
             installer_url(repo),
@@ -1308,14 +1314,14 @@ mod tests {
             "the project's own installer has a short public host"
         );
         assert_eq!(
-            installer_url("https://github.com/yxxbc/zeroth/"),
+            installer_url("https://cnb.cool/yxxbc/ZZZ/"),
             "https://zeroth.yxxbc.bid/install.sh",
             "a trailing slash is tolerated"
         );
         assert_eq!(
-            installer_url("https://github.com/someone/zeroth"),
-            "https://raw.githubusercontent.com/someone/zeroth/main/install.sh",
-            "a fork keeps GitHub's raw host"
+            installer_url("https://cnb.cool/someone/zeroth"),
+            "https://cnb.cool/someone/zeroth/-/git/raw/main:install.sh",
+            "a CNB fork keeps the raw host"
         );
         assert_eq!(
             installer_url("http://127.0.0.1:8000"),
@@ -1324,7 +1330,7 @@ mod tests {
         );
         assert_eq!(
             latest_url("http://127.0.0.1:8000/"),
-            "http://127.0.0.1:8000/releases/latest"
+            "http://127.0.0.1:8000/-/releases/latest"
         );
         assert_eq!(DEFAULT_REPO_URL, repo, "the manifest's repository");
     }
@@ -1352,7 +1358,7 @@ mod tests {
         assert!(text.contains("**v0.2.0**"), "{text}");
         assert!(text.contains("v0.1.0"), "{text}");
         assert!(
-            text.contains("https://github.com/yxxbc/zeroth/releases/tag/v0.2.0"),
+            text.contains("https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.2.0"),
             "{text}"
         );
         assert!(text.contains("`zeroth update`"), "{text}");
@@ -1528,8 +1534,8 @@ mod tests {
             r#"<feed xmlns="http://www.w3.org/2005/Atom">"#,
             r#"<title>Release notes from Zeroth</title>"#,
             r#"<entry><title>v0.28.0-rc.20261204.1</title>"#,
-            r#"<link rel="alternate" type="text/html" href="https://github.com/o/r/releases/tag/v0.28.0-rc.20261204.1"/></entry>"#,
-            r#"<entry><link rel="alternate" type="text/html" href="https://github.com/o/r/releases/tag/v0.27.1"/>"#,
+            r#"<link rel="alternate" type="text/html" href="https://cnb.cool/o/r/-/releases/tag/v0.28.0-rc.20261204.1"/></entry>"#,
+            r#"<entry><link rel="alternate" type="text/html" href="https://cnb.cool/o/r/-/releases/tag/v0.27.1"/>"#,
             r#"<title>v0.27.1</title></entry>"#,
             r#"<entry><title>not a release</title>"#,
             r#"<link rel="alternate" type="text/html" href="https://github.com/o/r/compare/v0.27.0...v0.27.1"/></entry>"#,
@@ -1586,8 +1592,8 @@ mod tests {
         let archive = release_archive("v0.28.0-rc.1", "aarch64-apple-darwin");
         assert_eq!(archive, "zeroth-v0.28.0-rc.1-aarch64-apple-darwin.tar.gz");
         assert_eq!(
-            release_asset_url("https://github.com/o/r", "v0.28.0-rc.1", &archive),
-            "https://github.com/o/r/releases/download/v0.28.0-rc.1/zeroth-v0.28.0-rc.1-aarch64-apple-darwin.tar.gz"
+            release_asset_url("https://cnb.cool/o/r", "v0.28.0-rc.1", &archive),
+            "https://cnb.cool/o/r/-/releases/download/v0.28.0-rc.1/zeroth-v0.28.0-rc.1-aarch64-apple-darwin.tar.gz"
         );
     }
 
@@ -1604,17 +1610,17 @@ mod tests {
             Ok(UpdateChannel::Rc)
         );
         assert_eq!(
-            releases_api_url("https://github.com/yxxbc/zeroth.git/", None),
+            releases_api_url("https://cnb.cool/yxxbc/ZZZ.git/", None),
             Ok(None),
             "the public API is never the default"
         );
         assert_eq!(
-            installer_url("https://github.com/yxxbc/Zeroth.git"),
+            installer_url("https://cnb.cool/yxxbc/ZZZ.git"),
             format!("{INSTALLER_HOST}/{INSTALLER_FILE}")
         );
         assert_eq!(
-            installer_url("https://github.com/someone/fork.git"),
-            "https://raw.githubusercontent.com/someone/fork/main/install.sh"
+            installer_url("https://cnb.cool/someone/fork.git"),
+            "https://cnb.cool/someone/fork/-/git/raw/main:install.sh"
         );
     }
 }

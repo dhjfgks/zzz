@@ -6,7 +6,7 @@
 #
 # Every mismatch is reported before the command fails, so one run tells you all
 # of what to fix. The release workflow calls this first on a tag push (it passes
-# $GITHUB_REF_NAME); CI calls it on every push without a tag. A bump in
+# $CNB_BRANCH); CI calls it on every push without a tag. A bump in
 # Cargo.toml with no changelog entry — or the reverse — therefore never makes it
 # to a tag.
 #
@@ -30,8 +30,9 @@ set -euo pipefail
 
 tag="${1:-}"
 # On a tag push the workflow names the tag instead of passing it.
-if [ -z "$tag" ] && [ "${GITHUB_REF_TYPE:-}" = tag ]; then
-	tag="${GITHUB_REF_NAME:-}"
+# tag_push 事件里 CNB_BRANCH 就是 tag 名；其它事件不推断。
+if [ -z "$tag" ] && [ "${CNB_EVENT:-}" = tag_push ]; then
+	tag="${CNB_BRANCH:-}"
 fi
 
 version="$(manifest_version)"
@@ -62,11 +63,12 @@ badges_agree() { # badges_agree FILE — true when URL label and alt both match
 	local file="$1" label alt
 	label="$(readme_badge_version "$file")"
 	alt="$(readme_alt_version "$file")"
-	[ "$label" = "$version" ] && [ "$alt" = "$version" ] || {
-		# Remember which README disagreed and how, for the failure line below.
-		badge_said="${label:-<none>}|${alt:-<none>}"
-		return 1
-	}
+	if [ "$label" = "$version" ] && [ "$alt" = "$version" ]; then
+		return 0
+	fi
+	# 记下不一致的 README 及原因，供下面的失败行使用。
+	badge_said="${label:-<none>}|${alt:-<none>}"
+	return 1
 }
 while read -r readme; do
 	[ -f "$RELEASE_ROOT/$readme" ] || continue

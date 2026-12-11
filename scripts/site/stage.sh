@@ -27,7 +27,7 @@ cp assets/fonts/fraunces-roman.woff2 \
 
 # Only what the page loads ships. `assets/web/shots` and `assets/web/video`
 # feed README.md and `previews.sh`; `assets/logo.png` is neither referenced by
-# the page nor by install.sh (which pulls its art from raw.githubusercontent).
+# the page nor by install.sh (which fetches its art from the repository raw endpoint).
 rm -rf "$out/assets/web/shots" "$out/assets/web/video"
 # macOS writes these into tracked directories; `cp -R` used to publish them.
 find "$out" -name '.DS_Store' -delete

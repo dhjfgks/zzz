@@ -10,10 +10,9 @@
 //! 之所以写成集成测试：读数是进程级的，独占一个测试二进制、旁边没有别的
 //! `#[test]` 在跑，才不会被干扰。
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
 use zeroth::app::App;
 use zeroth::stream::ToolCallFragment;
+use zeroth::ui::conversation_live_lines;
 
 /// 进程的常驻集（字节）；没有 `/proc` 时返回 `None`，此时跳过探测而不是对
 /// 着噪声断言。
@@ -38,15 +37,23 @@ fn source(lines: usize) -> String {
     out
 }
 
+/// 把预览行拼成纯文本，供内容断言使用。
+fn preview_text(app: &App, width: u16) -> String {
+    conversation_live_lines(app, width)
+        .iter()
+        .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+        .collect::<String>()
+}
+
 /// 按模型发来的样子编码一次 `write` 调用的参数。
 fn write_arguments(path: &str, content: &str) -> String {
     serde_json::to_string(&serde_json::json!({"path": path, "content": content}))
         .expect("the arguments encode")
 }
 
-/// 把 `arguments` 每八字节切一片喂进流里，每喂八片就按帧循环的做法重绘一次
-/// 实时区域。
-fn stream_write(app: &mut App, arguments: &str, area: Rect, buf: &mut Buffer) {
+/// 把 `arguments` 每八字节切一片喂进流里，每喂八片就按帧循环的做法重建一次
+/// 会话尾部的实时预览。
+fn stream_write(app: &mut App, arguments: &str, width: u16) {
     for (k, piece) in arguments.as_bytes().chunks(8).enumerate() {
         app.push_tool_call_fragment(&ToolCallFragment {
             index: 0,
@@ -54,25 +61,10 @@ fn stream_write(app: &mut App, arguments: &str, area: Rect, buf: &mut Buffer) {
             arguments: String::from_utf8(piece.to_vec()).expect("ASCII"),
         });
         if k % 8 == 0 {
-            buf.reset();
-            zeroth::ui::render_live(area, buf, app);
+            let _ = preview_text(app, width);
         }
     }
-    buf.reset();
-    zeroth::ui::render_live(area, buf, app);
-}
-
-/// 缓冲区上显示的全部内容，逐行拼起来。
-fn screen(buf: &Buffer) -> String {
-    let area = buf.area;
-    let mut out = String::new();
-    for y in 0..area.height {
-        for x in 0..area.width {
-            out.push_str(buf[(x, y)].symbol());
-        }
-        out.push('\n');
-    }
-    out
+    let _ = preview_text(app, width);
 }
 
 #[test]
@@ -81,19 +73,13 @@ fn a_streaming_write_holds_what_its_cell_shows_not_the_whole_file() {
         eprintln!("no /proc — skipping the resident-memory probe");
         return;
     }
-    let area = Rect::new(0, 0, 120, 40);
-    let mut buf = Buffer::empty(area);
+    let width = 120;
     let mut app = App::new();
 
     // 先用一次小写入走同一条路径：分词表和高亮语法是进程级、首次使用时才
     // 加载的，在这个预览出现之前每个被高亮的单元格都在替它们付账。
     app.begin_stream();
-    stream_write(
-        &mut app,
-        &write_arguments("warm.py", &source(20)),
-        area,
-        &mut buf,
-    );
+    stream_write(&mut app, &write_arguments("warm.py", &source(20)), width);
     let _ = app.finish_stream();
     app.begin_stream();
 
@@ -101,14 +87,14 @@ fn a_streaming_write_holds_what_its_cell_shows_not_the_whole_file() {
     let content = source(5_000);
     let arguments = write_arguments("big.py", &content);
     let before = rss_bytes().expect("rss");
-    stream_write(&mut app, &arguments, area, &mut buf);
+    stream_write(&mut app, &arguments, width);
     let after = rss_bytes().expect("rss");
 
     // 确认它确实在预览这个文件：最新的一行就在屏上。
-    let shown = screen(&buf);
+    let shown = preview_text(&app, width);
     assert!(
         shown.contains("5000 ") && shown.contains("Write(big.py)"),
-        "the strip does not show the streaming file:\n{shown}"
+        "the live conversation does not show the streaming file:\n{shown}"
     );
 
     // 单元格只显示二十行，旁边还必须留一份解码后的文件和高亮器状态。预算
