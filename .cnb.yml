@@ -157,7 +157,14 @@ main:
             - name: 编译并跑全部相位
               script: |
                 cargo build
-                scripts/smoke.sh -j 2
+                # 并发跑一遍；失败不立刻判红。并发会把对时序敏感的相位拖过等待
+                # 上限（AGENTS.md §0.4），所以先把并发日志留底，再把失败相位
+                # 逐个串行重跑，只有串行仍失败才算真回归。
+                if scripts/smoke.sh -j 2; then
+                  exit 0
+                fi
+                cp -r target/smoke/logs target/smoke/logs-parallel
+                scripts/smoke.sh --failed --serial
         - name: docs · zh parity
           image: rust:1.100.1
           jobs:
