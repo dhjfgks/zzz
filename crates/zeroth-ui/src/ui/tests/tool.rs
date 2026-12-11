@@ -5049,14 +5049,14 @@ mod web_fetch {
         let rendered = collapsed(&request, 80);
         assert_eq!(
             plain(&rendered[0]),
-            "● ⎇ https://cnb.cool/yxxbc/ZZZ",
+            "● \u{2302} https://cnb.cool/yxxbc/ZZZ",
             "{:?}",
             bare(&rendered)
         );
         let mark = rendered[0]
             .spans
             .iter()
-            .find(|span| span.content == "⎇ ")
+            .find(|span| span.content == "\u{2302} ")
             .expect("the brand mark");
         assert_eq!(
             mark.style.fg,

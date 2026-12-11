@@ -69,6 +69,8 @@ pub enum Brand {
     LlamaCpp,
     /// GitHub itself — a link host, not a model provider.
     GitHub,
+    /// CNB itself — a link host, not a model provider.
+    Cnb,
     /// OpenCode, the coding CLI and its Go subscription gateway.
     OpenCode,
     /// A coding tool in a link or config .
@@ -252,6 +254,7 @@ impl Brand {
         Self::LlamaCpp,
         Self::OpenCode,
         Self::GitHub,
+        Self::Cnb,
         Self::Cursor,
         Self::Npm,
         Self::Docs,
@@ -283,6 +286,7 @@ impl Brand {
             Self::LlamaCpp => "▤",
             Self::OpenCode => "▢",
             Self::GitHub => "⎇",
+            Self::Cnb => "⌂",
             Self::Cursor => "▸",
             Self::Npm => "▦",
             Self::Docs => "↗",
@@ -304,6 +308,7 @@ impl Brand {
             | Self::LlamaCpp
             | Self::OpenCode
             | Self::GitHub
+            | Self::Cnb
             | Self::Cursor
             | Self::Npm => Tone::Text,
             Self::Glm => Tone::Dim,
@@ -346,7 +351,7 @@ impl Brand {
             Self::LlamaCpp => Some("llamacpp.png"),
             Self::OpenCode => Some("opencode.png"),
             Self::GitHub => Some("github.png"),
-            Self::Cursor | Self::Npm | Self::Docs => None,
+            Self::Cnb | Self::Cursor | Self::Npm | Self::Docs => None,
         }
     }
 
@@ -376,7 +381,7 @@ impl Brand {
             Self::LmStudio => Some(include_bytes!("../../../assets/brands/lmstudio.png")),
             Self::OpenCode => Some(include_bytes!("../../../assets/brands/opencode.png")),
             Self::GitHub => Some(include_bytes!("../../../assets/brands/github.png")),
-            Self::LlamaCpp | Self::Cursor | Self::Npm | Self::Docs => None,
+            Self::LlamaCpp | Self::Cnb | Self::Cursor | Self::Npm | Self::Docs => None,
         }
     }
 
@@ -471,6 +476,7 @@ impl Brand {
             ("ollama.com", Brand::Ollama),
             ("github.com", Brand::GitHub),
             ("githubusercontent.com", Brand::GitHub),
+            ("cnb.cool", Brand::Cnb),
             ("openrouter.ai", Brand::OpenRouter),
             ("venice.ai", Brand::Venice),
             ("cline.bot", Brand::Cline),
@@ -615,6 +621,7 @@ mod tests {
         assert_eq!(Brand::of_host("docs.anthropic.com"), Some(Brand::Claude));
         assert_eq!(Brand::of_host("www.github.com"), Some(Brand::GitHub));
         assert_eq!(Brand::of_host("GitHub.com"), Some(Brand::GitHub));
+        assert_eq!(Brand::of_host("cnb.cool"), Some(Brand::Cnb));
         assert_eq!(
             Brand::of_host("anthropic.com.evil.example"),
             None,

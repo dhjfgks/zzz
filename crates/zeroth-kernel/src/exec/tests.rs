@@ -1371,6 +1371,13 @@ fn a_subagent_executor_never_consumes_the_ctrl_b_latch() {
 // --- 交互式 shell：带 `tty` 的 `bash`，以及 `bash_session`
 // (docs/tools/interactive-shell.md) ---
 
+/// 依赖内核探测的实时测试需要读到自己的 `/proc` 页。受限容器里探测恒为
+/// `Unknown`，屏幕形状会盖过“在忙”的证据，这些测试因此无法判断真实行为。
+#[cfg(target_os = "linux")]
+fn kernel_probe_available() -> bool {
+    crate::pty::probe::proc_probe_works()
+}
+
 fn exec_with(executor: &RealToolExecutor, name: &str, args: &str) -> ToolOutcome {
     executor.execute(&call(name, args), &CancelToken::new(), &mut |_| {})
 }
@@ -2038,6 +2045,10 @@ fn typed_text_a_line_reading_prompt_has_not_received_is_pointed_out() {
 #[cfg(target_os = "linux")]
 #[test]
 fn bare_cat_reports_its_terminal_read_and_accepts_text_and_eof() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // 较新的 coreutils 对裸 cat 使用 splice 而不是 read。它仍然会在
     // 不打印自己提示符的情况下请求输入。
     let (registry, _rx) = test_registry();
@@ -2057,6 +2068,10 @@ fn bare_cat_reports_its_terminal_read_and_accepts_text_and_eof() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_command_reading_with_no_prompt_is_seen_waiting() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // `read x` 什么都不打印：光标处没有提示——但内核说它阻塞在读取
     // 终端上（`pty::probe`），因此启动会很快报告它在等待。
     let (registry, _rx) = test_registry();
@@ -2152,6 +2167,10 @@ fn a_display_that_reads_whole_lines_is_never_said_to_wait_for_input() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_busy_command_behind_a_prompt_shaped_line_is_not_waiting() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // `Working... ` 保持打开、同时有 sleep 在跑，具有提示符的形状；
     // 内核说每个进程都在工作（`pty::probe`），所以调用会等命令结束——
     // 一次调用，而不是一个 `Running` 再加一次等待。
@@ -2168,6 +2187,10 @@ fn a_busy_command_behind_a_prompt_shaped_line_is_not_waiting() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_event_loop_between_calls_behind_a_prompt_shaped_line_is_not_waiting() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // `Fetching... ` 保持打开，同时事件循环在等自己的套接字——这正是
     // 每个 Go、Node 和 asyncio 程序等待网络的方式：内核看到的是一次
     // 与终端无关的 epoll 等待（`pty::probe::Probe::Elsewhere`），所以
@@ -2195,6 +2218,10 @@ fn an_event_loop_between_calls_behind_a_prompt_shaped_line_is_not_waiting() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_build_that_compiles_in_silence_is_waited_out() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // `cargo build` 在编译最后一个 crate：rustc 编译且长时间不打印
     // 任何内容，超过一次启动的静默允许值（`LAUNCH_QUIET`），期间 cargo
     // 轮询 rustc 的 stdout 和 stderr。调用曾在十秒时返回 `Running`，
@@ -2263,6 +2290,10 @@ select.select([sys.stdin], [], [])'"#;
 #[cfg(target_os = "linux")]
 #[test]
 fn a_line_left_open_over_a_child_that_waits_is_no_prompt() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // `Building... ` 保持打开，同时程序在等一个只会睡眠的子进程：
     // 从内存读到的它的轮询落在子进程的管道上而非终端上，所以它等待的
     // 东西都无法被键入。启动的静默耗尽时调用返回 `Running`，绝不会在
@@ -2432,6 +2463,10 @@ fn a_password_prompt_put_up_between_calls_ends_the_next_wait() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_answer_is_waited_through_a_quiet_stretch_to_the_next_question() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // 程序接受答案，安静地工作，然后再次提问：内核在此期间看到它在
     // 工作，所以键入答案的调用会带着下一个问题返回，而不是一个
     // `Running` (docs/tools/bash-tools.md)。

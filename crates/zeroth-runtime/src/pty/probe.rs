@@ -82,6 +82,38 @@ pub struct Syscall {
     pub args: [u64; 6],
 }
 
+/// 当前环境能否对真实进程做出内核探测：有些 runner 把 `/proc` 限制成
+/// 只有当前进程的桩，或通过 seccomp 过滤 `/proc/PID/mem`、`fd` 与 `fdinfo`。
+/// 此时实时探测恒为 [`Probe::Unknown`]，只能靠屏幕形状判断的程序会误报
+/// “等待输入”。依赖内核证据的测试据此跳过，不在没有证据的环境里断言。
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn proc_probe_works() -> bool {
+    use crate::pty::spawn::{spawn, terminal_path};
+    use std::time::{Duration, Instant};
+    let Some(helper) = crate::subprocess::test_detach_helper() else {
+        return false;
+    };
+    let mut session = match spawn(Some(helper), "sleep 30") {
+        Ok(session) => session,
+        Err(_) => return false,
+    };
+    let path = terminal_path(&session.master);
+    let mut worked = false;
+    if let Some(path) = path {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if probe(session.child.id(), &path, &mut Work::default()) != Probe::Unknown {
+                worked = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    crate::subprocess::kill_process_group(&mut session.child);
+    worked
+}
+
 /// Parses one `/proc/PID/syscall` line. A running thread (`running`), one
 /// outside any call (`-1 …`), and anything unparsable all give `None`.
 #[must_use]
@@ -2686,7 +2718,39 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn live_probe_requires_readable_proc() {
+        // 有 `/proc` 的机器必须让探测真正看见进程，否则上面的实时测试
+        // 全会在 `Unknown` 上空转，跳过守卫就失去了意义。
+        use crate::pty::spawn::{spawn, terminal_path};
+        if !on_path("python3") || !proc_probe_works() {
+            return;
+        }
+        let mut session = spawn(
+            crate::subprocess::test_detach_helper(),
+            "python3 -c 'import select, sys; select.select([sys.stdin], [], [])'",
+        )
+        .expect("spawns");
+        let path = terminal_path(&session.master).expect("the terminal has a path");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut last = Probe::Unknown;
+        while std::time::Instant::now() < deadline {
+            last = probe(session.child.id(), &path, &mut Work::default());
+            if last == Probe::Polling {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        crate::subprocess::kill_process_group(&mut session.child);
+        assert_eq!(last, Probe::Polling);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_live_event_loop_and_one_on_the_terminal() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         // Real interpreters, where installed: what the kernel prints for them
         // is exactly what this parsing rests on.
         for (program, cmdline, expected) in [
@@ -2723,6 +2787,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_live_millisecond_loop_never_polls() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         // A busy event loop — a download landing, timers firing — leaves its
         // wait and comes back hundreds of times a second, each time with a
         // fresh timeout. Wherever the probe catches it, it is at work or
@@ -2803,6 +2871,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_live_prompt_over_a_working_child_is_still_a_prompt() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         // A scaled-down REPL: a program starts a spawned that computes, then
         // waits in `select` on the terminal for what is typed next. The
         // spawned's work is no prompt's.
@@ -2822,6 +2894,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_live_shell_prompt_over_a_job_is_still_a_prompt() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         // bash's readline back at its prompt with a background job computing.
         if !on_path("python3") || !on_path("timeout") {
             eprintln!("skipped, no python3 or timeout");
@@ -2839,6 +2915,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_live_relay_over_work_and_over_a_prompt() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         // `operand` runs a cmdline in a terminal of its own: over a computing
         // program that is work; over a shell reading that terminal beside a
         // computing job, the prompt behind it still stands.
@@ -2865,6 +2945,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_live_parent_waiting_on_a_working_child() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         // A scaled-down cargo: the parent polls the spawned's stdout and stderr —
         // the way cargo reads rustc — while the spawned computes; the same
         // parent over a merely sleeping spawned.
@@ -2893,6 +2977,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_live_session_reading_and_sleeping() {
+        if !proc_probe_works() {
+            eprintln!("skipped, kernel probe is unavailable in this environment");
+            return;
+        }
         assert_eq!(probe_until("read x", Probe::Reading), Probe::Reading);
         assert_eq!(
             probe_until("printf 'Working... '; sleep 30", Probe::Idle),

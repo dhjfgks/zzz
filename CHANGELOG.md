@@ -14,6 +14,9 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Fixed
 
+- CNB 链接现在和原 GitHub 链接一样可辨：`cnb.cool` 有独立品牌字形，CNB 的
+  PR / issue 行显示分支与 issue 字形；受限容器缺少 `/proc` 探测能力时跳过依赖
+  内核证据的终端测试；`cargo doc` 不再把公开类型链接到私有字段。
 - A `web_fetch` cell's URL is now the link itself, with the target taken
   verbatim from the `url` argument: parentheses, commas and periods survive an
   ellipsized display. The fetch layer already passed them through; only the
