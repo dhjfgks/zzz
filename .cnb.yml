@@ -27,7 +27,7 @@ $:
               script: scripts/release.sh check "$CNB_BRANCH"
             - name: 校验发布脚本
               script: |
-                shellcheck -x install.sh scripts/release.sh scripts/release/*.sh
+                LC_ALL=C.UTF-8 shellcheck -x install.sh scripts/release.sh scripts/release/*.sh
                 scripts/release.sh selftest
             - name: 确认本提交的 CI 已通过
               env:
@@ -92,7 +92,7 @@ $:
               script: scripts/release.sh check
             - name: 校验发布脚本
               script: |
-                shellcheck -x install.sh scripts/release.sh scripts/release/*.sh
+                LC_ALL=C.UTF-8 shellcheck -x install.sh scripts/release.sh scripts/release/*.sh
                 scripts/release.sh selftest
         - name: 为每个发布目标打包
           image: rust:1.100.1
@@ -176,7 +176,7 @@ main:
             - name: 安装 shellcheck
               script: apt-get update -qq && apt-get install -y -qq shellcheck
             - name: 脚本静态检查
-              script: shellcheck -x install.sh scripts/release.sh scripts/release/*.sh
+              script: LC_ALL=C.UTF-8 shellcheck -x install.sh scripts/release.sh scripts/release/*.sh
             - name: fixture 自检
               script: scripts/release.sh selftest
             - name: 版本一致性

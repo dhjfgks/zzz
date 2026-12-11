@@ -63,11 +63,12 @@ badges_agree() { # badges_agree FILE — true when URL label and alt both match
 	local file="$1" label alt
 	label="$(readme_badge_version "$file")"
 	alt="$(readme_alt_version "$file")"
-	[ "$label" = "$version" ] && [ "$alt" = "$version" ] || {
-		# Remember which README disagreed and how, for the failure line below.
-		badge_said="${label:-<none>}|${alt:-<none>}"
-		return 1
-	}
+	if [ "$label" = "$version" ] && [ "$alt" = "$version" ]; then
+		return 0
+	fi
+	# 记下不一致的 README 及原因，供下面的失败行使用。
+	badge_said="${label:-<none>}|${alt:-<none>}"
+	return 1
 }
 while read -r readme; do
 	[ -f "$RELEASE_ROOT/$readme" ] || continue

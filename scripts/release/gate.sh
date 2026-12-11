@@ -230,8 +230,9 @@ fi
 
 if [ -n "$token_var" ]; then
 	token_file="${!token_var:-}"
-	[ -n "$token_file" ] && [ -f "$token_file" ] ||
+	if [ -z "$token_file" ] || [ ! -f "$token_file" ]; then
 		die "gate: \$$token_var does not name a file holding the token"
+	fi
 	token="$(cat "$token_file")"
 fi
 [ -n "$token" ] || token="${CNB_TOKEN:-}"
