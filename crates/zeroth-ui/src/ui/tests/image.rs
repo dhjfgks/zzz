@@ -394,3 +394,86 @@ fn fullscreen_places_a_show_image_but_keeps_a_read_text_only() {
         "a read keeps its text stand-in in the scrolling frame: {lines:?}"
     );
 }
+
+/// 一轮对话：用户说一句、一次 `show_image`、最终答复，最后是回执。
+fn shown_turn(path: &str) -> Vec<HistoryItem> {
+    vec![
+        HistoryItem::Message(Message {
+            role: Role::User,
+            text: "look at this".to_string(),
+            timestamp: String::new(),
+            images: Vec::new(),
+        }),
+        image_shown(path, (700, 689)),
+        HistoryItem::Message(Message {
+            role: Role::Assistant,
+            text: "Here it is.".to_string(),
+            timestamp: String::new(),
+            images: Vec::new(),
+        }),
+        HistoryItem::Summary(zeroth_model::status::TurnSummary {
+            verb: "Worked",
+            timestamp: String::new(),
+            secs: 1,
+            shells: 0,
+            tokens: 0,
+            estimated: 0,
+            cached: 0,
+            cache_write: 0,
+        }),
+    ]
+}
+
+/// 一行里出现 `needle` 的最早行号。
+fn line_at(lines: &[Line<'static>], needle: &str) -> Option<usize> {
+    lines
+        .iter()
+        .position(|line| line.spans.iter().any(|span| span.content.contains(needle)))
+}
+
+#[test]
+fn a_show_image_is_painted_at_the_end_of_its_turn_not_under_its_tool_cell() {
+    // 图片属于这一轮的**末尾**，不属于工具单元格：折叠的回合（C11 那行）
+    // 会跳过每个工具项，图片若跟着单元格走就整张消失；放在回执之前，
+    // 回合结束时屏幕跟着尾部，图片正好在最后一屏。
+    let _guard = drawing(120);
+    let history = shown_turn("/tmp/diagram.png");
+    // 两条路径：静默回合（C11 把整轮收成一行）与 verbose/agent 视图（每个
+    // 工具项自己渲染）。图片都必须落在答复之后、回执之前。
+    for verbose in [false, true] {
+        let lines = conversation_lines_carded_fullscreen(
+            &history,
+            80,
+            &PathDisplay::VERBATIM,
+            verbose,
+            |_| false,
+            |_, _| None,
+            |_, _, _| {},
+        );
+        let marks = marked_rows(&lines);
+        assert!(!marks.is_empty(), "show_image must reserve rows: {lines:?}");
+        let first_mark = lines
+            .iter()
+            .position(|line| {
+                line.spans
+                    .first()
+                    .and_then(|span| span.style.underline_color)
+                    .and_then(images::carrier_parts)
+                    .is_some()
+            })
+            .expect("the picture has a first row");
+        let reply = line_at(&lines, "Here it is.").expect("the reply is rendered");
+        assert!(
+            first_mark > reply,
+            "verbose={verbose}: the picture must follow the reply, not the tool cell: {lines:?}"
+        );
+        // verbose 的回执写法与静默回合不同；有回执时图片仍要在它之前。
+        if let Some(receipt) = line_at(&lines, "Worked for") {
+            assert!(
+                first_mark < receipt,
+                "verbose={verbose}: the picture sits before the turn's receipt: {lines:?}"
+            );
+        }
+    }
+    restore();
+}

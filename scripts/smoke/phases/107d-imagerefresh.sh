@@ -73,11 +73,18 @@ block_fg() {
 	printf '%s\n' "$raw" | sed -n "$((first + 1)),$((last - 1))p" | grep -oE '38;2;[0-9]+;[0-9]+;[0-9]+m'
 }
 
-# 颜色必须从带 SGR 的**可见屏**读：`pane -S` 走的是 full_history，
-# 只回文本、不带转义。恢复的会话很短，图片行就在当前屏里。
+# 全屏帧把图片画在**回合末尾**（答复之后），不再夹在工具单元格和答复之间；
+# 从答复行往后读颜色。颜色必须从带 SGR 的**可见屏**读：`pane -S` 只回文本。
+block_fg_after() {
+	local raw="$1" anchor="$2" first
+	first="$(printf '%s\n' "$raw" | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' |
+		awk -v anchor="$anchor" 'index($0, anchor) { print NR; exit }')"
+	[ -n "$first" ] || return 0
+	printf '%s\n' "$raw" | sed -n "$first,\$p" | grep -oE '38;2;[0-9]+;[0-9]+;[0-9]+m'
+}
 tmux send-keys -t "$sid" C-End
 sleep 0.2
-inline_fg="$(block_fg "$(tmux capture-pane -t "$sid" -p -e)")"
+inline_fg="$(block_fg_after "$(tmux capture-pane -t "$sid" -p -e)" "A solid square")"
 inline_red_rows="$(printf '%s\n' "$inline_fg" | grep -c '^38;2;255;0;0m$')"
 inline_blue_rows="$(printf '%s\n' "$inline_fg" | grep -c '^38;2;0;0;255m$')"
 note "inline (red fixture) — listed=$img_listed loaded=$img_loaded red_rows=$inline_red_rows blue_rows=$inline_blue_rows"

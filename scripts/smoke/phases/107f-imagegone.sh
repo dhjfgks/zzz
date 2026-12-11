@@ -67,8 +67,9 @@ rows_span() {
 # 1 when the picture is absent (just the item's spacer), 8 when it is present
 # (spacer, 6 picture rows, spacer). The bug showed 8 blank rows.
 read_to_reply_rows() { rows_span "$1" "Shown image (PNG, 100x60" "That is the desktop"; }
-# Only the picture's own (non-blank) rows under the read.
-picture_rows_under_read() { rows_span "$1" "Shown image (PNG, 100x60" "That is the desktop" 1; }
+# 全屏帧的 `show_image` 图片在回合末尾（答复之后）；数答复之后、回执之前的
+# 半块行。
+picture_rows_tail() { printf '%s\n' "$1" | awk '/That is the desktop/ { on = 1; next } on && /[▄▀]/ { n++ } END { print n + 0 }'; }
 # The pasted picture's non-blank rows under its bubble.
 paste_rows() { rows_span "$1" "[Image #1] and this one" "A gradient" 1; }
 
@@ -131,10 +132,10 @@ tmux resize-window -t "$sid" -x 96 -y 30
 back_frame=""
 back_picture_drawn() {
 	back_frame="$(pane "$sid" -S)"
-	[ "$(picture_rows_under_read "$back_frame")" -eq 6 ]
+	[ "$(picture_rows_tail "$back_frame")" -eq 6 ]
 }
 poll 4 back_picture_drawn
-back_picture_rows="$(picture_rows_under_read "$back_frame")"
+back_picture_rows="$(picture_rows_tail "$back_frame")"
 dump "the file written back, a resize rebuilt — picture rows: $back_picture_rows" "$back_frame"
 
 # 4. The file disappears again mid-session: the next rebuild drops the

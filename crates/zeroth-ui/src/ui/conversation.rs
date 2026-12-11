@@ -460,6 +460,35 @@ pub fn conversation_lines_carded_fullscreen_live(
     )
 }
 
+/// 这一项是不是用户显式要求展示的图片（`show_image`）。`read` 的图片在
+/// 滚动帧里仍是文本事实行，只有它需要挑出来延后绘制。
+fn shows_picture(item: &HistoryItem) -> bool {
+    matches!(
+        item,
+        HistoryItem::Tool(t)
+            if t.name.eq_ignore_ascii_case(zeroth_tools::SHOW_IMAGE_DISPLAY)
+                || t.name.eq_ignore_ascii_case(zeroth_tools::SHOW_IMAGE_TOOL)
+    )
+}
+
+/// 把这一轮攒下的图片接到**回合末尾**（回执之前），而不是跟着工具单元格
+/// 走：C11 把已结束的整轮收成一行时，工具项本身根本不渲染，图片跟单元格
+/// 走就整张消失。图片块的第一个空行与上一项的空隔重复时只留一个。
+fn flush_shown_images(lines: &mut Vec<Line<'static>>, pending: &mut Vec<Line<'static>>) {
+    if pending.is_empty() {
+        return;
+    }
+    if lines.last().is_some_and(|line| line.spans.is_empty())
+        && pending.first().is_some_and(|line| line.spans.is_empty())
+    {
+        pending.remove(0);
+    }
+    lines.append(pending);
+    if !lines.last().is_some_and(|line| line.spans.is_empty()) {
+        lines.push(Line::default());
+    }
+}
+
 // 这是三条公开入口共用的内部分支器：九个参数就是三种形态的差集，拆成结构体只会
 // 把同一组值再打包一次，调用点反而更长。仅本函数放行该 lint。
 #[allow(clippy::too_many_arguments)]
@@ -477,6 +506,8 @@ fn conversation_lines_with(
 ) -> Vec<Line<'static>> {
     let compact_live = compact_settled && !verbose;
     let mut lines = Vec::new();
+    // 全屏帧的 `show_image` 图片先攒着，回合结束时（回执之前）再画。
+    let mut pending_images: Vec<Line<'static>> = Vec::new();
     let mut index = 0;
     // 展开的 C11 回合要看到完整正文：它的工具在 `end` 之前都不折叠。
     let mut expanded_turn_end = 0usize;
@@ -496,6 +527,15 @@ fn conversation_lines_with(
             let start = lines.len();
             lines.extend(collapsed_turn_lines(&history[index..end], width));
             built(index, start, lines.len() - start);
+            // 折叠跳过了每个工具项；这一轮里展示过的图片在这里收下，
+            // 等回执（或历史末尾）一起画到回合末尾。
+            if show_image_only && !turn_expanded {
+                for item in &history[index..end] {
+                    if shows_picture(item) {
+                        pending_images.extend(super::image::image_block_lines(item, width));
+                    }
+                }
+            }
             // 收口那件 `Summary` 由这一行取代（展开态下只留「去看改动」的提示，
             // 它在下面的 skip 分支里画，位置就在答复之后）。
             skip_summary = Some(summary_index);
@@ -540,6 +580,7 @@ fn conversation_lines_with(
         let item = &history[index];
         let item_index = index;
         if skip_summary == Some(item_index) {
+            flush_shown_images(&mut lines, &mut pending_images);
             // C11 取代了回执，但「去看改动」这一步还在。它出现的位置因此
             // 可能是答复之后，与下一项之间仍要留一根空行。
             let hinted = super::status::review_hint_lines(history, item_index, width, paths);
@@ -638,9 +679,12 @@ fn conversation_lines_with(
                     }
                     lines.extend(cell);
                 }
-                HistoryItem::Summary(_) => lines.extend(super::status::review_turn_summary_lines(
-                    history, item_index, width, paths,
-                )),
+                HistoryItem::Summary(_) => {
+                    flush_shown_images(&mut lines, &mut pending_images);
+                    lines.extend(super::status::review_turn_summary_lines(
+                        history, item_index, width, paths,
+                    ));
+                }
                 HistoryItem::Background(n) => lines.extend(background_notice_lines(n, width)),
                 HistoryItem::AgentGroup(g) => lines.extend(agent_group_lines(g, width)),
                 HistoryItem::AgentNotice(n) => lines.extend(agent_notice_lines(n, width)),
@@ -662,13 +706,11 @@ fn conversation_lines_with(
             // images are off.
             // 全屏帧只给用户明确要求的 `show_image` 放图片；`read` 的图片
             // 仍用文本事实行（滚动帧的 ghost 风险，docs/ui/images.md）。
-            if !show_image_only
-                || matches!(
-                    item,
-                    HistoryItem::Tool(t)
-                        if t.name.eq_ignore_ascii_case(zeroth_tools::SHOW_IMAGE_DISPLAY)
-                )
-            {
+            if show_image_only {
+                if shows_picture(item) {
+                    pending_images.extend(super::image::image_block_lines(item, width));
+                }
+            } else {
                 lines.extend(super::image::image_block_lines(item, width));
             }
         }
@@ -704,6 +746,7 @@ fn conversation_lines_with(
             }
         }
     }
+    flush_shown_images(&mut lines, &mut pending_images);
     lines
 }
 

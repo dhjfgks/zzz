@@ -60,30 +60,40 @@ wait_for 6 "$IMG_SESSION" -S -- -F "Shown image (PNG, 100x60" ||
 sleep 0.6
 img_pane="$(pane "$IMG_SESSION" -S)"
 
-# The picture lives between the tool cell's row and the assistant's reply. Its
-# rows are counted structurally instead of by block glyphs: grep's byte-wise
-# classes cannot size those runs in the C locale. A 100x60 PNG at 5x10 is
-# exactly six rows.
-picture_block() {
+# 全屏帧把 show_image 的图片画在**这一轮末尾**：答复之后、回执之前。
+# 它的行数按结构数（C locale 下 grep 的字符类量不了半块字形）：100x60 的
+# PNG 在 5x10 的单元格里正好六行。Ctrl+O transcript 仍把图片放在工具单元格
+# 下面，所以 overlay 用另一段。
+picture_block_tail() {
+	awk '
+		index($0, "A colour gradient") { inside = 1; next }
+		inside && /^Worked for / { exit }
+		inside && /^Review the current worktree/ { exit }
+		inside { print }
+	' <<<"$1"
+}
+picture_height() { picture_block_tail "$1" | grep -cE '[▄▀]'; }
+
+picture_block_under_cell() {
 	awk '
 		index($0, "Shown image (PNG, 100x60") { inside = 1; next }
 		inside && index($0, "A colour gradient") { exit }
 		inside { print }
 	' <<<"$1"
 }
-picture_height() { picture_block "$1" | grep -cve '^[[:space:]]*$'; }
+picture_height_under_cell() { picture_block_under_cell "$1" | grep -cve '^[[:space:]]*$'; }
 
 img_rows="$(picture_height "$img_pane")"
 
 # The rows begin at column 0: nothing is indented under the cell's gutter.
 img_flush=0
-if [ -n "$(picture_block "$img_pane" | grep -ve '^[[:space:]]*$' | grep -ve '^[[:space:]]')" ]; then
+if ! picture_block_tail "$img_pane" | grep -E '[▄▀]' | grep -qvE '^[▄▀]'; then
 	img_flush=1
 fi
 
 # Exactly one blank row separates the cell from the picture.
 img_gap=0
-if printf '%s\n' "$img_pane" | awk 'found { print; exit } index($0, "Shown image (PNG, 100x60") { found = 1 }' |
+if printf '%s\n' "$img_pane" | awk 'found { print; exit } index($0, "A colour gradient") { found = 1 }' |
 	grep -qE '^[[:space:]]*$'; then
 	img_gap=1
 fi
@@ -97,7 +107,7 @@ img_overlay=0
 overlay_ready() {
 	local frame
 	frame="$(pane "$IMG_SESSION")"
-	has "$frame" -F "Transcript" && [ "$(picture_height "$frame")" -ge 6 ]
+	has "$frame" -F "Transcript" && [ "$(picture_height_under_cell "$frame")" -ge 6 ]
 }
 poll 4 overlay_ready && img_overlay=1
 sleep 0.4
@@ -117,10 +127,14 @@ toggle_images() { # expected state -> 0 if the row showed exactly that
 	frame="$(pane "$IMG_SESSION")"
 	tmux send-keys -t "$IMG_SESSION" Enter
 	sleep 1.0
-	tmux send-keys -t "$IMG_SESSION" Escape
-	sleep 0.3
-	tmux send-keys -t "$IMG_SESSION" Escape
-	sleep 0.8
+	# 关页：先清搜索（如果有），页面还在就再 Esc。以设置页自己的提示行消失
+	# 为准，不按固定次数按——多按一次空闲 Esc 会去武装回溯。
+	for _ in 1 2 3 4; do
+		tmux send-keys -t "$IMG_SESSION" Escape
+		sleep 0.4
+		pane_has "$IMG_SESSION" -F "Enter/Space to change" || break
+	done
+	sleep 0.4
 	has "$frame" -E "→ Show images +$want"
 }
 
@@ -157,7 +171,7 @@ if [ "$img_flush" != 1 ]; then
 	fail "the picture is indented; it has to start at column 0"
 fi
 if [ "$img_gap" != 1 ]; then
-	fail "the tool cell and the picture are not separated by a blank row"
+	fail "the reply and the picture are not separated by a blank row"
 fi
 if [ "$img_overlay" != 1 ]; then
 	fail "the Ctrl+O transcript did not draw the picture"
