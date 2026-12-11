@@ -28,8 +28,7 @@ pub struct InputHistory {
     /// [`should_navigate`]: InputHistory::should_navigate
     last_recall: Option<String>,
     /// **本次会话**新记录、边界还没刷进持久化历史文件的条目（最新的在
-    /// 末尾）——“核心排队，边界做 I/O”（和 `insert_before` 的待写行同一套
-    /// 模式）。真正追加时由 [`record`] 填入，由 [`take_unpersisted`] 取走；
+    /// 末尾）——“核心排队，边界做 I/O”（核心排队，边界写盘）。真正追加时由 [`record`] 填入，由 [`take_unpersisted`] 取走；
     /// 启动时从磁盘播种的条目从不会进这里。见
     /// `docs/input/history-persistence.md`。
     ///

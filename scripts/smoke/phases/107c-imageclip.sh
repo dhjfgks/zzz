@@ -171,13 +171,13 @@ rows = [
         "version": "0.1.0",
     }),
     event("2026-07-23T10:00:01.000Z", "message", {
-        "role": "user", "text": "look at tall.png", "timestamp": "10:00 AM",
+        "role": "user", "text": "show tall.png", "timestamp": "10:00 AM",
     }),
     event("2026-07-23T10:00:02.000Z", "tool", {
-        "name": "Read",
+        "name": "ShowImage",
         "args": "%s/tall.png" % pic_dir,
         "ok": True,
-        "output": "Read image (PNG, 100x600, 9 KB)",
+        "output": "Shown image (PNG, 100x600, 9 KB)",
         "timestamp": "10:00 AM",
         "shell": False,
         "truncated": False,
@@ -200,7 +200,7 @@ sleep 1.2
 keys "$S107C" Enter
 
 loaded=0
-if wait_for 6 "$S107C" -S -60 -- -F "Read image (PNG, 100x600"; then
+if wait_for 6 "$S107C" -S -- -F "Shown image (PNG, 100x600"; then
 	loaded=1
 fi
 sleep 0.6
@@ -211,22 +211,19 @@ sleep 0.6
 picture_rows() {
 	pane "$1" "${@:2}" | grep -v '[A-Za-z0-9%]' | grep -cve '^[[:space:]]*$'
 }
-inline_rows="$(picture_rows "$S107C" -S -60)"
-
+# 全屏的对话窗口只显示画面的一段（图高 20 行，窗口更矮），所以“整段可见”
+# 不再是前提；真正的断言在 Ctrl+O：底部锚定的 pager 也要画出窗口内的那一段。
 keys "$S107C" C-o
 sleep 1.5
 pager_rows="$(picture_rows "$S107C")"
 
-note "tall picture — inline_rows=$inline_rows pager_rows=$pager_rows"
+note "tall picture — pager_rows=$pager_rows"
 pane "$S107C" | tail -4
 tmux kill-session -t "$S107C" 2>/dev/null
 rm -rf "$PIC_DIR" "$SEED_DIR"
 
 if [ "$loaded" != 1 ]; then
 	fail "precondition — the seeded tall-image session never loaded"
-fi
-if [ "$inline_rows" -lt 15 ]; then
-	fail "precondition — the fixture is not taller than the pager (inline drew only $inline_rows rows)"
 fi
 if [ "$pager_rows" -lt 8 ]; then
 	fail "the bottom-pinned Ctrl+O pager drew $pager_rows rows of a picture whose head is above the window; a cut block must still draw its visible part"

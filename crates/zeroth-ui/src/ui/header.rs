@@ -148,9 +148,10 @@ pub fn update_notice_lines(
 
 /// A startup notice as a compact, themed card under the banner: `heading`
 /// in the frame's top rule, `body` — inline markdown, paragraphs split on
-/// newlines — inside it. Labels are bold and commands use the banner's
-/// accent. Prose and commands wrap without truncation; tiny panes drop the
-/// frame instead of spending their remaining columns on decoration. Like
+/// newlines — inside it. Labels and commands are bold body ink (inline code
+/// carries weight, not the live accent). Prose and commands wrap without
+/// truncation; tiny panes drop the frame instead of spending their remaining
+/// columns on decoration. Like
 /// other startup notices, this is scrollback chrome and never enters
 /// history. One builder for every such card.
 #[must_use]
@@ -240,8 +241,7 @@ pub fn notice_card_lines(heading: &str, body: &str, width: u16) -> Vec<Line<'sta
 /// Pure chrome — the boundary commits it once at launch and restores it atop
 /// every purge rebuild via [`banner_tail`]; it never enters `history`, and
 /// the Ctrl+O transcript shows it as chrome too ([`transcript_lines`]).
-/// Returns no trailing spacer (the caller adds one, the
-/// `insert_before(msg); insert_before(blank)` pattern).
+/// Returns no trailing spacer (the caller adds one).
 #[must_use]
 pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     header_lines_art(app, width)

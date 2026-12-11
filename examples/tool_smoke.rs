@@ -229,6 +229,7 @@ fn main() {
         // 多轮的对话就钉在同一份热缓存上（docs/providers/prompt-caching.md）。
         cache_key: Some(format!("tool-smoke-{}", std::process::id())),
         service_tier: None,
+        wire_api: None,
     };
     let cfg = providers
         .model_config(&selection)

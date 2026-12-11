@@ -5,8 +5,8 @@ smoke 相位引用这一页（`docs/ui/toast.md`）。
 
 ## 与 commit 的分工
 
-提交（`commit_system_notice`）用于该**留下**的通知：记进历史（Role::System，resize 时重画）、
-写进 scrollback，排在它所打断的文本之后（`docs/ui/notices.md`）。
+提交（`commit_system_notice`）用于该**留下**的通知：记进历史（Role::System，整帧重画时仍在），
+排在它所打断的文本之后（`docs/ui/notices.md`）。
 
 toast 是反面：框体**上方一行、自清、从不进历史**的确认与软拒绝——用户该看见，但不该留下。
 典型例子：回合中途运行 `/resume`、`/compact` 时的软拒绝；`/copy` 没有内容时的回答；命令注册

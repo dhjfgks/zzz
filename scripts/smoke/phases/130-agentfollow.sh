@@ -46,10 +46,10 @@ keys "$SESSION" C-d
 # 上下文视图关上、输入框回来，才往下走：视图还开着时 Down 只是滚它，
 # 花名册根本不会被选中（负载高时尤其如此）。
 wait_for 15 "$SESSION" -E '^❯' || fail "the context view did not close"
-# ↓ 到花名册，↓ 到 agent，Enter：进入它自己的会话。
+# ↓ 聚焦会话条，→ 到 agent 的标签，Enter：进入它自己的会话。
 keys "$SESSION" Down
 sleep 0.2
-keys "$SESSION" Down
+keys "$SESSION" Right
 sleep 0.2
 keys "$SESSION" Enter
 VIEW="$(wait_pane 30 "$SESSION" -F "Read CHANGELOG.md")" ||
@@ -88,14 +88,16 @@ tmux kill-session -t "$SESSION" 2>/dev/null
 
 note "the agent tools — launch, wait, follow-up, wait, list; observed settles; the session view"
 expect_has "$CONTEXT" -E "launched as a[0-9a-z]{8}" "the launch result the model read never named the agent's id"
-expect_has "$FULL_TRANSCRIPT" -F "● AgentOutput(Read the release notes)" "the agentoutput cell is missing or not named by the agent's task"
+# 全屏整帧里工具单元格是 rail 卡片（`├─ ✓ AgentOutput(…)`），不再有 `● `
+# 前缀；只匹配单元格正文，保留“缺了/没按任务命名”的原意。
+expect_has "$FULL_TRANSCRIPT" -F "AgentOutput(Read the release notes)" "the agentoutput cell is missing or not named by the agent's task"
 expect_has "$FULL_TRANSCRIPT" -E "Done \(agent a[0-9a-z]{8} · Read the release notes · [0-9]+s · 1 tool use\)" "the first wait did not report the settled agent's frame"
 expect_has "$FULL_TRANSCRIPT" -F "Bash(head -12 CHANGELOG.md)" "the report did not summarize the agent's call"
 expect_has "$FULL_TRANSCRIPT" -F "Agent: I'll read the top of the changelog first." "the report did not say what the agent said before its call"
-expect_has "$FULL_TRANSCRIPT" -F "● AgentSend(Read the release notes ← And what did it add for questions nobody answers?)" "the agentsend cell is missing or not named by the agent's task"
+expect_has "$FULL_TRANSCRIPT" -F "AgentSend(Read the release notes ← And what did it add for questions nobody answers?)" "the agentsend cell is missing or not named by the agent's task"
 expect_has "$FULL_TRANSCRIPT" -F "resumed with your message" "agentsend did not resume the finished agent"
 expect_has "$CONTEXT" -F "— message received —" "the second report did not mark where the follow-up arrived"
-expect_has "$FULL_TRANSCRIPT" -F "● AgentList" "the agentlist cell is missing"
+expect_has "$FULL_TRANSCRIPT" -F "AgentList" "the agentlist cell is missing"
 expect_has "$FULL_TRANSCRIPT" -F "1 agent:" "agentlist did not list the agent"
 expect_lacks "$FULL_TRANSCRIPT" -F 'Agent "Read the release notes" finished' "an answer a wait already reported came back again as a notice"
 expect_has "$VIEW" -F "❯ And what did it add for questions nobody answers?" "the agent's session view does not show the lead's follow-up as a bubble"

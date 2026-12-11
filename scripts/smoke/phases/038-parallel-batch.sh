@@ -46,7 +46,7 @@ tail_footer="$(grep -aoE '\+[0-9]+ lines \([0-9]+s · wait 2m\)' "$raw_file" | h
 tmux pipe-pane -t "$batch_sess" # stop recording
 dump "the running cell's tail footer, off the pane's raw byte stream" "$tail_footer"
 echo "==== Phase 39: the pane at the end of the batch ===="
-tmux capture-pane -t "$batch_sess" -p -S -60
+pane "$batch_sess" -S
 rm -f "$raw_file"
 tmux kill-session -t "$batch_sess" 2>/dev/null
 

@@ -143,11 +143,11 @@ waiting_pane="$(wait_pane 20 "$earlier_sess" -S -200 -- -F 'AgentOutput')" ||
 dump "the lead waits on its agent" "$waiting_pane"
 
 # ---- the user messages the agent while it writes its last reply ------------
-# The roster opens on `● main`; one ↓ steps onto the agent, Enter opens its
+# The bar opens on `● main`; → steps onto the agent tab, Enter opens its
 # session view (Phase 96's walk).
 keys "$earlier_sess" Down
 sleep 0.15
-keys "$earlier_sess" Down
+keys "$earlier_sess" Right
 sleep 0.15
 keys "$earlier_sess" Enter
 wait_for 10 "$earlier_sess" -E '^❯ Write the frontend\.' ||

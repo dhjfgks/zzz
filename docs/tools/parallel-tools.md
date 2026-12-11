@@ -7,10 +7,10 @@
 
 ## 界面形状
 
-一批到达时，先 `flush_segment` 把前面的助手正文收进 scrollback，让单元格落在它
+一批到达时，先 `flush_segment` 把前面的助手正文收进历史，让单元格落在它
 后面，然后把批次作为 `Waiting` 登记进 live 区：所有调用一起出现，排队中的显示
-`⎿ Waiting…`。不提交任何东西——批次保持 live。每个 `ToolStart` 再把队首条目从
-`Waiting` 转成 `Running`（`src/tui/stream.rs`）。
+`⎿ Waiting…`。批次在历史里保持 live，整帧绘制时与流式区域一起呈现。每个
+`ToolStart` 再把队首条目从 `Waiting` 转成 `Running`（`src/tui/stream.rs`）。
 
 `Ctrl+O` 的全屏工具视图里，每个工具显示**完整**输出（内联折叠的 peek 只留最后
 几行，`docs/ui/tool-view-performance.md`）。

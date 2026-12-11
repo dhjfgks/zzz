@@ -187,7 +187,7 @@ with open(out_path, "w", encoding="utf-8") as sink:
         time.sleep(0.015)
 PY
 
-settled="$(wait_settled 30 "$spin_sess" -S -80 -- -F "Done.")" || fail "the turn never settled"
+settled="$(wait_settled 30 "$spin_sess" -S -- -F "Done.")" || fail "the turn never settled"
 dump "the settled turn" "$settled"
 
 # sample_count CALL STATE — samples recorded in STATE for CALL's newest cell.
@@ -212,4 +212,5 @@ for call in Bash BashWait; do
 	[ "$spins" -ge 5 ] || fail "the $call cell never showed the spinner turning"
 	expect_eq "$(relapses "$call")" "0" "the $call cell fell back to Running… after showing the spinner"
 done
-expect_has "$settled" -F "● BashWait(python3" "the wait's cell is missing"
+# 全屏里工具卡是 rail 形（`├─ ✓ BashWait(...)`），没有 inline 的 `● ` 前缀。
+expect_has "$settled" -F "BashWait(python3" "the wait's cell is missing"

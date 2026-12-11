@@ -15,12 +15,11 @@
 
 ## Phase 2：一个 screen 缝
 
-`Screen` 是"会话唯一的屏幕"：它持有 viewport，并命名当前用的那套契约
-（`src/tui/screen.rs`）。从前 `Session` 直接点名 `InlineViewport`、在每个调用点问
-`fullscreen()`；现在调用方只请求"画一个区域"或"画一帧"，由 screen 决定对应
-viewport 的哪个入口。commits、光标查询、覆盖层这些方法仍归 viewport。
-注意：程序实际只有全屏一种界面（AGENTS.md §0.2），这条缝是把模式收敛到一个
-命名点，不是开第二种布局。
+`Screen` 是"会话唯一的屏幕"：它借用终端并只暴露整帧绘制（`src/tui/screen.rs`）。
+从前 `Session` 直接点名 `InlineViewport`、在每个调用点时同时维护 inline/full
+两套入口；inline 删除后，screen 只剩 `draw_frame`（全屏帧）与 `Deref` 提供的
+滚动查询、尺寸与 restore。程序只有全屏一种界面（AGENTS.md §0.2），`-p` 用同一
+结构的 `Screen::headless`。
 
 ## Phase 3：会话运行时独立
 

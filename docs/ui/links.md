@@ -16,11 +16,11 @@
 
 ## 唯一收口点
 
-`send_cells` 是**每个写单元格路径都要经过**的地方：scrollback 提交 + reflow（`emit_lines`）、
-live-region 绘制（paint_all / diff）、alt-screen overlay（`draw_overlay`）。因此链接在其单元格
-被绘制的**任何地方**保持可点击，且 id 载体在终端可能把它显示为真实下划线颜色之前**总是**
-被剥离（`visible_cells` 规则）——漏掉一条路径，这个 bug 就只在该视图里存活。未标记的连续段
-原样通过。
+`emit_cells` 是**每个写单元格路径都要经过**的地方：整帧绘制与覆盖层
+（`draw_full_with_tail` / `draw_overlay`）。因此链接在其单元格被绘制的**任何地方**
+保持可点击，且 id 载体在终端可能把它显示为真实下划线颜色之前**总是**被剥离
+（`visible_cells` 规则）——漏掉一条路径，这个 bug 就只在该视图里存活。未标记的
+连续段原样通过。
 
 开关 `ZEROTH_HYPERLINKS`（`init` 时读，默认开）控制是否写 OSC 8 转义；关闭时仍剥离载体。
 

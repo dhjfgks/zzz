@@ -1,48 +1,36 @@
-//! Shells running in the background: their events, and the rules for when
-//! their notices may surface (`docs/tools/background.md`).
+//! 后台运行中的 shell：它们的事件，以及通知何时可以浮出的规则
+//! （docs/tools/background.md）。
 //!
-//! A `bash` invocation that outlives its `wait` — a `wait: 0` spawn, or a
-//! Ctrl+B hand-off — keeps running after the turn that started it. It has a
-//! dedicated channel that is never swapped (the reply channel is), so an
-//! interrupt leaves the shell alive, and `/clear` is what explicitly kills
-//! it.
+//! 活得比自己的 `wait` 更久的 `bash` 调用——`wait: 0` 启动，或 Ctrl+B 移交——
+//! 在启动它的回合结束后继续运行。它有专用通道，永不被换掉（回复通道会被
+//! 换），所以中断不会杀死 shell，只有 `/clear` 会显式杀掉它。
 //!
-//! One completion must reach two places, and that is the reason
-//! [`Session::on_bg_event`] exists:
+//! 一次完成必须到达两个地方，这就是 [`Session::on_bg_event`] 存在的原因：
 //!
-//! - **The model, right away.** As soon as the process exits, the note is
-//!   placed on the registry's notice board. An agent mid-flight therefore
-//!   sees it before its next round: a shell it has just `kill`ed is known
-//!   within the same turn. If a *subagent* launched the shell, the note goes
-//!   to that agent first via the registry's pending-input seam.
-//! - **The conversation, at the point the model read it.** The cell
-//!   `● Background command "…" completed` waits until the in-flight agent
-//!   reports taking the note ([`Session::settle_delivered_notice`], driven
-//!   by `StreamEvent::NoticeDelivered`). That report comes at the round
-//!   boundary from which the request went out — just after the previous
-//!   round's tool results, with the streaming buffer empty (invariants 2/3).
-//!   Notes nobody read settle at turn end
-//!   ([`Session::settle_bg_completions`]) and travel with the next turn's
-//!   context. Settling at the first tool boundary instead placed a note that
-//!   arrived mid-generation *before* the call being written; the transcript
-//!   then claimed the model had read it and continued regardless.
+//! - **模型，立刻。** 进程一退出，注记就放上 registry 的注记牌板。运行中的
+//!   agent 因此在下一轮之前看到它：刚被 `kill` 的 shell 在同一回合内就会
+//!   被知晓。如果 shell 是*子 agent* 启动的，注记先经 registry 的待输入接缝
+//!   交给那个 agent。
+//! - **会话，在模型读到它的位置。** `● Background command "…" completed`
+//!   单元格等到 in-flight agent 报告已取走注记
+//!   （[`Session::settle_delivered_notice`]，由
+//!   `StreamEvent::NoticeDelivered` 驱动）。报告在那次请求发出的轮次边界
+//!   到达——就在上一轮工具结果之后，流式缓冲为空。没人读过的注记在回合结束
+//!   落定（[`Session::settle_bg_completions`]），随下一回合的上下文继续。
+//!   在第一个工具边界落定会把生成中途到达的注记放到正在写的调用*之前*，
+//!   转录随后声称模型读过它并照旧继续。
 //!
-//! When nothing is in flight, an unread completion from a model-launched
-//! shell starts the automatic follow-up turn, letting the model report the
-//! outcome.
+//! 没有 in-flight 回合时，模型启动的 shell 的未读完成会触发自动后续回合，
+//! 让模型报告结果。
 //!
-//! A session that stops to **ask for input** with no one watching reaches
-//! both audiences the same way (`docs/tools/bash-tools.md`): the amber
-//! `● … is waiting for input` cell plus a note naming the session, while the
-//! shell itself keeps running.
+//! 无人看守时停下来**请求输入**的会话以同样方式到达两个受众
+//! （docs/tools/bash-tools.md）：琥珀色 `● … is waiting for input` 单元格加上
+//! 点名该会话的注记，而 shell 本身继续运行。
 
 use std::time::Instant;
 
-use ratatui::text::Line;
-
 use zeroth::app::{AgentNotice, BgCompletion};
 use zeroth::background::BgEvent;
-use zeroth::ui;
 
 use super::Session;
 
@@ -193,12 +181,11 @@ impl Session<'_> {
         }
     }
 
-    /// Settle the notice board note `seq` that the in-flight agent just read
-    /// (`StreamEvent::NoticeDelivered`). The held cell is recorded and
-    /// committed **here**, at the round boundary of the request that read
-    /// it, so history, scrollback and later context carry it exactly where
-    /// the wire did (`docs/tools/background.md`). Without a held cell (already
-    /// settled) nothing changes.
+    /// 落定 in-flight agent 刚刚读到的牌板注记 `seq`
+    /// （`StreamEvent::NoticeDelivered`）。被暂存的单元格在**这里**记录，位置
+    /// 就是读到它的那次请求的轮次边界，历史与后续上下文因此和线上一致
+    /// （docs/tools/background.md）。没有被暂存的单元格（已经落定）时不改变
+    /// 任何东西。
     pub(crate) fn settle_delivered_notice(&mut self, seq: u64) {
         if let Some(completion) = self.conversation.app.take_delivered_bg_completion(seq) {
             self.settle_bg_completion(&completion);
@@ -207,12 +194,10 @@ impl Session<'_> {
         }
     }
 
-    /// Settle every still-held notice — the ones no agent read — recording
-    /// and committing each in arrival order: shells first, then agents. Runs
-    /// at each turn end (`StreamDone` above the summary, a backend error,
-    /// both Esc outcomes) and on an idle arrival; the next turn's context
-    /// carries them onward. A note a report took back before any model read
-    /// it owes no cell (docs/agents/agent-tools.md *One notice per answer*).
+    /// 落定每个仍暂存的通知——没有任何 agent 读过的那些——按到达顺序记录：
+    /// 先 shell，后 agent。在每个回合结束运行（`StreamDone` 在回执之上、后端
+    /// 错误、两种 Esc 结果）和空闲到达时；下一回合的上下文会带着它们继续
+    /// （docs/agents/agent-tools.md *One notice per answer*）。
     pub(crate) fn settle_bg_completions(&mut self) {
         for held in self.conversation.app.take_pending_bg_completions() {
             if !self.conversation.retracted(held.seq) {
@@ -235,46 +220,19 @@ impl Session<'_> {
         }
     }
 
-    /// Record and commit one shell's notice cell. Commits are view-gated
-    /// (invariant 4: history always records, and an overlay return repaints
-    /// from it).
+    /// 记录一条 shell 的完成通知单元格。历史总是记录；显示由整帧从历史
+    /// 重绘（不变式 4）。
     fn settle_bg_completion(&mut self, completion: &BgCompletion) {
-        let committing = self.commits_allowed();
-        self.close_tool_group(committing, self.screen.screen().width);
-        let notice = self.conversation.app.record_background_notice(completion);
-        if committing {
-            let lines = ui::background_notice_lines(&notice, self.screen.screen().width);
-            // A completion may settle just after a turn whose strip has
-            // collapsed; reseat the viewport like every post-stream commit
-            // so the notice takes the strip's rows in place (invariant 3).
-            // Mid-turn this re-asserts the current strip-aware height (a
-            // no-op sync; `paint_live` re-syncs before any pending flush).
-            self.commit_notice_lines(lines);
-        }
+        self.close_tool_group();
+        let _ = self.conversation.app.record_background_notice(completion);
     }
 
-    /// Record and commit one background agent's notice cell, updating its
-    /// group entry first so Ctrl+O shows the final response
-    /// (docs/agents/agent-tool.md).
+    /// 记录一条后台 agent 的完成通知单元格，先更新它的组条目，让 Ctrl+O
+    /// 显示最终回复（docs/agents/agent-tool.md）。
     fn settle_agent_notice(&mut self, notice: &AgentNotice) {
-        let committing = self.commits_allowed();
-        self.close_tool_group(committing, self.screen.screen().width);
+        self.close_tool_group();
         self.conversation.app.settle_agent_completion(notice);
         self.conversation.app.record_agent_notice(notice);
-        if committing {
-            let lines = ui::agent_notice_lines(notice, self.screen.screen().width);
-            self.commit_notice_lines(lines);
-        }
-    }
-
-    /// Put a settled notice into scrollback above a blank spacer, after
-    /// re-syncing the live viewport height (the post-stream commit ritual
-    /// shared by both notice kinds).
-    fn commit_notice_lines(&mut self, lines: Vec<Line<'static>>) {
-        let height = self.live_region_height();
-        self.screen.set_view_height(height);
-        self.screen.insert_before(lines);
-        self.screen.insert_before(vec![Line::default()]);
     }
 }
 

@@ -446,14 +446,17 @@ fn an_agent_notice_is_also_selected_by_board_number() {
 #[test]
 fn down_only_reaches_the_manager_while_shells_run() {
     let mut app = blank();
-    // 没有 shell 时 ↓ 保持原有含义（这里只是移动光标）。
+    // 没有 shell 和标签时 ↓ 先聚焦只有 `● main` 的会话条；Esc 交回输入框。
     app.on_key(key(KeyCode::Down));
+    assert_eq!(app.session_bar_focused(), Some(0));
+    app.on_key(key(KeyCode::Esc));
     assert!(!app.background_focused());
     assert!(app.panels.background_view.is_none());
 
     app.bg_started("bash_1", "ping x.com", None, true, None);
-    // 第一次 ↓ 点亮页脚，Enter 才打开条带。
+    // 有 shell 时第一次 ↓ 点亮页脚，Enter 才打开条带。
     app.on_key(key(KeyCode::Down));
+    assert!(app.background_focused(), "有 shell 时 ↓ 先点亮计数");
     app.on_key(key(KeyCode::Enter));
     assert_eq!(
         app.panels.background_view,
@@ -725,38 +728,40 @@ fn the_band_consumes_every_key_while_open() {
 }
 
 #[test]
-fn down_walks_from_the_shell_light_into_the_agent_roster() {
+fn down_walks_from_the_composer_into_the_session_bar() {
     let mut app = blank();
     app.bg_started("b1", "sleep 99", None, true, None);
     app.begin_stream();
     app.start_agent_group(false, &agent_specs(false));
     assert_eq!(app.on_key(key(KeyCode::Down)), Action::None);
-    assert!(app.background_focused(), "shells come first");
-    assert_eq!(app.on_key(key(KeyCode::Down)), Action::None);
-    assert!(!app.background_focused());
-    assert_eq!(app.agent_selection(), Some(0), "then the roster's main row");
-    assert_eq!(app.on_key(key(KeyCode::Down)), Action::None);
-    assert_eq!(app.agent_selection(), Some(1));
-    // x 停掉选中的智能体。
+    assert!(!app.background_focused(), "有标签时 shell 计数让位给会话条");
     assert_eq!(
-        app.on_key(key(KeyCode::Char('x'))),
-        Action::StopAgent("a1".to_string())
+        app.session_bar_focused(),
+        Some(0),
+        "the bar focuses main first"
     );
-    // Esc 取消选择。
+    // ←/→ 走会话标签，Enter 进入。
+    assert_eq!(app.on_key(key(KeyCode::Right)), Action::None);
+    assert_eq!(app.session_bar_focused(), Some(1));
+    assert_eq!(
+        app.on_key(key(KeyCode::Enter)),
+        Action::ViewAgent("a1".to_string())
+    );
+    // Esc 交回输入框。
     assert_eq!(app.on_key(key(KeyCode::Esc)), Action::None);
-    assert_eq!(app.agent_selection(), None);
+    assert_eq!(app.session_bar_focused(), None);
 }
 
 #[test]
-fn without_shells_down_enters_the_roster_directly() {
-    let mut app = blank();
-    app.begin_stream();
-    app.start_agent_group(false, &agent_specs(false));
+fn down_stays_on_the_shell_light_when_no_tab_can_be_focused() {
+    let mut app = app_with_shells(&["sleep 99"]);
+    app.on_key(key(KeyCode::Down));
+    assert!(app.background_focused(), "shells come first");
+    // 没有 agent 标签时条上只有 `● main · 1 shell`，再按 ↓ 仍停在这个指示上：
+    // 只有一个可操作项，让给一个无处可切的条只会吞掉按键。
     assert_eq!(app.on_key(key(KeyCode::Down)), Action::None);
-    assert_eq!(app.agent_selection(), Some(0));
-    // 在主行按 ↑ 取消选择。
-    assert_eq!(app.on_key(key(KeyCode::Up)), Action::None);
-    assert_eq!(app.agent_selection(), None);
+    assert!(app.background_focused());
+    assert_eq!(app.session_bar_focused(), None);
 }
 
 #[test]

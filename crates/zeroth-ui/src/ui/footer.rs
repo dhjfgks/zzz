@@ -429,11 +429,6 @@ pub fn footer_rows(app: &App, _band_rows: u16) -> u16 {
     if app.composer.backtrack.primed {
         return 1;
     }
-    // The roster selection's hint line likewise (its gate requires an empty
-    // composer with no palette/picker open; see docs/agents/agent-tool.md).
-    if app.agent_selection().is_some() {
-        return 1;
-    }
     u16::from(app.host.session.is_some()) * footer_height(app)
 }
 

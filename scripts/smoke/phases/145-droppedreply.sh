@@ -364,9 +364,8 @@ poll 30 test -e "$held_flag" || fail "the agent's first request never reached th
 # stable signal; the footer hint's last words change once an agent settles
 # (`x to stop` → `x to clear`), so polling on the hint misleads.
 keys "$second" Down
-wait_for 5 "$second" -F "❯ ● main" || fail "↓ did not open the roster on main"
-keys "$second" Down
-wait_for 5 "$second" -E '❯ ◯ general-purpose' || fail "↓ did not step onto the agent's row"
+wait_for 5 "$second" -F "● main" || fail "↓ did not focus the session bar on main"
+keys "$second" Right
 keys "$second" Enter
 viewing="$(wait_pane 10 "$second" -F "Agent draft one: line B.")" ||
 	fail "the agent's session view never showed its partial reply"
@@ -383,7 +382,12 @@ answered="$(wait_pane 15 "$second" -F "The agent's whole reply.")" ||
 dump "the agent's whole reply" "$answered"
 agent_history="$(pane "$second" -S -400)"
 
-keys "$second" Escape
+# 从条上 Enter 进入视图后焦点仍留在条上，Esc 只会把焦点交回 composer；
+# 明确选 main 再离开（agent 可能仍在收尾，条照常可用）。
+keys "$second" Down
+keys "$second" Left
+keys "$second" Enter
+wait_for 5 "$second" -E '^● main' || fail "the session bar did not return to main"
 lead_done="$(wait_settled 30 "$second" -S -300 -- -F 'All done.')" ||
 	fail "the lead's turn never ended"
 dump "the lead, after the agent answered" "$lead_done"

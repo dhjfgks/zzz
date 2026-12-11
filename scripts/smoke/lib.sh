@@ -372,7 +372,7 @@ smoke_begin() {
 	# (docs/ui/full-screen.md, *Default decision*). Pinning it keeps one
 	# launch string for the whole suite and prints nothing under `-p`, which
 	# has no viewport.
-	CFG_ENV="ZEROTH_CONFIG_DIR=$SMOKE_CFG ZEROTH_SESSIONS_DIR=$SMOKE_SESSIONS ZEROTH_CHECKPOINTS=0 ZEROTH_SKILLS_DIR=$SMOKE_SKILLS ZEROTH_AGENTS_DIR=$SMOKE_AGENTS ZEROTH_PROJECT_CONFIG=0 ZEROTH_UPDATE_CHECK=0 ZEROTH_TIPS=0 ZEROTH_PERMISSION_MODE=manual ZEROTH_TUI=inline ZEROTH_VERBOSE=1"
+	CFG_ENV="ZEROTH_CONFIG_DIR=$SMOKE_CFG ZEROTH_SESSIONS_DIR=$SMOKE_SESSIONS ZEROTH_CHECKPOINTS=0 ZEROTH_SKILLS_DIR=$SMOKE_SKILLS ZEROTH_AGENTS_DIR=$SMOKE_AGENTS ZEROTH_PROJECT_CONFIG=0 ZEROTH_UPDATE_CHECK=0 ZEROTH_TIPS=0 ZEROTH_PERMISSION_MODE=manual ZEROTH_VERBOSE=1"
 	# Persistence seeds input history from a file at startup; /dev/null gives
 	# each launch an EMPTY history, so the ↑/↓ and Ctrl+R checks are not
 	# affected by anything submitted earlier.
@@ -590,12 +590,183 @@ submit() {
 	sleep "$SMOKE_TYPE_SETTLE"
 	tmux send-keys -t "$1" Enter
 }
-# pane SESSION [capture-pane options] — the pane's text. `-S -N` reaches N
-# rows of scrollback; `-e` keeps the SGR escapes.
+# pane SESSION [capture-pane options] — the pane's text. `-e` keeps the SGR
+# escapes; `-S`（可选任意 `-N`）返回应用自己整段会话历史（见 `full_history`），
+# 不是 tmux 的 scrollback。
+#
+# 全屏模式跑在 alternate screen 上，终端自己没有 scrollback；`-S` 改为读
+# **应用自己的滚动窗口**：从尾部向上翻最近若干页、再去掉相邻页的重叠，最后
+# 回到底部跟随。这样相位仍能断言已经滚出当前屏的内容，而不依赖 tmux 的历史。
 pane() {
 	local sess="$1"
 	shift
-	tmux capture-pane -t "$sess" -p "$@"
+	if [ "${SMOKE_CAPTURE_FULL:-1}" = 1 ] && [[ " $* " == *" -S "* ]]; then
+		full_history "$sess"
+	else
+		tmux capture-pane -t "$sess" -p "$@"
+	fi
+}
+
+# full_history SESSION [MAX_PAGES] — 应用最近的会话窗口（从尾部逐页向上读，
+# 最多 MAX_PAGES 页），读完后把视图恢复为跟随尾部。每页先切掉规则线以下的
+# composer/footer，再把相邻页的重叠行去掉，因此 `-S` 的调用看到的是一份不
+# 重复的历史。
+full_history() {
+	local sess="$1" max="${2:-24}" page prev="" i acc="" cut stale=0 new
+	local -a pages=()
+	# 流式中的页面每 0.1 s 都在变；翻页既读不到稳定历史，也会和尾部锚定
+	# 打架。此时只返回当前屏，等回合结束再读历史。
+	page="$(tmux capture-pane -t "$sess" -p)"
+	# 运行中的实时区域：状态行（窄终端会截断成 `● Working… (12s · ↓ 90 tokens ·
+	# esc …)`）、思考头 `● Thinking… · N toks`，或 `!` shell 的
+	# `⎿ Running… (3s)`。任一出现都说明回合还在进行，翻页会和尾部锚定打架。
+	if printf '%s\n' "$page" | grep -qE '^● [A-Z][a-z]+… \(|Thinking…|Running… \('; then
+		printf '%s\n' "$page"
+		return
+	fi
+	# 从**尾部**往上翻：`-S` 的调用几乎都是读最近的历史（最后一个回合、
+	# 单元格、回执），从顶部向下翻要把整段会话翻完才能看到它们，在几十万行
+	# 的 `!output` 上会把一次轮询拖成几分钟。翻到页数上限就停，最近的内容
+	# 一定在。
+	# C-End 是异步的：空闲会话在自动锚点（长答复首行）上，0.1 s 内不一定
+	# 已经回尾；这时从锚点向上翻只会收集更旧的内容，最新的回执永远读不到。
+	tmux send-keys -t "$sess" C-End
+	sleep 0.6
+	page="$(history_page "$sess")"
+	pages=("$page")
+	for ((i = 0; i < max; i++)); do
+		prev="$page"
+		tmux send-keys -t "$sess" PageUp
+		sleep 0.1
+		page="$(history_page "$sess")"
+		[ "$page" = "$prev" ] && break
+		# 小终端里 PageUp 一次只挪一行，中间的页可能整页为空（窗口停在段间
+		# 空白），空页不算重复，继续翻。
+		if [ -z "$page" ]; then
+			continue
+		fi
+		pages=("$page" "${pages[@]}")
+	done
+	tmux send-keys -t "$sess" C-End
+	sleep 0.15
+	# 自顶向下拼接：每个较旧的页放在当前内容之前，去掉相邻页的重叠。
+	for page in "${pages[@]}"; do
+		if [ -z "$acc" ]; then
+			acc="$page"
+			continue
+		fi
+		# 全屏滚动时窗口顶部钉着当前提问的摘要行：它每页都重复，且会让
+		# overlap_lines 以它为前缀而失配。它已经出现在 acc 里（最近一条
+		# `❯ ` 行），比对前去掉。
+		first_line="$(printf '%s\n' "$page" | head -1)"
+		case "$first_line" in
+		'❯ '*)
+			last_prompt="$(printf '%s\n' "$acc" | grep '^❯ ' | tail -1)"
+			if [ -n "$last_prompt" ] && [ "$first_line" = "$last_prompt" ]; then
+				page="$(printf '%s\n' "$page" | tail -n +2)"
+			fi
+			;;
+		esac
+		new="$(comm -13 <(sort -u <<<"$acc") <(sort -u <<<"$page"))"
+		if [ -z "$new" ]; then
+			stale=$((stale + 1))
+			[ "$stale" -ge 2 ] && break
+		else
+			stale=0
+		fi
+		cut="$(overlap_lines "$acc" "$page")"
+		precut=0
+		if [ "$cut" -eq 0 ]; then
+			# 上一页的末尾可能是被窗口底边裁出的半行（表格行只画到一半）：
+			# 它使后缀对不上，整页被当成新内容。去掉这行再试。
+			acc_trimmed="$(printf '%s\n' "$acc" | sed '$d')"
+			trim_cut="$(overlap_lines "$acc_trimmed" "$page")"
+			if [ "$trim_cut" -gt 0 ]; then
+				acc="$acc_trimmed"
+				cut="$trim_cut"
+			fi
+		fi
+		if [ "$cut" -eq 0 ] && [ "$(printf '%s\n' "$page" | wc -l)" -gt 1 ]; then
+			# 页首常是窗口钉住的摘要行（或一页被窗口顶部裁出的半行）：它
+			# 让整页前缀对不上 acc 的尾部，overlap 归零、整页重复。去掉页首
+			# 再试一次；页首若已出现在 acc 里就一起丢掉。
+			page_first="$(printf '%s\n' "$page" | head -1)"
+			page_rest="$(printf '%s\n' "$page" | tail -n +2)"
+			cut="$(overlap_lines "$acc" "$page_rest")"
+			if [ "$cut" -gt 0 ]; then
+				if printf '%s\n' "$acc" | grep -qxF -- "$page_first"; then
+					page="$(printf '%s\n' "$page_rest" | awk -v cut="$cut" 'NR > cut')"
+				else
+					page="$(printf '%s\n%s' "$page_first" "$(printf '%s\n' "$page_rest" | awk -v cut="$cut" 'NR > cut')")"
+				fi
+				precut=1
+			fi
+		fi
+		if [ "$precut" -eq 0 ]; then
+			page="$(printf '%s\n' "$page" | awk -v cut="$cut" 'NR > cut')"
+		fi
+		acc="$(printf '%s\n%s' "$acc" "$page")"
+	done
+	printf '%s\n' "$acc"
+}
+
+# history_page SESSION — 当前屏的会话部分：框线（live region 的顶边）以上。
+# 去掉全屏的滚动条 `▐`、滚动提示和行尾空白，相邻页的重叠比较才不会被这些
+# 每页不同的 UI 标记打断。提示是右对齐的，可能和内容同处一行（4 行终端里
+# 甚至只和 banner 同行），所以只剪掉提示本身，不能整行丢弃。单元格内部
+# 的空行是内容（空源码行、单元格之间的分隔），必须保留；只丢掉页首页尾的
+# 空白行，否则按行断言会把两个单元格连成一片。
+#
+# 实时区域（状态行、思考中、排队消息）在 composer 顶边**之上**，会被裁进
+# “历史”。状态行每帧都在推进计时与 token，留着它每一页的尾部都不一样，
+# overlap_lines 于是每页都失配、整页重复。尾部这些运行中的行也要丢掉。
+history_page() {
+	local sess="$1" first second
+	# 翻页后立刻 capture 可能读到一帧正在写入的中间态（同一行的前半段），
+	# 那一行会以残缺文本进入拼接结果、破坏 overlap。取两次，稳定了再用。
+	first="$(tmux capture-pane -t "$sess" -p)"
+	sleep 0.04
+	second="$(tmux capture-pane -t "$sess" -p)"
+	if [ "$first" != "$second" ]; then
+		sleep 0.08
+		second="$(tmux capture-pane -t "$sess" -p)"
+	fi
+	printf '%s\n' "$second" |
+		sed 's/▐//g' |
+		awk '
+			/^─{20,}$/ { exit }
+			{
+				if (sub(/[[:space:]]*(↓|↑) (Jump to latest message|[0-9]+ new) · Ctrl\+(End|Home)[[:space:]]*$/, "")) hinted = 1
+				sub(/[[:space:]]+$/, "")
+				lines[++n] = $0
+			}
+			END {
+				# 状态行：`● Working… (12s · ↓ 90 tokens · esc …)` 一类。
+				while (n > 0 && lines[n] ~ /^● [A-Z][a-z]+… \(/) n--
+				while (n > 0 && lines[n] == "") n--
+				# 从尾部**向上**翻页时，提示所在的最后一行是这一页最新的内容，
+				# 且不在下一页（更旧的那页）里：丢掉它会留下一条缝，overlap
+				# 反而整页失配。保留它（提示文本已剥掉），只清尾部空白。
+				while (n > 0 && lines[n] == "") n--
+				start = 1
+				while (start <= n && lines[start] == "") start++
+				for (i = start; i <= n; i++) print lines[i]
+			}'
+}
+
+# overlap_lines OLD NEW — OLD 的尾部与 NEW 的头部最长重合多少行。
+overlap_lines() {
+	awk 'NR == FNR { old[++n] = $0; next } { new[++m] = $0 }
+	     END {
+	         k = 0
+	         for (i = 1; i <= n && i <= m; i++) {
+	             ok = 1
+	             for (j = 1; j <= i; j++)
+	                 if (old[n - i + j] != new[j]) { ok = 0; break }
+	             if (ok) k = i
+	         }
+	         print k
+	     }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
 
 # ---------------------------------------------------------------------------
@@ -654,7 +825,7 @@ pane_has() {
 	local sess="$1"
 	shift
 	smoke_split_args "$@"
-	tmux capture-pane -t "$sess" -p ${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"} | grep -q "${SMOKE_GREP[@]}"
+	pane "$sess" ${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"} | grep -q "${SMOKE_GREP[@]}"
 }
 # poll SECONDS COMMAND [ARGS…] — rerun COMMAND until it succeeds (0) or the
 # cap is reached (1).
@@ -670,12 +841,29 @@ poll() {
 	done
 	return 1
 }
+# capture_step ARGS… — polling cadence for a pane capture. `-S` reads the app's
+# whole window (C-End, PageUp pages, C-End again), tens of milliseconds per
+# page; polling that every 30 ms starves the phase, so history waits step at
+# 0.5 s while ordinary screen waits keep the fast cadence.
+capture_step() {
+	local arg
+	for arg in "$@"; do
+		[ "$arg" = "-S" ] && { printf '0.5\n'; return; }
+	done
+	printf '%s\n' "$SMOKE_POLL_INTERVAL"
+}
 # wait_for SECONDS SESSION [capture opts --] [grep opts] PATTERN — wait until
 # the pane matches. Returns 1 on timeout.
 wait_for() {
-	local secs="$1" sess="$2"
+	local secs="$1" sess="$2" ticks tick step
 	shift 2
-	poll "$secs" pane_has "$sess" "$@"
+	step="$(capture_step "$@")"
+	ticks="$(smoke_countdown "$secs" "$step")"
+	for ((tick = 0; tick < ticks; tick++)); do
+		pane_has "$sess" "$@" && return 0
+		sleep "$step"
+	done
+	return 1
 }
 # wait_pane SECONDS SESSION [capture opts --] [grep opts] PATTERN — like
 # wait_for, but prints the final capture (matched or not) so the phase can
@@ -684,36 +872,59 @@ wait_pane() {
 	# The most common step in a phase: quietly confirm the teardown trap is
 	# still installed (see the file header).
 	smoke_reassert_trap
-	local secs="$1" sess="$2" shot="" ticks tick
+	local secs="$1" sess="$2" shot="" ticks tick step
 	shift 2
 	smoke_split_args "$@"
-	ticks="$(smoke_ticks "$secs")"
+	step="$(capture_step "${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"}")"
+	ticks="$(smoke_countdown "$secs" "$step")"
 	for ((tick = 0; tick < ticks; tick++)); do
-		shot="$(tmux capture-pane -t "$sess" -p ${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"})"
+		shot="$(pane "$sess" ${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"})"
 		if printf '%s\n' "$shot" | grep -q "${SMOKE_GREP[@]}"; then
 			printf '%s\n' "$shot"
 			return 0
 		fi
-		sleep "$SMOKE_POLL_INTERVAL"
+		sleep "$step"
 	done
 	printf '%s\n' "$shot"
 	return 1
 }
+# turn_is_idle SESSION — the current frame carries no "esc to interrupt"
+# status clause. In full-screen the turn summary lives in the strip, not in
+# the terminal scrollback, so this is the turn-end signal phases should wait
+# on before reading history.
+turn_is_idle() {
+	# 运行中的状态行是 `● Working… (12s · ↓ 90 tokens · esc …)` 一类：动词
+	# 后面是省略号加括号。思考阶段换成 `● Thinking… · N toks`，`!` shell
+	# 换成 `⎿ Running… (3s)`——三种都算忙。窄终端连 `esc to` 都会截掉，
+	# 所以认形状不认尾巴；回合结束后换成 `Pondered for 12s` 的回执行。
+	! tmux capture-pane -t "$1" -p | grep -qE '^● [A-Z][a-z]+… \(|Thinking…|Running… \('
+}
+# wait_turn_idle SECONDS SESSION — wait until the running turn has stopped.
+wait_turn_idle() {
+	poll "$1" turn_is_idle "$2"
+}
+
 # wait_summaries SECONDS SESSION COUNT [capture opts] — wait until the pane
 # holds COUNT committed turn summaries (rows opening with SUMMARY_RE), and
 # print the capture: "the COUNTth turn settled", whatever verb it ended on.
 # Returns 1 on timeout.
 wait_summaries() {
-	local secs="$1" sess="$2" want="$3" shot="" ticks tick
+	local secs="$1" sess="$2" want="$3" shot="" ticks tick step
 	shift 3
-	ticks="$(smoke_ticks "$secs")"
+	# 历史捕获要翻页：别按 50 ms 的普通轮询去翻 500 次。`-S` 时一秒一页，
+	# 25 s 的上限最多 25 页。
+	step="$SMOKE_POLL_INTERVAL"
+	if [[ " $* " == *" -S "* ]]; then
+		step=1.0
+	fi
+	ticks="$(smoke_countdown "$secs" "$step")"
 	for ((tick = 0; tick < ticks; tick++)); do
-		shot="$(tmux capture-pane -t "$sess" -p "$@")"
+		shot="$(pane "$sess" "$@")"
 		if [ "$(printf '%s\n' "$shot" | grep -cE "^$SUMMARY_RE")" -ge "$want" ]; then
 			printf '%s\n' "$shot"
 			return 0
 		fi
-		sleep "$SMOKE_POLL_INTERVAL"
+		sleep "$step"
 	done
 	printf '%s\n' "$shot"
 	return 1
@@ -723,22 +934,19 @@ wait_summaries() {
 # apart), then print it: the settled layout after a reply, not a mid-stream
 # frame.
 wait_settled() {
-	local secs="$1" sess="$2" before="" now="" ticks tick
+	local secs="$1" sess="$2" before="" now="" ticks tick step
 	shift 2
 	smoke_split_args "$@"
-	ticks="$(awk -v span="$secs" 'BEGIN {
-		steps = int(span / 0.2)
-		if (steps * 0.2 < span) steps += 1
-		printf "%d\n", steps
-	}')"
+	step="$(capture_step "${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"}")"
+	ticks="$(smoke_countdown "$secs" "$step")"
 	for ((tick = 0; tick < ticks; tick++)); do
-		now="$(tmux capture-pane -t "$sess" -p ${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"})"
+		now="$(pane "$sess" ${SMOKE_CAP[@]+"${SMOKE_CAP[@]}"})"
 		if printf '%s\n' "$now" | grep -q "${SMOKE_GREP[@]}" && [ "$now" = "$before" ]; then
 			printf '%s\n' "$now"
 			return 0
 		fi
 		before="$now"
-		sleep 0.2
+		sleep "$step"
 	done
 	printf '%s\n' "$now"
 	return 1

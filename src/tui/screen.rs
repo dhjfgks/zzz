@@ -1,19 +1,4 @@
-//! The session's **one screen**: which viewport contract the TUI is painting
-//! through (`docs/architecture/core-host-split.md` Phase 2).
-//!
-//! `Session` used to name `InlineViewport` directly and ask it
-//! `fullscreen()` at each call site. The three modes share that viewport (the
-//! full-screen mode is a flag on it), so the seam names the **mode** once and
-//! dispatches: a caller asks the screen to paint a region or a frame, and the
-//! screen decides which of the viewport's entry points that means. The
-//! remaining viewport methods (commits, the cursor query, overlays) are
-//! reached through `Deref` until Phase 3 moves them behind methods of their
-//! own.
-//!
-//! The enum is deliberately not a trait: there are exactly three arms, the
-//! dispatch is one `match`, and a trait object would buy a vtable and no
-//! clarity. This is the seam the decision page asked not to half-build — the
-//! inline, full-screen and headless paths are all named here.
+//! 会话的屏幕借用：交互只有全屏，`-p` 通过同一屏幕的无屏输出端运行。
 
 use std::io;
 use std::ops::{Deref, DerefMut};
@@ -22,74 +7,25 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use zeroth::app::App;
-use zeroth::term::InlineViewport;
+use zeroth::term::Screen as TerminalScreen;
 use zeroth::ui::ScrollbarCell;
 
-/// Which of the three contracts a [`Screen`] is running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScreenMode {
-    /// The conversation lives in the terminal's own scrollback; the live
-    /// region is a bottom-anchored growable block (`docs/ui/full-screen.md`).
-    Inline,
-    /// The frame owns the alternate screen: the conversation is painted above
-    /// the live region, with its own scrolling and mouse.
-    Full,
-    /// No terminal at all (`-p`): every paint is a no-op.
-    Headless,
-}
-
-/// One session's screen: the viewport and the mode it is in.
+/// 会话借用的终端；不再保存或分派 viewport 模式。
 pub(crate) struct Screen<'t> {
-    viewport: &'t mut InlineViewport,
-    mode: ScreenMode,
+    viewport: &'t mut TerminalScreen,
 }
 
 impl<'t> Screen<'t> {
-    /// Wrap `viewport` in the mode it was built for.
-    #[must_use]
-    pub(crate) fn new(viewport: &'t mut InlineViewport) -> Self {
-        let mode = if viewport.is_headless() {
-            ScreenMode::Headless
-        } else if viewport.fullscreen() {
-            ScreenMode::Full
-        } else {
-            ScreenMode::Inline
-        };
-        Self { viewport, mode }
+    pub(crate) fn new(viewport: &'t mut TerminalScreen) -> Self {
+        Self { viewport }
     }
 
-    /// Whether the conversation is painted into an owned frame.
-    #[must_use]
-    pub(crate) const fn is_full(&self) -> bool {
-        matches!(self.mode, ScreenMode::Full)
-    }
-
-    /// Whether there is no terminal at all.
-    #[must_use]
-    pub(crate) const fn is_headless(&self) -> bool {
-        matches!(self.mode, ScreenMode::Headless)
-    }
-
-    /// Whether a mouse event can mean anything here: only the screen-owning
-    /// mode has a hit map and a pointer (`docs/ui/full-screen.md`).
-    #[must_use]
+    /// 无屏运行不消费鼠标事件。
     pub(crate) const fn accepts_pointer(&self) -> bool {
-        self.is_full()
+        !self.viewport.is_headless()
     }
 
-    /// Paint the inline live region: used by the inline and headless paths.
-    pub(crate) fn draw_region(
-        &mut self,
-        height: u16,
-        render: impl FnOnce(Rect, &mut Buffer),
-        app: &App,
-    ) -> io::Result<()> {
-        self.viewport.draw(height, render, app)
-    }
-
-    /// Paint a whole frame from a conversation tail: the screen-owning mode's
-    /// entry point. `tail`/`scrollbar` are ignored by the other modes (they
-    /// have no frame; the caller builds them only when [`is_full`](Self::is_full)).
+    /// 对话窗口和实时区域只通过这一条整帧路径绘制。
     pub(crate) fn draw_frame(
         &mut self,
         tail: &[Line<'static>],
@@ -105,7 +41,7 @@ impl<'t> Screen<'t> {
 }
 
 impl Deref for Screen<'_> {
-    type Target = InlineViewport;
+    type Target = TerminalScreen;
 
     fn deref(&self) -> &Self::Target {
         self.viewport

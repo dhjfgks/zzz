@@ -130,14 +130,6 @@ impl App {
             {
                 return action;
             }
-            // The footer roster's `❯` selection claims ↑/↓/Enter/x/Esc in the
-            // same way, clearing itself for anything else. See
-            // `docs/agents/agent-tool.md`.
-            if self.agent_selection.is_some()
-                && let Some(action) = self.on_key_agent_selection(key)
-            {
-                return action;
-            }
         }
 
         // Ctrl+C clears a non-empty conversation draft first (the composer
@@ -337,11 +329,8 @@ impl App {
         Some(Action::Quit)
     }
 
-    /// PageUp/PageDown and Ctrl+Home/End scroll the full-screen viewport.
+    /// PageUp/PageDown 与 Ctrl+Home/End 滚动全屏的对话窗口。
     fn scroll_key(&mut self, key: &KeyEvent, bands: &Bands) -> Option<Action> {
-        if !self.fullscreen {
-            return None;
-        }
         let panel_free = !(bands.palette || bands.files || bands.skills);
         match key.code {
             KeyCode::PageUp if panel_free => Some(Action::ScrollPageUp),
@@ -661,9 +650,9 @@ impl App {
                 Some(Action::ReclaimSteered)
             }
             KeyCode::Up => Some(self.history_or_cursor_up()),
-            KeyCode::Down => Some(self.history_or_cursor_down(
-                !self.fullscreen || (!panel_was_open && key.modifiers == KeyModifiers::NONE),
-            )),
+            KeyCode::Down => Some(
+                self.history_or_cursor_down(!panel_was_open && key.modifiers == KeyModifiers::NONE),
+            ),
             KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 Some(self.history_or_cursor_up())
             }
@@ -856,29 +845,16 @@ impl App {
 
     /// The footer walk itself; returns whether a target was claimed.
     fn walk_footer(&mut self) -> bool {
-        // Full-screen mode walks into the session bar first; the inline
-        // footer is only used where there is no bar (docs/ui/workspace.md).
-        if self.fullscreen {
-            // With no agent tabs the bar holds one item, `● main · N shells`,
-            // and that count is the only thing on it to act on: ↓ lights it and
-            // Enter opens the manager. Without this the manager would be
-            // unreachable from the keyboard in the one screen mode the program
-            // ships. Checked before the bar, because focusing a bar with
-            // nothing to switch to would claim the press and do nothing.
-            if self.sessions().is_empty() && self.background_focusable() {
-                self.background_focus = true;
-                return true;
-            }
-            if self.editor.input.is_empty() && !self.shell_mode && self.session_tabs_available() {
-                self.focus_session_bar();
-                return true;
-            }
-        } else if self.background_focusable() {
+        // 全屏的页脚先走进会话条。没有 agent 标签时，条上只有
+        // `● main · N shells`，计数是唯一可操作的东西：↓ 点亮它，Enter
+        // 打开管理器。先于会话条判断——点亮一个没有可切换项的条只会吞掉
+        // 按键、什么也不做。
+        if self.sessions().is_empty() && self.background_focusable() {
             self.background_focus = true;
             return true;
         }
-        if !self.fullscreen && self.agent_selectable() {
-            self.agent_selection = Some(self.agent_selection_start());
+        if self.editor.input.is_empty() && !self.shell_mode && self.session_tabs_available() {
+            self.focus_session_bar();
             return true;
         }
         false

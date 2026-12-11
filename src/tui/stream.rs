@@ -1,43 +1,22 @@
-//! This module folds one event of a streamed reply into `App` plus the
-//! terminal's scrollback.
+//! 把一个流式回复事件折叠进 `App`。绘制由整帧从历史完成，这里只维护历史
+//! 顺序和运行状态；返回值表示流是否刚刚**结束**，事件循环据此执行回合结束
+//! 的分发。
 //!
-//! It is the mirror of `App::on_key`: a key press becomes a decision, while a
-//! backend event becomes committed rows. The return value says whether the
-//! stream has just **finished**, which tells the event loop to run the
-//! turn-end dispatch.
+//! match 里有两条反复出现的规则：
 //!
-//! Three rules recur in the match below:
-//!
-//! - **Interleaving starts with a flush.** Every non-text item — a tool
-//!   batch, a tool start, an agent group — first closes the assistant text
-//!   that precedes it (`App::flush_streaming_segment`). Scrollback and
-//!   history then both keep the new item after that text (invariant 4).
-//! - **A commit is preceded by a reseat.** Resolving a tool shrinks the
-//!   streaming strip, so the viewport is moved to the height of the next
-//!   draw before its lines are queued. Otherwise the input box climbs and
-//!   leaves empty rows under it (invariant 3).
-//! - **A notice lands where the model heard it.** A background completion's
-//!   cell waits for `StreamEvent::NoticeDelivered`
-//!   ([`Session::settle_delivered_notice`]), which arrives at the next round
-//!   boundary just after that round's tool results. A shell killed by a
-//!   command therefore reports right after that command's cell, and a note
-//!   that arrived while the model was writing a call reports after that call.
-//!   Tool boundaries never settle a note: doing so placed it before the call
-//!   it never informed (`docs/tools/background.md`).
-//!
-//! Every commit is gated by [`Session::commits_allowed`]; `App` records even
-//! when no terminal takes the output. An alternate-screen overlay only queues
-//! the commits (its return draw flushes them), and an open agent view defers
-//! to a history rebuild (invariant 4).
+//! - **交错以收束开头。** 每个非文本项——工具批次、工具开始、agent 组——
+//!   先把前面的助手文本收束成独立消息（`App::flush_streaming_segment`），
+//!   新项因此在历史里排在那段文本之后。
+//! - **通知落在模型读到它的位置。** background 完成项的单元格等到
+//!   `StreamEvent::NoticeDelivered`（[`Session::settle_delivered_notice`]）：
+//!   它在该轮工具结果之后、下一轮的边界到达。被命令杀掉的 shell 因此紧跟
+//!   那条命令的单元格报告；模型正在写调用时到达的注记则排在那条调用之后。
+//!   工具边界从不落定注记——那会把它放到从未告知过的调用之前
+//!   （docs/tools/background.md）。
 
-use ratatui::text::Line;
-
-use zeroth::app::{
-    App, CONNECTION_LOST_NOTICE, Role, ToastKind, ToolPlacement, ToolStatus, View, group_kind,
-};
+use zeroth::app::{App, CONNECTION_LOST_NOTICE, ToastKind, ToolPlacement, ToolStatus, group_kind};
 use zeroth::session::RequestUsage;
 use zeroth::stream::{StreamEvent, ToolRun};
-use zeroth::ui;
 
 use super::Session;
 
@@ -86,113 +65,76 @@ impl ToolSettlement<'_> {
 }
 
 impl Session<'_> {
-    /// Fold a single reply event in and, in the conversation view, commit the
-    /// lines it finished. `true` means the stream has just **ended**
-    /// (`StreamDone`/`Error`) and the caller owes the turn-end dispatch. What
-    /// is committed here matches what a resize repaints from history.
+    /// 折叠单个回复事件。`true` 表示流刚刚**结束**（`StreamDone`/`Error`），
+    /// 调用方随后要执行回合结束的分发。
     pub(crate) fn on_stream_event(&mut self, event: StreamEvent) -> bool {
-        // Mark where this reply attempt started. A later `Retrying` rewinds to
-        // this point (docs/providers/offline.md *A connection lost mid-reply*).
-        // This happens for every event, before any folding.
+        // 标记本次回复尝试的起点。之后的 `Retrying` 会回退到这里
+        // （docs/providers/offline.md *A connection lost mid-reply*）。
         self.conversation.app.track_attempt(&event);
-        let width = self.screen.screen().width;
-        let can_commit = self.commits_allowed();
         match event {
             StreamEvent::AgentBatch { background, agents } => {
-                // A subagent group was launched. As with a tool batch, the
-                // preceding text is finalised first, then the roster and the
-                // live group cell are seeded. Nothing goes to scrollback yet:
-                // the cell stays live until the group resolves
-                // (docs/agents/agent-tool.md). A launch is not a read, so an
-                // open read/search group closes before it
-                // (docs/ui/tool-groups.md).
-                self.close_tool_group(can_commit, width);
-                self.flush_segment(can_commit, width);
-                self.view.render.reset();
+                // 一批子 agent 启动。和工具批次一样先收束前面的文本，再种下
+                // 名册和运行中的组单元格；组在解析前一直留在 live 状态
+                // （docs/agents/agent-tool.md）。启动不是 read，所以打开的
+                // read/search 组先关闭（docs/ui/tool-groups.md）。
+                self.close_tool_group();
+                self.flush_segment();
                 self.conversation.app.start_agent_group(background, &agents);
-                // Start the clock behind the delayed Ctrl+B hint: a foreground
-                // group can be backgrounded just like a running command
-                // (docs/tools/background.md).
+                // 启动延迟 Ctrl+B 提示的时钟：前台组也能像运行中的命令一样
+                // 转到后台（docs/tools/background.md）。
                 if !background {
                     self.conversation.clocks.command_start = Some(std::time::Instant::now());
                 }
                 false
             }
             StreamEvent::AgentGroupDone { background, agents } => {
-                // The group is done: record its tree cell and commit it, the
-                // same boundary as a ToolEnd. The caller has already drained
-                // the agent channel, so every roster snapshot is final
-                // (docs/agents/agent-tool.md). The launch closed any open
-                // read/search group, but closing again keeps this tree cell's
-                // record and commit adjacent (docs/ui/tool-groups.md).
-                self.close_tool_group(can_commit, width);
-                let group = self
+                // 组结束了：记录它的树状单元格，边界与 ToolEnd 相同。调用方
+                // 已经排空 agent 通道，因此每份名册快照都是最终的
+                // （docs/agents/agent-tool.md）。启动时已经关过 read/search
+                // 组，这里再关一次让记录紧挨着这里（docs/ui/tool-groups.md）。
+                self.close_tool_group();
+                let _ = self
                     .conversation
                     .app
                     .finish_agent_group(background, &agents);
-                if can_commit {
-                    let height = self.live_region_height();
-                    self.screen.set_view_height(height);
-                    self.screen
-                        .insert_before(ui::agent_group_lines(&group, width));
-                    self.screen.insert_before(vec![Line::default()]);
-                }
                 self.conversation.clocks.command_start = None;
                 false
             }
             StreamEvent::Chunk(chunk) => {
-                // No newline means no source line is complete, so there is
-                // nothing to commit: the incremental renderer sees only the
-                // growing tail, which the draw path previews. Such a chunk
-                // skips the per-chunk `commit` scan. With a newline, the lines
-                // it completed are still flushed; `flush_segment` handles the
-                // final tail.
-                let newline_seen = chunk.contains('\n');
+                // 文本只进流式缓冲，绘制帧从那里取预览；完整的历史消息在
+                // 收束（flush）时记录。
                 self.conversation.app.push_chunk(&chunk);
-                // Real reply text closes an open read/search group, placing
-                // its line above the reply's first row. Whitespace records
-                // nothing, so it closes nothing (docs/ui/tool-groups.md).
+                // 真正的回复文本会关闭打开的 read/search 组，让组的那一行
+                // 排在回复第一行之前。空白不算内容，因此不关闭
+                // （docs/ui/tool-groups.md）。
                 if self
                     .conversation
                     .app
                     .streaming_text()
                     .is_some_and(|text| !text.trim().is_empty())
                 {
-                    self.close_tool_group(can_commit, width);
-                }
-                if newline_seen
-                    && can_commit
-                    && let Some(text) = self.conversation.app.streaming_text()
-                {
-                    let lines = self.view.render.commit(text, width);
-                    self.screen.insert_before(lines);
+                    self.close_tool_group();
                 }
                 false
             }
             StreamEvent::RoundCalls(calls) => {
-                // Round identity on the wire
-                // (docs/providers/prompt-caching.md): opened before the
-                // round's cells, so every record they produce carries the
-                // provider's id. Nothing is painted here.
+                // 轮次身份进入记录（docs/providers/prompt-caching.md）：在该轮
+                // 的单元格之前打开，使它们产生的每条记录带上 provider 的 id。
+                // 这里不绘制任何内容。
                 self.conversation.app.open_round(calls);
                 false
             }
             StreamEvent::ToolBatch(items) => {
-                // A batch of tool calls arrived. Close the preceding assistant
-                // text first so the cells land after it in scrollback, then
-                // register the batch as `Waiting` in the live region: all
-                // calls appear together, the queued ones as `⎿ Waiting…`.
-                // Nothing is committed — the batch stays live until its calls
-                // end. Each per-call ToolStart later turns the front entry
-                // from `Waiting` into `Running`
-                // (`docs/tools/parallel-tools.md`).
-                self.flush_segment(can_commit, width);
-                self.view.render.reset();
+                // 一批工具调用到达。先收束前面的助手文本，让单元格排在它
+                // 之后，再把整批注册为 `Waiting`：所有调用一起出现，
+                // 排队的显示 `⎿ Waiting…`。这里不产生历史项——批次保持 live
+                // 直到各调用结束；随后的 ToolStart 把队首从 `Waiting` 改成
+                // `Running`（docs/tools/parallel-tools.md）。
+                self.flush_segment();
                 self.conversation.app.start_tool_batch(&items);
-                // If the batch starts with a non-read call, close the open
-                // read/search group; a leading read joins it instead
-                // (docs/ui/tool-groups.md).
-                self.close_group_unless_the_front_reads(can_commit, width);
+                // 批次以非 read 调用开头时，关闭打开的 read/search 组；
+                // 以 read 开头则加入它（docs/ui/tool-groups.md）。
+                self.close_group_unless_the_front_reads();
                 false
             }
             StreamEvent::ToolStart {
@@ -202,26 +144,20 @@ impl Session<'_> {
                 arguments,
                 ..
             } => {
-                // Close the assistant text so the tool follows it in
-                // scrollback, then show the call as running (pulsing grey) in
-                // the live region until its ToolEnd. The flush always happens
-                // and records history; only its commit depends on the view.
-                // For a batched call the buffer is empty (ToolBatch already
-                // flushed), so this is a no-op and `start_tool` promotes the
-                // front `Waiting`; a lone call (dummy or shell, no batch)
-                // pushes a new running entry.
-                self.flush_segment(can_commit, width);
-                self.view.render.reset();
+                // 先收束助手文本，让工具在历史里排在它之后，再把调用显示为
+                // 运行中。对批次里的调用缓冲区是空的（ToolBatch 已收束），
+                // 这里是 no-op，`start_tool` 把队首的 `Waiting` 提升为运行；
+                // 独立调用（dummy 或 shell，没有批次）则压入新的运行项。
+                self.flush_segment();
                 self.conversation.app.start_tool_for(
                     call_id.as_deref(),
                     &name,
                     &args,
                     arguments.as_deref(),
                 );
-                // A non-read call closes the open read/search group before
-                // running, keeping the group's line above this cell
-                // (docs/ui/tool-groups.md).
-                self.close_group_unless_the_front_reads(can_commit, width);
+                // 非 read 调用在运行前关闭打开的 read/search 组，让组的那一行
+                // 排在这个单元格之上（docs/ui/tool-groups.md）。
+                self.close_group_unless_the_front_reads();
                 // Give this command its own clock, which the delayed Ctrl+B
                 // hint reads: a quick command never flashes the hint, and a
                 // tool starting late in a turn cannot borrow the turn's
@@ -239,72 +175,56 @@ impl Session<'_> {
                 ok,
                 truncated,
                 run,
-            } => self.settle_tool_event(
-                ToolSettlement {
-                    id: call_id.as_deref(),
-                    truncated,
-                    run,
-                    resolution: ToolResolution::Finished {
-                        output: &output,
-                        ok,
-                    },
+            } => self.settle_tool_event(ToolSettlement {
+                id: call_id.as_deref(),
+                truncated,
+                run,
+                resolution: ToolResolution::Finished {
+                    output: &output,
+                    ok,
                 },
-                can_commit,
-                width,
-            ),
+            }),
             StreamEvent::ToolRejected {
                 call_id,
                 display,
                 result,
                 truncated,
                 run,
-            } => self.settle_tool_event(
-                ToolSettlement {
-                    id: call_id.as_deref(),
-                    truncated,
-                    run,
-                    resolution: ToolResolution::Rejected {
-                        display: &display,
-                        result: &result,
-                    },
+            } => self.settle_tool_event(ToolSettlement {
+                id: call_id.as_deref(),
+                truncated,
+                run,
+                resolution: ToolResolution::Rejected {
+                    display: &display,
+                    result: &result,
                 },
-                can_commit,
-                width,
-            ),
+            }),
             StreamEvent::ToolAnswered {
                 call_id,
                 display,
                 result,
                 truncated,
                 run,
-            } => self.settle_tool_event(
-                ToolSettlement {
-                    id: call_id.as_deref(),
-                    truncated,
-                    run,
-                    resolution: ToolResolution::Answered {
-                        display: &display,
-                        result: &result,
-                    },
+            } => self.settle_tool_event(ToolSettlement {
+                id: call_id.as_deref(),
+                truncated,
+                run,
+                resolution: ToolResolution::Answered {
+                    display: &display,
+                    result: &result,
                 },
-                can_commit,
-                width,
-            ),
+            }),
             StreamEvent::ToolBackgrounded {
                 id: _,
                 call_id,
                 output,
                 run,
-            } => self.settle_tool_event(
-                ToolSettlement {
-                    id: call_id.as_deref(),
-                    truncated: false,
-                    run,
-                    resolution: ToolResolution::Backgrounded { output: &output },
-                },
-                can_commit,
-                width,
-            ),
+            } => self.settle_tool_event(ToolSettlement {
+                id: call_id.as_deref(),
+                truncated: false,
+                run,
+                resolution: ToolResolution::Backgrounded { output: &output },
+            }),
             StreamEvent::TaskCall {
                 name,
                 args,
@@ -313,15 +233,11 @@ impl Session<'_> {
                 ok,
                 tasks,
             } => {
-                // A task tool resolved (docs/tools/task-tools.md). Close the
-                // preceding text first, the way ToolBatch does, so each
-                // round's narration is its own `●` bullet. Recording appends
-                // the hidden history entry and installs the checklist
-                // snapshot; the strip repaints on the scheduled frame.
-                // **Nothing is committed**: this call has no cell, and the
-                // checklist below the status line is all it shows.
-                self.flush_segment(can_commit, width);
-                self.view.render.reset();
+                // 任务工具解析了（docs/tools/task-tools.md）。像 ToolBatch 一样
+                // 先收束前面的文本，使每轮叙述成为独立的 `●` 项。记录会追加
+                // 隐藏的历史项并安装清单快照；状态行下方的清单是它唯一的
+                // 显示，没有单独的单元格。
+                self.flush_segment();
                 self.conversation
                     .app
                     .record_task_call(&name, &args, &arguments, &output, ok, tasks);
@@ -365,73 +281,51 @@ impl Session<'_> {
                 text,
                 report,
             } => {
-                // A lifecycle hook added conversation text mid-turn, or
-                // reported something shown in its cell
-                // (docs/tools/hooks.md *The hook-run cell*). Close the
-                // assistant run first (invariant 4), letting any continuation
-                // stream as a separate message, then record the note and
-                // commit its cell — the `● Ran 1 Stop hook` under the reply.
-                // Notes from a compact turn (PreCompact's instructions) are
-                // ephemeral like its chunks: they went into the summarization
-                // request, so their text must stay out of the conversation's
-                // record. Only their cell enters it, as the compact hook
-                // trace above `Context compacted`.
+                // 生命周期钩子在回合中途追加了会话文本，或报告了要在单元格
+                // 里显示的内容（docs/tools/hooks.md *The hook-run cell*）。
+                // 先收束助手段落，让后续内容作为独立消息流式输出，再记录
+                // 注记——回复下方的 `● Ran 1 Stop hook`。compact 回合的注记
+                // （PreCompact 的指令）和它的 chunk 一样是临时的：它们进入了
+                // 摘要请求，文本不能留在会话记录里；只有它的单元格进入，
+                // 作为 `Context compacted` 上方的钩子轨迹。
                 if self.conversation.app.is_compacting() {
                     if report.is_some() {
-                        self.commit_hook_note(&label, "", report, can_commit, width);
+                        self.commit_hook_note(&label, "", report);
                     }
                 } else {
-                    self.flush_segment(can_commit, width);
-                    self.view.render.reset();
-                    self.commit_hook_note(&label, &text, report, can_commit, width);
+                    self.flush_segment();
+                    self.commit_hook_note(&label, &text, report);
                 }
                 false
             }
             StreamEvent::Steered { text } => {
-                // A queued message reached the running turn at a round
-                // boundary and was taken (docs/input/queue.md). The model has
-                // it now, so the pending row above the box becomes a real
-                // user bubble. `deliver_steered` closes the assistant run in
-                // front of it (invariant 4), records the message and adds it
-                // to the turn's `↑` count.
+                // 排队消息在轮次边界进入运行中的回合并被接受
+                // （docs/input/queue.md）。模型已经收到它，所以框上方的待发行
+                // 变成真正的用户气泡。`deliver_steered` 先收束前面的助手
+                // 段落，再记录消息并计入本回合的 `↑`。
                 //
-                // Compact turns never get here: `App::turn_steerable`
-                // rejects them, so nothing was ever queued to take. The
-                // bubble also closes the open read/search group
-                // (docs/ui/tool-groups.md).
-                self.flush_segment(can_commit, width);
-                self.close_tool_group(can_commit, width);
-                self.view.render.reset();
-                self.conversation.app.deliver_steered(&text);
-                if can_commit {
-                    // The bubble removes the strip's pending row, so reseat
-                    // before committing (invariant 3).
-                    let height = self.live_region_height();
-                    self.screen.set_view_height(height);
-                    self.screen
-                        .insert_before(ui::message_lines(Role::User, &text, width));
-                    self.screen.insert_before(vec![Line::default()]);
-                }
+                // compact 回合不会走到这里：`App::turn_steerable` 拒绝它们。
+                // 气泡同时关闭打开的 read/search 组
+                // （docs/ui/tool-groups.md）。
+                self.flush_segment();
+                self.close_tool_group();
+                let _ = self.conversation.app.deliver_steered(&text);
                 false
             }
             StreamEvent::NoticeDelivered { seq } => {
-                // At a round boundary the turn took a background notice off
-                // the board (docs/tools/background.md). The model reads it in
-                // the outgoing request, just after the previous round's tool
-                // results, so the held cell settles here and history,
-                // scrollback and later contexts all agree with the wire. The
-                // `Steered` dance applies: close the assistant run first
-                // (invariant 4). That is a no-op at a round top, where a tool
-                // resolution already flushed, but a Stop hook continuation
-                // opens on the reply it streamed.
+                // 轮次边界上回合从牌板取走了一条 background 注记
+                // （docs/tools/background.md）。模型在发出的请求里读到它，
+                // 位置就在上一轮工具结果之后，所以被暂存的单元格在这里
+                // 落定，历史与后续上下文都和线上顺序一致。`Steered` 的
+                // 舞步同样适用：先收束助手段落。在轮次顶部这是 no-op
+                // （工具解析已经收束过），但 Stop 钩子的续写会开在它自己
+                // 流过的回复上。
                 //
-                // A `/compact` turn must not record it now: the cell would sit
-                // before the marker and vanish with everything else. It stays
-                // held until after the marker at turn end, so the next context
-                // still has it (the HookNote rule).
+                // `/compact` 回合不能现在记录：单元格会排在标记之前，并随
+                // 其余内容一起消失。它保持暂存到回合结束、标记之后，下一个
+                // 上下文仍会带着它（HookNote 规则）。
                 if !self.conversation.app.is_compacting() {
-                    self.flush_segment(can_commit, width);
-                    self.view.render.reset();
+                    self.flush_segment();
                     self.settle_delivered_notice(seq);
                 }
                 false
@@ -456,24 +350,21 @@ impl Session<'_> {
                 false
             }
             StreamEvent::Permission(request) => {
-                // A tool needs the user's answer. Raise the inline prompt,
-                // which stashes the composer draft; the backend thread stays
-                // parked on the gate until `Action::ResolvePermission`
-                // answers (docs/state/permissions.md). The prompt is live-only
-                // and no call has started, so nothing commits. A main-turn
-                // non-read call will close the read/search group on
-                // resolution regardless, so its line commits now above the
-                // question. A read under question keeps the group open, at
-                // rest over the prompt (docs/ui/tool-groups.md).
+                // 工具需要用户的回答。升起权限提示，暂存 composer 草稿；后端
+                // 线程停在 gate 上，直到 `Action::ResolvePermission` 回答
+                // （docs/state/permissions.md）。提示是 live 状态，没有调用
+                // 开始，所以不记录任何内容。主回合的非 read 调用在解析时
+                // 反正会关闭 read/search 组，让组的那一行先落定；被询问的
+                // read 保持组打开（docs/ui/tool-groups.md）。
                 if request.agent_id.is_none() {
-                    self.close_group_unless_the_front_reads(can_commit, width);
+                    self.close_group_unless_the_front_reads();
                 }
                 self.conversation.app.open_permission(request);
                 false
             }
             StreamEvent::AskUser(request) => {
-                // The model asked the user something. Raise the inline
-                // modal, stashing the composer draft; the backend thread waits
+                // The model asked the user something. Raise the modal,
+                // stashing the composer draft; the backend thread waits
                 // on the ask gate until `Action::ResolveAsk` answers
                 // (docs/tools/ask.md). If the user is away, the idle clock
                 // started by the next draw expires and resolves it unanswered.
@@ -481,101 +372,67 @@ impl Session<'_> {
                 false
             }
             StreamEvent::ThinkingStart => {
-                // A new phase begins: start its clock so the status line can
-                // read `Thinking for Ns`. Thoughts themselves never commit
-                // (they are live-only). When display is on, the reasoning
-                // buffer opens so the strip can preview the chain of thought
-                // as it arrives (docs/ui/thinking-stream.md).
+                // 新阶段开始：启动它的时钟，让状态行读到 `Thinking for Ns`。
+                // 思考内容本身永远只存在于 live 状态。显示打开时，推理缓冲
+                // 打开，让条带预览到达的思维链（docs/ui/thinking-stream.md）。
                 self.conversation.clocks.thinking_start = Some(std::time::Instant::now());
-                // The `/settings` **Hide thinking** knob is read once per
-                // phase, so toggling it mid-session affects the next phase
-                // immediately (docs/state/settings.md).
+                // `/settings` 的 **Hide thinking** 每个阶段读一次，会话中途
+                // 切换会立刻影响下一阶段（docs/state/settings.md）。
                 if self.conversation.app.settings().show_thinking() {
-                    // First rule: flush before interleaving. The live block
-                    // is a cell like a tool's, so the preceding assistant
-                    // text is closed **here**, as the block appears. The
-                    // flush's blank spacer is what the `● Thinking…` header
-                    // sits beneath; without it the header crowded the
-                    // paragraph still streaming (the reported bug) and then
-                    // jumped when the phase collapsed and `settle_reasoning`
-                    // flushed later. Gated on the display: a hidden phase
-                    // shows nothing, so it must not split the reply. A shown
-                    // phase that turns out empty still leaves the split, but
-                    // the header was visible, so the break is honest — and a
-                    // real backend only opens a phase that holds a reasoning
-                    // delta (`llm::backend`).
-                    self.flush_segment(can_commit, width);
-                    self.view.render.reset();
+                    // 第一条规则：交错前先收束。live 思考块和工具单元格一样，
+                    // 所以前面的助手文本**在这里**收束，成为独立消息——隐藏
+                    // 阶段什么都不显示，不能拆分回复（docs/ui/thinking-stream.md）。
+                    self.flush_segment();
                     self.conversation.app.begin_reasoning();
                 }
                 false
             }
             StreamEvent::ThinkingChunk(chunk) => {
-                // A reasoning delta counts toward the token tally and, while
-                // a phase is open, accumulates into the live block. It never
-                // commits; only the collapsed cell at phase end does.
+                // 推理增量计入 token 统计，并在阶段打开时累积进 live 块。
+                // 它不写历史；阶段结束时折叠成的单元格才写。
                 self.conversation.app.push_thinking(&chunk);
                 false
             }
             StreamEvent::ToolCallDelta(piece) => {
-                // A tool call is being generated. Count it into the token
-                // tally like reasoning so the status ticks, and for a `write`
-                // preview the file as it streams into the live cell
-                // (docs/ui/write-streaming.md). The cell commits only when the
-                // call resolves.
+                // 正在生成一个工具调用。像推理一样计入 token 统计，让状态跳动；
+                // `write` 会边流式边在 live 单元格里预览文件
+                // （docs/ui/write-streaming.md）。调用解析时才写历史。
                 //
-                // First rule again: the piece that opens a preview cell means
-                // the text before it is finalised **now**, with its withheld
-                // last line, and the new cell sits under the blank spacer the
-                // committed cell will keep.
+                // 又是第一条规则：开启预览单元格的那一片意味着前面的文本
+                // **此刻**就收束，成为独立消息。
                 if self.conversation.app.push_tool_call_fragment(&piece) {
-                    self.flush_segment(can_commit, width);
-                    self.view.render.reset();
+                    self.flush_segment();
                 }
-                // A `write` is not a read, but a scratchpad write belongs to
-                // the group (docs/ui/tool-groups.md *Scratchpad edits*).
-                // Close the group above the write's cell only once the target
-                // path says it writes elsewhere.
+                // `write` 不是 read，但 scratchpad 写入属于组
+                // （docs/ui/tool-groups.md *Scratchpad edits*）。只有目标路径
+                // 表明写到别处时，才在写入单元格之前关闭组。
                 if self.conversation.app.draft_ends_group() {
-                    self.close_tool_group(can_commit, width);
+                    self.close_tool_group();
                 }
                 false
             }
             StreamEvent::ThinkingEnd => {
-                // The phase ended: collapse the live block into the
-                // committed `Thought for … · … tokens` cell. Landing now,
-                // before the round's reply or tool calls exist, is what keeps
-                // it ahead of them in scrollback and history
-                // (docs/ui/thinking-stream.md).
+                // 阶段结束：把 live 块折叠成 `Thought for … · … tokens`
+                // 单元格。现在落定——在该轮回复或工具调用存在之前——才能让它
+                // 在历史和绘制里排在前头（docs/ui/thinking-stream.md）。
                 self.settle_reasoning();
                 false
             }
-            StreamEvent::StreamDone => self.finish_stream(can_commit, width),
+            StreamEvent::StreamDone => self.finish_stream(),
             StreamEvent::Retrying { attempt, max } => {
-                // A request failed and is being retried, either before any
-                // content or after its connection dropped mid-reply. The
-                // failed attempt is void (docs/providers/offline.md *A
-                // connection lost mid-reply*): its streamed text is withdrawn
-                // before the next attempt's first byte, an opened phase is
-                // discarded without settling (stopping its clock), and any
-                // rows it committed are rebuilt away. Then the retry appears
-                // live in the status line.
-                let had_committed = self.view.render.has_committed();
+                // 请求失败，正在重试：可能在任何内容之前，也可能在连接中途
+                // 断开之后。失败的那次尝试作废（docs/providers/offline.md
+                // *A connection lost mid-reply*）：它流过的文本在下次尝试的
+                // 第一个字节前撤回，打开的阶段直接丢弃而不落定（时钟停止），
+                // 它记录的任何项都从历史撤销。随后状态行显示重试。
                 let withdrawn = self.conversation.app.withdraw_attempt();
-                self.view.render.reset();
                 self.conversation.clocks.thinking_start = None;
                 self.conversation.app.set_retry(attempt, max);
-                // Only mention the loss where it was visible. In an agent
-                // session view the main reply is off screen, and the toast
-                // would wrongly blame that agent (`tui::agent` reports its
-                // own losses). Raise it before the rebuild below, which
-                // repaints the live region at once, so the same frame that
-                // removes the text also explains why.
+                // 只在它可见的地方说明丢失。agent 会话视图下主回复不在屏上，
+                // toast 会错误地归咎于该 agent（`tui::agent` 报告自己的丢失）。
+                // 撤回会推进历史 generation，下一帧整帧重建时文本自然消失。
                 if withdrawn.anything() && self.conversation.app.overlays.agent_view.is_none() {
                     self.toast(CONNECTION_LOST_NOTICE, ToastKind::Info);
-                }
-                if had_committed || withdrawn.records > 0 {
-                    self.rewind_withdrawn_rows();
                 }
                 false
             }
@@ -610,24 +467,19 @@ impl Session<'_> {
                 false
             }
             StreamEvent::Error(message) => {
-                // A phase open when the backend died keeps what it streamed.
-                // Settle it first so its cell precedes the partial reply and
-                // the red notice (docs/ui/thinking-stream.md).
+                // 后端死亡时打开的阶段保留它流过的内容。先落定它，让单元格
+                // 排在部分回复和红色通知之前（docs/ui/thinking-stream.md）。
                 self.settle_reasoning();
-                // The read/search group then closes on everything it held,
-                // including that thought, above the failure's remains
-                // (docs/ui/tool-groups.md).
-                self.close_tool_group(can_commit, width);
-                // The failure also takes down a live foreground agent group:
-                // `App::resolve_live_agent_group` interrupts each member, and
-                // one member may be the conversation on screen. That settle
-                // produces no event of its own, so the session view's
-                // pre-fold work must run here
-                // (`docs/agents/agent-view-streaming.md`).
-                let agent_debt = self.begin_turn_agent_settle(width);
-                // Read the command clock now: a headless run draws no frame
-                // that would otherwise inject it
-                // (docs/state/rollout-records.md).
+                // read/search 组随后带着它持有的全部内容关闭
+                // （docs/ui/tool-groups.md）。
+                self.close_tool_group();
+                // 失败也会带走运行中的前台 agent 组：
+                // `App::resolve_live_agent_group` 中断每个成员，其中一个可能
+                // 正是屏上的会话。该落定不产生自己的事件，所以这里先做
+                // 会话视图的预折叠工作（docs/agents/agent-view-streaming.md）。
+                self.begin_turn_agent_settle();
+                // 现在就读取命令时钟：headless 运行没有会注入它的绘制帧
+                // （docs/state/rollout-records.md）。
                 self.conversation.app.set_command_elapsed(
                     self.conversation
                         .clocks
@@ -635,158 +487,92 @@ impl Session<'_> {
                         .map(|start| start.elapsed()),
                 );
                 let failed = self.conversation.app.fail_stream(&message);
-                self.finish_turn_agent_settle(agent_debt, width);
                 if let Some(failure) = failed {
-                    // Until the user moves past it, the herdr pane shows the
-                    // turn as needing attention rather than finished
-                    // (docs/architecture/herdr.md).
+                    // 在用户处理它之前，herdr 面板把该回合显示为需要注意，
+                    // 而不是已完成（docs/architecture/herdr.md）。
                     self.herdr_turn_failed(&failure.error);
-                    // A live group died with the turn, but its subagent
-                    // threads survive unless killed here, since the backend
-                    // thread owning their wait loop is gone. This is
-                    // idempotent for agents the backend already resolved
-                    // (docs/agents/agent-tool.md).
+                    // 运行中的组随回合死亡，但它的子 agent 线程只有在这里
+                    // 杀掉才会结束——持有等待循环的后端线程已经不在了。
+                    // 对后端已经解析的 agent 是幂等的
+                    // （docs/agents/agent-tool.md）。
                     if let Some(group) = &failure.agents {
                         for entry in &group.agents {
                             let _ = self.conversation.agent_registry.kill(&entry.id);
                         }
                     }
-                    if can_commit {
-                        // Flush the text streamed before the failure, then
-                        // the tool killed mid-run (resolved red), then the red
-                        // error notice: the same commit shape as an Esc
-                        // interrupt.
-                        self.commit_turn_failure(
-                            failure.partial,
-                            &failure.tools,
-                            failure.agents,
-                            Some(&failure.error),
-                        );
-                    }
                 }
-                self.view.render.reset();
                 self.conversation.clocks.end_turn();
                 true
             }
         }
     }
 
-    /// Show a record the reply reducer has already applied. A tool event
-    /// never ends its enclosing turn.
-    fn settle_tool_event(
-        &mut self,
-        settlement: ToolSettlement<'_>,
-        can_commit: bool,
-        width: u16,
-    ) -> bool {
-        if let Some(cell_at) = settlement.record(&mut self.conversation.app) {
-            self.present_tool_cell(cell_at, can_commit, width);
-        }
+    /// 展示回复 reducer 已经应用的记录。工具事件永远不会结束它所在的回合。
+    fn settle_tool_event(&mut self, settlement: ToolSettlement<'_>) -> bool {
+        let _ = settlement.record(&mut self.conversation.app);
         self.conversation.stop_command_clock_if_idle();
         false
     }
 
-    /// The `StreamDone` arm. A `/compact` turn ends quietly; otherwise this is
-    /// the final reply, the held completions, and the `Done for Ns` summary,
-    /// in that order, which keeps a late completion's notice *above* the
-    /// summary.
-    fn finish_stream(&mut self, can_commit: bool, width: u16) -> bool {
-        // Ending the turn closes any open read/search group above whatever
-        // the turn's own close paints (docs/ui/tool-groups.md).
-        self.close_tool_group(can_commit, width);
-        // The end of a /compact turn (docs/architecture/compact.md). The
-        // marker is appended here, an append the loop-bottom recorder sync
-        // writes while checkpoint keys stay valid; nothing reached the
-        // transcript, so there is no final text and no Done-for-Ns summary.
-        // The `● Context compacted` cell is the record. dispatch_after_turn
-        // then snapshots and drains the queue as at any turn end, so a batch
-        // queued during compaction leaves over the compacted context. The
-        // turn's wall-clock goes into the marker, letting the cell show how
-        // long compaction took.
-        if let Some(compaction) = self.conversation.app.finish_compact(
-            self.conversation
-                .clocks
-                .turn_start
-                .map_or(0, |start| start.elapsed().as_secs()),
-        ) {
-            if can_commit {
-                let height = self.live_region_height();
-                self.screen.set_view_height(height);
-                self.screen
-                    .insert_before(ui::compaction_lines(&compaction, width));
-                self.screen.insert_before(vec![Line::default()]); // blank spacer
-            }
+    /// `StreamDone` 分支。`/compact` 回合安静结束；否则这里是最终回复、暂存的
+    /// 完成项和 `Done for Ns` 回执，顺序保证迟到的完成通知落在回执**上方**。
+    fn finish_stream(&mut self) -> bool {
+        // 结束回合会关闭任何打开的 read/search 组
+        // （docs/ui/tool-groups.md）。
+        self.close_tool_group();
+        // /compact 回合的结束（docs/architecture/compact.md）。标记在这里
+        // 追加；没有任何内容进入会话，所以没有最终文本，也没有 Done-for-Ns
+        // 回执，`● Context compacted` 单元格就是记录。dispatch_after_turn
+        // 随后像每个回合结束一样快照并排空队列，compress 期间排队的批次
+        // 因此建立在压缩后的上下文上。回合的实际耗时写进标记，让单元格
+        // 显示压缩花了多久。
+        if self
+            .conversation
+            .app
+            .finish_compact(
+                self.conversation
+                    .clocks
+                    .turn_start
+                    .map_or(0, |start| start.elapsed().as_secs()),
+            )
+            .is_some()
+        {
             self.settle_bg_completions();
-            self.view.render.reset();
             self.conversation.clocks.end_turn();
             return true;
         }
-        let closing_text = self.conversation.app.finish_stream();
+        // 记录最终回复，然后清除状态并**构建**回执但暂不记录：一个没有被
+        // 任何 agent 读取的 background 完成项——最终文本流式期间结束的
+        // shell——必须落在 `Done for Ns` 上方（顺序：收束回复，落定暂存的
+        // 完成项，最后记录回执）。通常没有待处理项，`settle_bg_completions`
+        // 是 no-op（docs/tools/background.md）。
+        let _ = self.conversation.app.finish_stream();
         let elapsed = self
             .conversation
             .clocks
             .turn_start
             .map_or(0, |start| start.elapsed().as_secs());
-        // Clear the status and BUILD the summary, but hold off recording it.
-        // A background completion no agent read — a shell that finished while
-        // this final text streamed, with no later round to take its note —
-        // must place its notice ABOVE the "Done for Ns" summary in both
-        // history and scrollback (invariant 3): after the reply it never
-        // informed, where the next turn's context picks it up. Hence the
-        // order: reseat to idle (status already cleared), commit the final
-        // reply, settle held completions, then record and commit the summary.
-        // The usual case has nothing pending, so `settle_bg_completions` is a
-        // no-op (docs/tools/background.md).
         let turn_summary = self.conversation.app.take_turn_summary(elapsed);
-        if can_commit {
-            // With the reply ended, the streaming strip (preview, gap and
-            // status, drawn *above* the box) is gone. Reseat the viewport to
-            // its idle height *before* committing, so the final reply and the
-            // "Done for Ns" summary replace those strip rows in place and the
-            // box stays flush at the bottom instead of climbing and leaving
-            // empty rows below.
-            let height = self.live_region_height();
-            self.screen.set_view_height(height);
-            if let Some(text) = closing_text {
-                self.screen
-                    .insert_before(self.view.render.finish(&text, width));
-                self.screen.insert_before(vec![Line::default()]); // blank spacer
-            }
-        }
-        // Settle before recording the summary; the commit inside is
-        // history-gated (invariant 4), so the notice always lands above the
-        // summary.
+        // 先于回执记录落定，通知因此总在回执上方。
         self.settle_bg_completions();
         if let Some(summary) = turn_summary {
             self.commit_turn_summary(summary);
         }
-        self.view.render.reset();
         self.conversation.clocks.end_turn();
         true
     }
-
-    /// End an open thinking phase: stop its clock, record the phase as a
-    /// [`zeroth_model::types::Reasoning`] item, and commit the collapsed
-    /// `Thought for … · … tokens` cell together with the live block that
-    /// previewed it (`docs/ui/thinking-stream.md`).
+    /// 结束打开的思考阶段：停止时钟，把该阶段记录成
+    /// [`zeroth_model::types::Reasoning`] 项。阶段结束的三条路径——自己的
+    /// `ThinkingEnd`、Esc 中断、后端错误——共用这一个落定助手；后两者先运行
+    /// 它，记录的任何内容都排在它产生的部分回复之前。
     ///
-    /// This is the single settle helper for all three ways a phase ends — its
-    /// own `ThinkingEnd`, an Esc interrupt, or a backend error. Running it
-    /// *before* the latter two record anything keeps the thought ahead of the
-    /// partial reply it came before.
+    /// 没有打开的阶段（显示关闭，或没产生文本）时什么都不做，调用方无需
+    /// 自行判断。
     ///
-    /// With no phase open (display off, or no text produced) it does nothing,
-    /// so callers need no guard of their own.
-    ///
-    /// Two module rules apply. **Flush before you interleave:** a model can
-    /// reason *after* it started answering, so the assistant text before the
-    /// phase is finalised first (`App::flush_streaming_segment`, as ToolStart
-    /// does). Otherwise the cell splices into the streaming paragraph:
-    /// `history`, where the thought is appended now, would disagree with
-    /// scrollback, where the text already sits, and a resize repaint would
-    /// reorder them (invariant 4). **Reseat before you commit:** committing
-    /// the cell removes the live block's rows, so the box must not rise off
-    /// the bottom (invariant 3).
+    /// **交错前先收束：** 模型可能在开始回答之后才推理，所以阶段之前的助手
+    /// 文本先收束成独立消息（`App::flush_streaming_segment`，与 ToolStart
+    /// 相同），否则思考项会插进正在流式的段落中间
+    /// （docs/ui/thinking-stream.md）。
     pub(crate) fn settle_reasoning(&mut self) {
         let thinking_secs = self
             .conversation
@@ -794,9 +580,8 @@ impl Session<'_> {
             .thinking_start
             .map_or(0, |start| start.elapsed().as_secs());
         self.conversation.clocks.thinking_start = None;
-        // Nothing was thought: no phase was open (display off), or the phase
-        // produced no text. Drop it and leave the reply intact — flushing here
-        // would split the paragraph for a cell that never gets recorded.
+        // 什么都没想：没有打开的阶段（显示关闭），或阶段没产生文本。丢弃它，
+        // 不拆分回复——收束会为一个永远不会记录的单元格拆开段落。
         if self
             .conversation
             .app
@@ -806,69 +591,36 @@ impl Session<'_> {
             self.conversation.app.finish_reasoning(thinking_secs);
             return;
         }
-        let width = self.screen.screen().width;
-        let can_commit = self.commits_allowed();
-        // Text before the phase becomes a history message of its own, so the
-        // thought follows it in scrollback and history. Usually already done:
-        // `ThinkingStart` flushed as the live block appeared, leaving one
-        // spacer for both header and settled cell. For a model that reasons
-        // before answering it is a no-op too. It remains because this is also
-        // the settle point for an Esc or error mid-phase, and for a phase
-        // whose block never appeared.
-        self.flush_segment(can_commit, width);
-        self.view.render.reset();
-        let Some(reasoning) = self.conversation.app.finish_reasoning(thinking_secs) else {
-            return;
-        };
-        // A thought settled while a read/search group is open stays held with
-        // that group: it is part of the work the group's line represents and
-        // commits with it at close. Until then the thought appears only under
-        // Ctrl+O (docs/ui/tool-groups.md *Thoughts*).
-        if self.conversation.app.tool_group_range().is_some() {
-            return;
-        }
-        if can_commit {
-            let height = self.live_region_height();
-            self.screen.set_view_height(height);
-            self.screen
-                .insert_before(ui::reasoning_lines(&reasoning, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
+        // 阶段之前的文本成为独立的历史消息，思考项因此排在它之后。通常
+        // 已经收束过（`ThinkingStart` 在 live 块出现时收束），这里覆盖
+        // Esc/错误在阶段中途落定、以及 live 块从未出现的情况。
+        self.flush_segment();
+        let _ = self.conversation.app.finish_reasoning(thinking_secs);
     }
 
-    /// Close the assistant text preceding an interleaved cell, so it follows
-    /// that text in scrollback and history. The flush **always** happens and
-    /// records history; the commit alone depends on the view. An empty buffer
-    /// makes it a no-op, which is usual for a batched call whose batch event
-    /// already flushed.
-    fn flush_segment(&mut self, can_commit: bool, width: u16) {
-        // Text cannot belong to an open read/search group, so close the group
-        // before recording the text after it (docs/ui/tool-groups.md).
+    /// 收束交错单元格之前的助手文本：先关闭打开的 read/search 组，再把
+    /// 流式缓冲记录成独立消息。空缓冲是 no-op（批次事件已经收束过）。
+    fn flush_segment(&mut self) {
+        // 文本不可能属于打开的 read/search 组，所以先关闭组，再记录文本
+        // （docs/ui/tool-groups.md）。
         if self
             .conversation
             .app
             .streaming_text()
             .is_some_and(|text| !text.trim().is_empty())
         {
-            self.close_tool_group(can_commit, width);
+            self.close_tool_group();
         }
-        if let Some(segment) = self.conversation.app.flush_streaming_segment()
-            && can_commit
-        {
-            self.screen
-                .insert_before(self.view.render.finish(&segment, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
+        let _ = self.conversation.app.flush_streaming_segment();
     }
 }
 
 impl Session<'_> {
-    /// Close the open read/search group unless the live queue's front call is
-    /// a read, search or listing that will join it (docs/ui/tool-groups.md).
-    /// Batch announcements, call starts and main-turn permission prompts all
-    /// ask this question. An empty queue closes the group, since whatever
-    /// comes next cannot be a read.
-    fn close_group_unless_the_front_reads(&mut self, can_commit: bool, width: u16) {
+    /// 关闭打开的 read/search 组——除非 live 队列的队首是即将加入它的
+    /// read、search 或列目录调用（docs/ui/tool-groups.md）。批次公告、调用
+    /// 开始和主回合的权限提示都会问这个问题。空队列会关闭组，因为接下来
+    /// 的内容不可能是 read。
+    fn close_group_unless_the_front_reads(&mut self) {
         let front_joins = self
             .conversation
             .app
@@ -876,7 +628,7 @@ impl Session<'_> {
             .front()
             .is_some_and(|call| group_kind(call, self.conversation.app.path_display()).is_some());
         if !front_joins {
-            self.close_tool_group(can_commit, width);
+            self.close_tool_group();
         }
     }
 
@@ -967,61 +719,21 @@ impl Session<'_> {
 }
 
 impl Session<'_> {
-    /// A `UserPromptSubmit` hook blocked the prompt (docs/tools/hooks.md).
-    /// Roll the submission back with
-    /// [`zeroth::app::App::block_prompt`]: the message leaves history and
-    /// returns to the composer, and the red reason-only notice is recorded.
-    /// Then purge and repaint so the echoed `❯` message disappears from both
-    /// screen and scrollback; the loop-bottom `recorder.sync` observes the
-    /// shrunken history and rewrites the rollout without it. The caller's
-    /// event arm returns `true`, so `dispatch_after_turn` still snapshots and
-    /// drains the queue.
+    /// `UserPromptSubmit` 钩子拦下了提示（docs/tools/hooks.md）。用
+    /// [`zeroth::app::App::block_prompt`] 回滚这次提交：消息离开历史、回到
+    /// composer，红色通知只记录原因。历史 generation 随之推进，下一帧整帧
+    /// 重建时回显的 `❯` 消息自然消失；循环底部的 `recorder.sync` 看到缩短的
+    /// 历史，重写 rollout 时不再包含它。调用方的事件分支返回 `true`，因此
+    /// `dispatch_after_turn` 仍会快照并排空队列。
     fn halt_for_block(&mut self, reason: &str) {
         self.conversation.app.block_prompt(reason);
-        self.view.render.reset();
         self.conversation.clocks.command_start = None;
-        // The hook replies on the backend thread, so the block may arrive
-        // while an alternate-screen overlay covers the inline view — say the
-        // user pressed Ctrl+O right after Enter. Reflowing now would draw on
-        // the alternate screen, so defer instead: the flag makes the overlay's
-        // return run the purge-rebuild this rollback requires, since history
-        // shrank.
-        if self.conversation.app.nav.view != zeroth::app::View::Conversation {
-            self.overlay_resized = true;
-            return;
-        }
-        // Best-effort, like every repaint from inside an event handler: a
-        // failed write means the terminal is gone, and the next draw tick
-        // repaints regardless.
-        let _ = self.repaint_conversation();
-    }
-
-    /// A withdrawn reply attempt had already reached scrollback — committed
-    /// lines, text finalised before a phase, a settled thought — and history
-    /// now holds none of it. Rebuild the conversation from history, the purge
-    /// every rewind performs, so the screen matches
-    /// (docs/providers/offline.md *A connection lost mid-reply*). An
-    /// alternate-screen overlay defers the rebuild until its return (the purge
-    /// discards the queued commits the attempt left), and an open agent
-    /// session view means the main conversation is off screen anyway; leaving
-    /// that view rebuilds it.
-    fn rewind_withdrawn_rows(&mut self) {
-        if self.conversation.app.nav.view != View::Conversation {
-            self.overlay_resized = true;
-            return;
-        }
-        if self.conversation.app.overlays.agent_view.is_some() {
-            return;
-        }
-        // Best-effort, following `halt_for_block`.
-        let _ = self.repaint_conversation();
     }
 }
 
 impl super::conversation::Conversation {
-    /// Stop the per-command clock when no call remains `Running`. Other cells
-    /// in the batch keep it counting after one resolves, and the delayed
-    /// Ctrl+B hint continues to wait on the batch's own elapsed time.
+    /// 没有调用仍处于 `Running` 时停止逐命令时钟。批次里其他单元格在某个
+    /// 调用解析后仍让它继续计数，延迟的 Ctrl+B 提示继续等待批次自己的耗时。
     fn stop_command_clock_if_idle(&mut self) {
         if !self
             .app

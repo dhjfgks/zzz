@@ -24,6 +24,7 @@
 `  {cwd} ({branch}{dirty})`。
 
 - **cwd**：多级路径默认折叠成 `…/{末级目录}`；太窄再压缩成从右往左的保留片段。
+  颜色是页脚的暗色——路径不是成功状态。
 - **分支**：` (main*)`，`*` 表示有未提交改动；没有分支时整段省略。
 
 ## 第二行：上下文与模型
@@ -43,7 +44,8 @@
 
 右侧：`✻ {model} [{thinking}] [{speed}]`。
 
-- `✻` 是唯一的模型标记，不因 provider 而变。模型 id 带 provider 前缀时只显示最后
+- `✻` 是唯一的模型标记，不因 provider 而变。模型名用页脚最亮的中性墨色，
+  不再是活动强调色（accent 只给正在发生的事）。模型 id 带 provider 前缀时只显示最后
   一段（`commandcode/deepseek/deepseek-v4.1-flash` → `deepseek-v4.1-flash`）。
 - 可推理的模型在名字右边带思考模式（Ctrl+T 轮换），`fast` 速度档同理
   （标准档不写）。两者用同一个“限定词”颜色，读作同一个事实。
@@ -98,7 +100,7 @@
   `the_footer_pins_the_permission_mode_at_the_right_edge`、
   `each_permission_mode_warms_with_what_it_runs_unasked`、
   `a_narrow_footer_truncates_the_left_content_never_the_mode`。
-- 位置行：`footer_line_names_the_model_in_the_accent_and_the_cwd_in_green`、
+- 位置行：`footer_line_names_the_model_and_the_cwd_in_neutral_chrome`、
   `footer_compacts_deep_cwd_to_keep_footer_concise`、
   `footer_line_matches_compact_status_layout`。
 - 上下文与用量：`the_footer_shows_the_context_gauge_when_the_window_is_known`、

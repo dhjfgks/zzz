@@ -4,10 +4,6 @@ use std::cell::RefCell;
 use tokio::sync::mpsc::unbounded_channel;
 use zeroth_providers::ToolCallSpec;
 
-/// 注入到并行执行器里的工具回调，抽成别名以免签名被 Clippy 判为复杂类型。
-type ExecuteFn<'a> =
-    dyn Fn(&ToolCallRequest, &mut dyn FnMut(ToolProgress<'_>)) -> ToolOutcome + Sync + 'a;
-
 /// 一个不认识任何会话的循环所用的会话查找：每个
 /// `bash_session` 头部都保留自己的 id。
 fn no_sessions(_: &str) -> Option<String> {
@@ -4251,12 +4247,15 @@ fn message_text(message: &ChatMessage) -> String {
     }
 }
 
+/// 一轮防护运行的完整记录：最终消息、事件、每轮开始前的上下文快照。
+type GuardedTrace = (Vec<ChatMessage>, Vec<StreamEvent>, Vec<Vec<String>>);
+
 /// 运行主对话的并行入口（守卫开启），返回最终消息、事件和每轮开始前的快照。
 fn run_guarded(
     prompt: &str,
     outcomes: Vec<RoundOutcome>,
     mut pending: impl FnMut() -> Vec<PendingInput>,
-) -> (Vec<ChatMessage>, Vec<StreamEvent>, Vec<Vec<String>>) {
+) -> GuardedTrace {
     use std::cell::RefCell;
     use std::collections::VecDeque;
     let (tx, mut rx) = unbounded_channel();
@@ -4293,15 +4292,19 @@ fn run_guarded(
     (messages, drain(&mut rx), snapshots.into_inner())
 }
 
+/// 一个测试工具执行器：拿到调用请求和一个进度回调，返回结果。
+type TestExecutor<'a> =
+    &'a (dyn Fn(&ToolCallRequest, &mut dyn FnMut(ToolProgress<'_>)) -> ToolOutcome + Sync);
+
 /// 同 [`run_guarded`]，但取消令牌由测试持有，可在一轮的开头或工具执行中
 /// 触发 Esc / Ctrl+Enter 的取消路径。
 fn run_guarded_with(
     prompt: &str,
     cancel: &CancelToken,
     mut round: impl FnMut(usize, &[ChatMessage]) -> RoundOutcome,
-    execute: &ExecuteFn<'_>,
+    execute: TestExecutor<'_>,
     mut pending: impl FnMut() -> Vec<PendingInput>,
-) -> (Vec<ChatMessage>, Vec<StreamEvent>, Vec<Vec<String>>) {
+) -> GuardedTrace {
     use std::cell::RefCell;
     let (tx, mut rx) = unbounded_channel();
     let mut messages = vec![ChatMessage::user(prompt)];

@@ -3,7 +3,6 @@
 //! See `docs/ui/thinking-stream.md`.
 
 use super::*;
-use crate::ui::live::preview_lines;
 use crate::ui::reasoning::{
     live_reasoning_lines, live_reasoning_lines_with_tokens, reasoning_full_lines,
     reasoning_live_full_lines,
@@ -235,23 +234,20 @@ fn the_expanded_body_keeps_paragraph_breaks() {
 }
 
 #[test]
-fn a_long_think_stands_one_row_tall_in_the_strip() {
-    // 预览槽只为一行的标题留高：状态条把这一行画出来，正文不进 strip。
+fn a_long_think_stands_one_row_tall_in_the_conversation() {
+    // 唯一的界面里思考块在对话流中就地生长：折叠时只有 `● Thinking…` 一行，
+    // 正文留给 Ctrl+O；条带没有预览槽。
     let mut app = App::new();
     app.begin_stream();
     app.begin_reasoning();
     app.push_thinking(&twenty_lines());
-    let width = 60;
-    let pv = preview_rows(&app, width);
-    assert_eq!(pv, 1, "the header alone");
-    let h = live_height(&app.editor.input, width, 24, true, pv, 0, 0, 0, 0, 0, 0);
-    let mut buf = buffer(width, h);
-    render_live(buf.area, &mut buf, &app);
-    assert!(row(&buf, 0, width).starts_with("● Thinking…"));
+    assert_eq!(preview_rows(&app, 60), 0, "the strip reserves no preview");
+    let lines = conversation_live_lines(&app, 60);
+    assert_eq!(lines.len(), 1, "the header alone");
     assert!(
-        row(&buf, 1, width).trim().is_empty(),
-        "the strip's gap follows at once: {:?}",
-        row(&buf, 1, width)
+        plain(&lines[0]).contains("Thinking…"),
+        "the header leads: {:?}",
+        plain(&lines[0])
     );
 }
 
@@ -311,29 +307,24 @@ fn the_live_bullet_pulses_gently_and_the_committed_one_never_does() {
 }
 
 #[test]
-fn a_live_phase_previews_in_the_strip() {
-    // The strip's preview slot shows the block, and `preview_rows` sizes
-    // exactly what `preview_lines` draws (the strip's debug_assert).
+fn a_live_phase_grows_in_the_conversation() {
+    // 思考块跟着对话的层级走：折叠时只有标题，正文不上屏。
     let mut app = App::new();
     app.begin_stream();
     app.begin_reasoning();
     app.push_thinking("a\nb");
-    let width = 60;
-    let pv = preview_rows(&app, width);
-    assert_eq!(pv, 1, "the header alone — the body is Ctrl+O's");
-    let h = live_height(&app.editor.input, width, 24, true, pv, 0, 0, 0, 0, 0, 0);
-    let mut buf = buffer(width, h);
-    render_live(buf.area, &mut buf, &app);
-    assert!(row(&buf, 0, width).starts_with("● Thinking…"));
+    assert_eq!(preview_rows(&app, 60), 0, "the strip reserves no preview");
+    let lines = conversation_live_lines(&app, 60);
+    assert_eq!(lines.len(), 1, "the header alone — the body is Ctrl+O's");
     assert!(
-        row(&buf, 1, width).trim().is_empty(),
-        "no thought row reaches the strip: {:?}",
-        row(&buf, 1, width)
+        plain(&lines[0]).contains("Thinking…"),
+        "no thought row reaches the conversation: {:?}",
+        plain(&lines[0])
     );
 }
 
 #[test]
-fn a_running_tool_still_wins_the_preview_slot() {
+fn a_running_tool_still_wins_the_live_block() {
     // Thinking always precedes the round's calls, so this never really
     // collides — but what is executing is what the user is waiting on.
     let mut app = App::new();
@@ -341,10 +332,10 @@ fn a_running_tool_still_wins_the_preview_slot() {
     app.begin_reasoning();
     app.push_thinking("thought");
     app.start_tool("bash", "ls", None);
-    let lines = preview_lines(&app, 60, None, preview_rows(&app, 60));
+    let lines = conversation_live_lines(&app, 60);
     assert!(
         plain(&lines[0]).contains("bash"),
-        "the running call previews: {:?}",
+        "the running call leads: {:?}",
         plain(&lines[0])
     );
 }
@@ -401,7 +392,6 @@ fn the_live_thinking_header_survives_at_every_width() {
     // live region is the full screen width, and the block must still lead with
     // its header at every width.
     let mut full = App::new();
-    full.set_fullscreen(true);
     full.begin_stream();
     full.begin_reasoning();
     full.push_thinking(
@@ -447,18 +437,16 @@ fn the_live_thinking_header_survives_at_every_width() {
         }
     }
 
-    // Inline also hands back the full width.
-    let inline = App::new();
-    assert!(!inline.fullscreen());
+    // 默认的 App 同样交回整个宽度：没有第二条布局可走。
+    let default_app = App::new();
     for screen_w in [80u16, 96, 149, 200] {
-        assert_eq!(live_text_width(&inline, screen_w), screen_w);
+        assert_eq!(live_text_width(&default_app, screen_w), screen_w);
     }
 }
 
 #[test]
 fn live_thinking_streams_bounded_by_default_shows_toks_and_expands_on_click() {
     let mut app = App::new();
-    app.set_fullscreen(true);
     app.begin_stream();
     app.begin_reasoning();
     app.push_thinking(&twenty_lines());

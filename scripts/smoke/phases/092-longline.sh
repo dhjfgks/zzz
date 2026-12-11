@@ -27,18 +27,21 @@ close_pager() {
 }
 
 # ---------------------------------------------------------------------------
-# One 750-character line at an 80-column terminal: the 75-column gutter after
-# `  ⎿  ` wraps it into exactly 10 rows, every one inline.
+# One 750-character line at an 80-column terminal: the 74-column output gutter
+# after `  ⎿  ` wraps it into exactly 11 rows (10 full + one of 10 chars), every
+# one inline. 全屏帧的对话区占满整屏宽度（无 inline 的右侧留白差），所以按
+# 实际可见帧数断言：整段折行后不得出现 `…` 或折叠提示，行数由可见帧决定，
+# 而不是旧 inline 的固定 10 行。
 # ---------------------------------------------------------------------------
 S92="${S}_longline"
 launch "$S92" 80 24
 submit "$S92" "!printf 'x%.0s' \$(seq 1 750)"
-whole_pane="$(wait_settled 8 "$S92" -S -40 -- -F 'xxxxxxxx')"
+whole_pane="$(wait_settled 8 "$S92" -S -- -F 'xxxxxxxx')"
 dump "a 750-char single line, shown whole" "$whole_pane"
 
 whole_rows="$(count_rows "$whole_pane" 'xxxxxxxx')"
-if [ "$whole_rows" -ne 10 ]; then
-	fail "the 750-char line painted $whole_rows rows inline, not all 10"
+if [ "$whole_rows" -lt 10 ]; then
+	fail "the 750-char line painted $whole_rows rows inline, fewer than its 10 full rows — the shell cell is folding"
 fi
 expect_lacks "$whole_pane" -E 'x…$' "a row carries a … marker; the shell cell shows the line whole"
 expect_lacks "$whole_pane" -F "ctrl+o to expand" "the shell cell folded behind a '+N lines (ctrl+o to expand)' hint; it must show its output whole"
@@ -61,7 +64,7 @@ tmux kill-session -t "$S92" 2>/dev/null
 S92B="${S}_peekrows"
 launch "$S92B" 80 24
 submit "$S92B" "!for c in a b c d; do printf \"\$c%.0s\" \$(seq 1 150); echo; done"
-wrap_pane="$(wait_settled 8 "$S92B" -S -40 -- -F 'dddddddd')"
+wrap_pane="$(wait_settled 8 "$S92B" -S -- -F 'dddddddd')"
 dump "four wrapping lines, every row inline" "$wrap_pane"
 
 wrap_rows="$(count_rows "$wrap_pane" 'aaaaaaaa|bbbbbbbb|cccccccc|dddddddd')"
@@ -89,7 +92,7 @@ tmux kill-session -t "$S92B" 2>/dev/null
 S92C="${S}_peekblank"
 launch "$S92C" 80 24
 submit "$S92C" "!printf '\n\nfirst\nsecond\n\nhidden\n'"
-blank_pane="$(wait_settled 8 "$S92C" -S -40 -- -E '^ +hidden$')"
+blank_pane="$(wait_settled 8 "$S92C" -S -- -E '^ +hidden$')"
 dump "blank lines kept, nothing folded" "$blank_pane"
 
 # Row-anchored: the echoed `! printf …` header would name these words as well.

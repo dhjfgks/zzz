@@ -9,7 +9,7 @@ smoke_begin
 # changed: an idle ask modal recorded 34/35 frames whose whole body was
 # `Hide` + a cursor move to the same seat. On a terminal with a cursor-trail
 # animation (kitty's `cursor_trail`) those idle writes play as a flicker.
-# `InlineViewport::draw_still` now returns before any I/O when the buffer and
+# `Screen::draw_full` now returns before any I/O when the buffer and
 # the seat are both unchanged; only the modal's once-a-second Timeout tick may
 # still write. Record the raw stream while the modal is idle and require no
 # Hide+CUP-only frame in it.

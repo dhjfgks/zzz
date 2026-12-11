@@ -71,7 +71,7 @@ sleep 0.5
 # turn's tail and the banner sits just above the visible area, in scrollback.
 # Read both (`-S`): the point is that the banner is still present and still
 # exactly one copy. The count below is the substantive assertion.
-with_scrollback="$(tmux capture-pane -t "$HDR" -p -S -80)"
+with_scrollback="$(pane "$HDR" -S)"
 banner_copies="$(printf '%s\n' "$with_scrollback" | grep -cF "$HEADER_TITLE_MARK")"
 dump "banner + conversation after the Ctrl+O round trip" "$with_scrollback"
 tmux kill-session -t "$HDR" 2>/dev/null

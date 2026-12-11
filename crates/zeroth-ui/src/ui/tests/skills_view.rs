@@ -7,7 +7,7 @@ use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::ui::theme::{
-    GAP_ROWS, SKILLS_HINT, SKILLS_NO_MATCH, SKILLS_NONE_FOUND, SKILLS_OFF_MARK, SKILLS_ON_MARK,
+    SKILLS_HINT, SKILLS_NO_MATCH, SKILLS_NONE_FOUND, SKILLS_OFF_MARK, SKILLS_ON_MARK,
     SKILLS_SESSION_OFF, SKILLS_TITLE, STATUS_GAP_ROWS, STATUS_ROWS, model_active_color,
     model_meta_color, model_selected_color, settings_value_color, settings_value_off_color,
 };
@@ -314,16 +314,16 @@ mod header {
     }
 
     #[test]
-    fn the_menu_reserves_the_running_turn_strip_above_it() {
-        // `/skills` 只取代输入区——流式条带保留自己的行，回合中打开它绝不会
-        // 遮住正在执行的内容。
+    fn the_menu_keeps_the_status_strip_above_it() {
+        // `/skills` 只取代输入区——状态行保留自己的行；运行中的工具格属于
+        // 对话尾部。
         let mut app = two_skill_app();
         let idle = skills_menu_height(&app, 78, 200).expect("open");
         app.begin_stream();
         app.start_tool("Bash", "cargo test", None);
         let preview = preview_rows(&app, 78);
-        assert!(preview > 0, "the running tool previews mid-turn");
-        let strip = preview + GAP_ROWS + STATUS_ROWS + STATUS_GAP_ROWS;
+        assert_eq!(preview, 0, "the live cell lives in the conversation");
+        let strip = STATUS_ROWS + STATUS_GAP_ROWS;
         assert_eq!(skills_menu_height(&app, 78, 200), Some(idle + strip));
     }
 }

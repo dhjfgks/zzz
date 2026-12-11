@@ -4,11 +4,12 @@
 `live.rs`、`view_flow.rs`、`docs/ui/full-screen.md` 与
 `scripts/smoke/phases/106-stripflow.sh` 引用。
 
-## 底部锚定，头部进 scrollback
+## 底部锚定，头部进应用尾部
 
 strip 的内容长过分配给它的行数时，它保留**最后**几行——最新的流式行、`+N lines` 页脚、
-状态行——头部则通过 `ui::view_flow` 的 strip 分支进入 scrollback，**而不是被丢弃**
-（`render_strip`）。一切放得下时这是一次无操作的重排，那是任何有余量的终端的常态。
+状态行——头部则通过 `ui::view_flow` 的 strip 分支进入**应用自己的滚动窗口**，
+**而不是被丢弃**（`render_strip`）。一切放得下时这是一次无操作的重排，那是任何
+有余量的终端的常态。
 
 从前 strip 是 live region 唯一的弹性子项，放不下的行直接丢：短终端上，一个运行中的命令
 先丢 `+N lines (Ns)` 页脚和 ctrl+b 提示，再丢输出，再丢头部，最后连 spinner 状态行也没了——
@@ -23,7 +24,7 @@ strip 的内容长过分配给它的行数时，它保留**最后**几行——�
 `strip_lines` 请求 `strip_rows(has_status, preview_n, hang_rows) + queued_rows + toast_rows`
 行，所以 `live_height` / `live_layout` 预留的和这里画出的**天然一致**。`preview_n` 取内容的
 完整诉求——被挤压的区域里 strip 会比它的 rect 更高，底部锚定于是掉头，而掉落的头由
-`view_flow` 提交进 scrollback。
+`view_flow` 接进应用尾部。
 
 ## 预留宽度 = 绘制宽度
 

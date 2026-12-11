@@ -159,13 +159,11 @@ pub(super) fn preview_lines(
     rows: u16,
 ) -> Vec<Line<'static>> {
     let rows = usize::from(rows);
-    // The screen-owning mode's conversation **is** the tail, live cells
-    // included: the strip above the composer keeps only the status line and
-    // its tip, so nothing here has a preview to draw
-    // ([`conversation_live_lines`], docs/ui/full-screen.md). An agent session
-    // view is the exception — its stream is a column of its own and keeps the
-    // strip's cells.
-    if app.fullscreen() && app.viewed_agent().is_none() {
+    // 对话**就是**尾部，实时单元格也在其中：输入框上方的流式条只保留
+    // 状态行和提示，因此这里没有预览要画
+    // （[`conversation_live_lines`]，docs/ui/full-screen.md）。agent 会话
+    // 视图例外——它的流是一列独立的单元格，保留条带格子。
+    if app.viewed_agent().is_none() {
         return Vec::new();
     }
     if let Some(run) = app.viewed_agent() {
@@ -232,33 +230,28 @@ pub(super) fn preview_lines(
     }
 }
 
-/// The live cells that belong at the **end of the conversation** in the
-/// screen-owning mode: the running tool/agent/write cell, the open read group,
-/// or an open thinking phase's block — the same content the inline strip
-/// previews, growing in the transcript instead of sitting in a fixed slot above
-/// the composer (`docs/ui/thinking-stream.md`, `docs/ui/tool-streaming.md`).
-/// Appended after the streaming reply, so a turn's cells appear in the order it
-/// produced them and scroll with it; when the phase or call settles, its
-/// committed line takes their place.
+/// 属于**对话结尾**的实时单元格：运行中的工具/agent/write 格、打开的读取
+/// 组，或打开中的思考块——它们不坐在输入框上方的固定槽里，而是在对话流里
+/// 就地生长（`docs/ui/thinking-stream.md`、`docs/ui/tool-streaming.md`）。
+/// 追加在流式回复之后，所以一个回合的格子按产生顺序出现并随对话滚动；阶段
+/// 或调用落定后，提交行接管它们的位置。
 ///
-/// Empty in the inline mode (a committed row cannot be taken back, so the live
-/// block stays in the strip) and in an agent session view (which keeps its own
-/// strip). The reasoning block here is the **whole** thought, not the strip's
-/// three-row tail — that is the point of putting it in the conversation.
+/// agent 会话视图返回空（它保留自己的流式条）。这里的思考块是**整段**思考，
+/// 不是条带的三行尾部——这正是把它放进对话的意义。
 #[must_use]
 pub fn conversation_live_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     conversation_live_lines_with_reasoning_expanded(app, width, false)
 }
 
-/// [`conversation_live_lines`] with explicit expansion state for the live
-/// thinking block: collapsed by default (bounded tail preview), expandable on click.
+/// [`conversation_live_lines`] 的可展开版本：思考块默认折叠（有界尾部预览），
+/// 点击展开。
 #[must_use]
 pub fn conversation_live_lines_with_reasoning_expanded(
     app: &App,
     width: u16,
     reasoning_expanded: bool,
 ) -> Vec<Line<'static>> {
-    if !app.fullscreen() || app.viewed_agent().is_some() {
+    if app.viewed_agent().is_some() {
         return Vec::new();
     }
     // The precedence is `preview_lines`'s — what is genuinely executing wins,
@@ -738,8 +731,6 @@ fn footer_slot_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         vec![shell_mode_line()]
     } else if app.composer.backtrack.primed {
         vec![backtrack_hint_line()]
-    } else if app.agent_selection().is_some() {
-        vec![agent_hint_line(app)]
     } else {
         footer_lines(app, width)
     }
@@ -788,7 +779,6 @@ fn footer_key(app: &App, width: u16) -> u64 {
         .hash(&mut hasher);
     app.shell_mode.hash(&mut hasher);
     app.composer.backtrack.primed.hash(&mut hasher);
-    app.agent_selection().hash(&mut hasher);
     app.turn_steerable().hash(&mut hasher);
     app.editor.input.is_empty().hash(&mut hasher);
     app.images.len().hash(&mut hasher);
@@ -1411,13 +1401,7 @@ pub fn render_workspace_live_cached(
     }
     scene.compose(buf);
 
-    // The agent roster below the footer — the persistent `● main` + `◯ …`
-    // list while agents exist (docs/agents/agent-tool.md).
-    if app.fullscreen() {
-        return super::session_bar::render_session_bar(agent_area, buf, app);
-    }
-    if agent_rows > 0 {
-        Paragraph::new(agent_list_lines(app, agent_area.width)).render(agent_area, buf);
-    }
-    SessionBarHits::default()
+    // 页脚下方的 agent 花名册——有 agent 时持久的 `● main` + `◯ …` 列表
+    // （docs/agents/agent-tool.md）。
+    super::session_bar::render_session_bar(agent_area, buf, app)
 }

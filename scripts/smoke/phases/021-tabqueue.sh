@@ -30,8 +30,15 @@ poll 3 steering_visible
 steering="$(pane "$queued_sess")"
 dump "captured pane (world via Enter + later via Tab queued above the box)" "$steering"
 
-# Turn 1, then the separate Tab turn.
-finished="$(wait_summaries 45 "$queued_sess" 2 -S -100)"
+# Turn 1, then the separate Tab turn. Full-screen has no terminal scrollback;
+# wait for the Tab turn's column-0 bubble, then for the turn to go idle, and
+# read the history plus the current frame (whose strip holds the last summary).
+wait_for 45 "$queued_sess" -E '^❯ later' ||
+	fail "the Tab follow-up turn never started"
+wait_turn_idle 45 "$queued_sess" || fail "the Tab follow-up turn never finished"
+finished="$(pane "$queued_sess" -S -100)"
+finished="$finished
+$(pane "$queued_sess")"
 dump "captured pane (the Tab follow-up ran as a separate second turn)" "$finished"
 tmux kill-session -t "$queued_sess" 2>/dev/null
 

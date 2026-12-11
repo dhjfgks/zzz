@@ -147,6 +147,7 @@ fn main() {
         api_base: None,
         cache_key: Some(format!("session-probe-{}", std::process::id())),
         service_tier: None,
+        wire_api: None,
     };
     let cfg = providers.model_config(&selection).expect("a model config");
 

@@ -4,9 +4,9 @@
 //! sequence reads as a single narrative rather than a set of independent
 //! builders. In particular: permissions are loaded first, because the backend
 //! must be constructed around a gate that already knows this project's rules;
-//! the banner goes into scrollback before any restored transcript; and the
-//! `/resume` overlay is opened at the very end so it covers a screen whose
-//! first repaint has already been requested.
+//! the history is restored before the first frame, whose banner and transcript
+//! are composed from it; and the `/resume` overlay is opened at the very end so
+//! it covers a screen whose first repaint has already been requested.
 //!
 //! Two things are intentionally absent from the startup path. The
 //! `EventStream` is not constructed until after `main` has synchronously
@@ -27,7 +27,6 @@ use std::collections::HashMap;
 use std::io;
 
 use ratatui::crossterm::event::EventStream;
-use ratatui::text::Line;
 
 use zeroth::agents::AgentRegistry;
 use zeroth::app::{App, Spinner, ToastKind};
@@ -38,7 +37,7 @@ use zeroth::paste::PasteBurst;
 use zeroth::project_doc;
 use zeroth::scratchpad;
 use zeroth::stream::StreamEvent;
-use zeroth::term::InlineViewport;
+use zeroth::term::Screen;
 use zeroth::ui;
 
 use super::history_store::InputHistoryStore;
@@ -47,7 +46,6 @@ use super::permission::PermissionStore;
 use super::recorder::SessionRecorder;
 use super::shell::{SHELL_POLL_INTERVAL, SHELL_QUIT_KILL_WINDOW};
 use super::startup::{LoadedSession, Startup, StartupSession};
-use super::view::RESIZE_REFLOW_MAX_ROWS;
 use super::workers::{ModelFetch, spawn_file_search_worker};
 use super::{Session, StatusClocks, config, host};
 
@@ -62,7 +60,7 @@ impl<'t> Session<'t> {
     /// overlay. Any `[PROMPT]` rides along and is submitted as the first turn
     /// once the frame has been requested.
     pub(crate) fn bootstrap(
-        term: &'t mut InlineViewport,
+        term: &'t mut Screen,
         startup: Startup,
         host: Option<&super::host::Host>,
     ) -> io::Result<Self> {
@@ -71,7 +69,6 @@ impl<'t> Session<'t> {
             prompt,
             permission_mode,
             print,
-            fullscreen: _,
         } = startup;
         // Headless runs (`docs/cli/headless.md`) use the same session object
         // but show nothing and have nobody to answer prompts. The headless
@@ -93,9 +90,7 @@ impl<'t> Session<'t> {
 
         let _t_early = super::timing::TimingGuard::new("startup.early");
         let mut app = App::new();
-        // The viewport decides whether scroll keys belong to the conversation
-        // or stay with the composer (`docs/ui/full-screen.md`).
-        app.set_fullscreen(term.fullscreen());
+        // 交互界面始终使用全屏按键与布局；无屏运行不会创建输入事件流。
         // Time enters the pure core only through this injection. Items are
         // stamped with local time, displayed in the Ctrl+O transcript
         // (`docs/ui/timestamps.md`).
@@ -592,26 +587,16 @@ impl<'t> Session<'t> {
         let (restore_tx, restore_rx) = tokio::sync::mpsc::unbounded_channel();
 
         let cwd_display = ui::display_cwd(&cwd, home.as_deref());
-        // The streamed reply carries path links as it commits: give both
-        // renderers the session's path policy once (`docs/ui/rich-links.md`).
-        let mut render = ui::StreamRender::new();
-        render.set_paths(Some(app.path_display().clone()));
-        let mut agent_render = ui::StreamRender::new();
-        agent_render.set_paths(Some(app.path_display().clone()));
         if !headless {
             models.set_wakeup(wakeup_tx);
         }
         let _t = super::timing::TimingGuard::new("startup.session-build");
         let mut session = Self {
             screen: super::screen::Screen::new(term),
-            view: super::view::ConversationView {
-                render,
-                agent_render,
-                ..super::view::ConversationView::default()
-            },
+            view: super::view::ConversationView::default(),
             burst: PasteBurst::new(),
             // Invariant 1: the `EventStream` is created HERE — after
-            // `InlineViewport::init` (in `main`) queried the cursor position over
+            // `Screen::init` 在 `main` 中同步完成游标查询，
             // stdin, synchronously — so it is the sole stdin reader from now on.
             // A headless run creates none: building one opens the controlling
             // terminal, which a cron job or a CI step does not have.
@@ -632,8 +617,6 @@ impl<'t> Session<'t> {
             settings_path,
             tips_saved: Some(tips_next),
             clipboard_lease: None,
-            overlay_resized: false,
-            flowed_view: None,
             conversation: super::conversation::Conversation {
                 app,
                 models,
@@ -926,18 +909,9 @@ impl<'t> Session<'t> {
             }
             return Ok(());
         }
-        // Say what the coming seconds are for *before* paying them. The
-        // notice needs its own forced frame: `insert_before` only queues, and
-        // the loop's first draw tick sits on the far side of the snapshot.
-        // Committed ahead of `paint_first_frame`'s banner it lands above it
-        // in scrollback — chrome like the banner, never in `history`, and (a
-        // one-time startup fact) not re-emitted by a purge rebuild. A warm
-        // store with nothing new probes as zero and stays quiet, so ordinary
-        // relaunches cost no extra frame.
+        // 扫描前先显示原因；提示不进会话历史，后台快照完成后仍由状态更新接手。
         if let Some(notice) = checkpoint::snapshot_notice(&cost) {
-            let width = self.screen.screen().width;
-            self.screen
-                .insert_before(ui::startup_notice_lines(&notice, width));
+            self.toast(notice, ToastKind::Info);
             self.draw_conversation()?;
         }
         // The snapshot walks the whole tree; run it on its own thread so the
@@ -1127,44 +1101,8 @@ impl<'t> Session<'t> {
     /// transcript) and schedule the first paint — then, for a bare `--resume`,
     /// open the session picker over it.
     fn paint_first_frame(&mut self, picker: bool) -> io::Result<()> {
-        // The startup header banner (docs/ui/header.md): the gradient mascot +
-        // version + cwd, committed to scrollback once here and re-emitted atop
-        // every full repaint (resize, `/clear`) by the repaint. Pure chrome — it
-        // never enters `history`, so it reaches neither the model nor the
-        // `/resume` rollout. It flows in through the normal flicker-free pipeline
-        // (the next draw writes it above the box in one synchronized frame).
-        let _t = super::timing::TimingGuard::new("startup.header");
-        let width = self.screen.screen().width;
-        if !self.screen.is_full() {
-            self.screen
-                .insert_before(ui::header_lines(&self.conversation.app, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
-        // A --continue/--resume load commits the loaded conversation under the
-        // banner through the same pipeline (docs/cli/cli.md) — insert_before, never a
-        // Purge: a fresh launch must not wipe the user's terminal scrollback (the
-        // picker's mid-session purge exists to drop the *previous* conversation's
-        // rows; at startup there are none). Capped like every full rebuild.
-        if !self.screen.is_full() && !self.conversation.app.conversation.history.is_empty() {
-            // A very long resume repaints only the tail into scrollback: the
-            // whole 10,000-turn render is tens of MB of `Line`s that the
-            // allocator keeps resident afterwards (`docs/ops/performance.md`).
-            // The conversation in `history` is unchanged; Ctrl+O still shows
-            // the whole transcript.
-            const RESUME_REPAINT_MAX_ITEMS: usize = 500;
-            let history = &self.conversation.app.conversation.history;
-            let tail = history.len().saturating_sub(RESUME_REPAINT_MAX_ITEMS);
-            let lines: Vec<Line<'static>> = ui::repaint_lines(
-                &history[tail..],
-                width,
-                RESIZE_REFLOW_MAX_ROWS,
-                self.conversation.app.path_display(),
-                self.conversation.app.settings().verbose,
-            );
-            self.screen.insert_before(lines);
-        }
-        self.frame.schedule_frame(); // first paint
-        drop(_t);
+        // 首帧从应用历史合成；banner 和恢复的会话不再单独写入终端。
+        self.frame.schedule_frame();
         // Bare --resume boots into the /resume picker (docs/cli/cli.md): the
         // `OpenResumePicker` arm run before the first event. The header lines
         // queued above stay pending under the overlay: a dismissal's return

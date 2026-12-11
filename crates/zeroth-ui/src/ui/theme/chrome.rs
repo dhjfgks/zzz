@@ -82,13 +82,12 @@ pub fn status_detail_color() -> Color {
     tool_dim_color()
 }
 
-/// The `Thinking for {m}` clause — the palette's purple, the one hue on the
-/// line that means *reasoning*: the footer's thinking mode wears it too
-/// ([`footer_qualifier_color`]), so the effort and the thinking it buys read
-/// as one fact. Apart from the dim metrics and the amber retry clause in
-/// every theme (`docs/ui/status-indicator.md`).
+/// The `Thinking for {m}` clause — quietly secondary, not a second accent.
+/// Focus reserves hue for the live spinner and for warnings/errors; reasoning
+/// is a state, so it wears the muted ink and lets the metrics stay dim
+/// (`docs/ui/status-indicator.md`).
 pub fn status_thinking_color() -> Color {
-    palette().purple
+    palette().text_muted
 }
 
 /// Amber — the `retrying {n}/{max}` clause. A warning hue (One-Dark yellow),
@@ -504,24 +503,23 @@ pub fn footer_color() -> Color {
     tool_dim_color()
 }
 
-/// The model's name — the accent, cyan model (its status line with
-/// theme colours on): what the session talks to is the row's first fact.
-/// The separators stay [`footer_color`], so the named things stand out from
-/// the punctuation between them (`docs/ui/footer.md`).
+/// The model's name — the footer's brightest neutral, never the live accent.
+/// The footer is chrome; the model is a fact, not the action
+/// (`docs/ui/footer.md`).
 pub fn footer_model_color() -> Color {
-    menu_selected_color()
+    palette().text_muted
 }
 
 /// The model's qualifiers beside its name — the Ctrl+T thinking mode and a
-/// selected speed tier (`medium fast`) — in the status line's thinking
-/// colour ([`status_thinking_color`]), one colour for what those keys turn.
+/// selected speed tier (`medium fast`) — dim with the rest of the footer.
 pub fn footer_qualifier_color() -> Color {
-    status_thinking_color()
+    footer_color()
 }
 
-/// The working directory — green, path colour.
+/// The working directory — dim, like the rest of the footer. A path is not a
+/// success signal; Focus keeps green for finished tools.
 pub fn footer_cwd_color() -> Color {
-    tool_ok_color()
+    footer_color()
 }
 
 /// The context gauge for `used` of a `window`-token window that compacts at
@@ -684,9 +682,10 @@ pub fn header_gradient_at(col: usize, total: usize) -> Color {
     lerp_color(header_gradient_start(), header_gradient_end(), t)
 }
 
-/// The version badge + hint-token colour — the cyan accent, so they pop.
+/// The version badge + hint-token colour — the live accent, so the banner's
+/// one call to action pops while inline code stays body ink.
 pub fn header_accent_color() -> Color {
-    inline_code_color()
+    menu_selected_color()
 }
 
 /// The tagline / separator colour — dim, like the footer.
@@ -787,12 +786,7 @@ pub const AGENT_BODY_INDENT: &str = "       ";
 
 pub const AGENT_NESTED_INDENT: &str = "     ";
 
-/// The footer roster (the persistent agent list under the footer): the
-/// selection marker, the main row's bullet, and an agent row's circle.
-pub const AGENT_LIST_MARKER: &str = "❯ ";
-
-pub const AGENT_LIST_INDENT: &str = "  ";
-
+/// The session bar's bullets: the main row and an agent row.
 pub const AGENT_MAIN_BULLET: &str = "● ";
 
 pub const AGENT_ROW_BULLET: &str = "◯ ";

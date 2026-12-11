@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
-# Phase 151 — a subagent's SubagentStart hooks leave their cell on its own transcript
+# Phase 151 — 子 agent 的 SubagentStart hook 单元格只留在它自己的转录
 
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
 
-# The hook-run cell from docs/tools/hooks.md, exercised end to end against a
-# stub provider. One foreground agent is launched by the lead, and before its
-# first round two SubagentStart hooks fire on the agent's own thread: the first
-# briefs it through plain stdout (that event's context), the second exits 2,
-# which cannot block anything at that point. Desired outcomes:
-#   * the agent's first request contains the briefing, wrapped and labelled,
-#     and never the exit-2 reason — that reason belongs to the user;
-#   * the agent's session view carries `● Ran 2 SubagentStart hooks` beneath
-#     the task it opened on: a context row, then the reason as a message;
-#   * that cell stays on the agent's transcript; the lead never sees it.
+# 用本地 provider 桩覆盖 hook 单元格的归属：主会话启动一个前台 agent，
+# 两个 SubagentStart hook 在它自己的线程里运行。stdout 给它上下文；exit 2
+# 在此没有可阻止的事，只把原因告知用户。它的首个请求必须有带标签的简报、
+# 没有 exit-2 原因；它自己的转录在任务下面保留一格，先上下文行后原因行；
+# 切回主会话后这格不能串进来。
 S151="${S}_subagenthookcell"
 WORKDIR="$(work_dir subagenthook)"
 STUB_LOG="$SMOKE_TMP/hookstub151.log"
@@ -154,16 +149,18 @@ if grep -q -F "smoke151 no deploys on Fridays" "$STUB_LOG"; then
 	fail "a SubagentStart hook's exit-2 reason reached the agent"
 fi
 
-# ---- the agent's session view: hooks' cell under its task ----
-# Down opens the roster on `● main`; Down again lands on the agent; Enter opens
-# its session view (the walk from phase 96).
-HOOK_CELL="● Ran 2 SubagentStart hooks (ctrl+o to expand)"
+# hook 格属于 agent 自己的会话：↓ 聚焦会话条，→ 到 agent 标签，再 Enter。
+# 卡片的 rail、状态字形与展开提示不决定归属，只匹配表头正文，随后校验行序。
+HOOK_CELL="Ran 2 SubagentStart hooks"
 keys "$S151" Down
 sleep 0.15
-keys "$S151" Down
+keys "$S151" Right
 sleep 0.15
 keys "$S151" Enter
 wait_for 10 "$S151" -E '^❯ Survey the repo\.' || fail "the agent's session view did not open"
+# 进入视图后先回到尾部再读。桩仍扣住首个回答，任务与 hook 格就是当前历史；
+# -S 在运行中只读当前屏，不会去翻尚在改变的页面。
+keys "$S151" C-End
 agent_view="$(wait_pane 10 "$S151" -S -200 -- -F "$HOOK_CELL")" ||
 	fail "the agent's session view shows no SubagentStart cell"
 dump "the agent's session view, its hooks' cell under its task" "$agent_view"
@@ -171,9 +168,9 @@ dump "the agent's session view, its hooks' cell under its task" "$agent_view"
 cell_rows="$(rows_below "$agent_view" "$HOOK_CELL" 2)"
 first_row="$(printf '%s\n' "$cell_rows" | sed -n 1p)"
 second_row="$(printf '%s\n' "$cell_rows" | sed -n 2p)"
-expect_has "$first_row" -F "⎿  Context added by SubagentStart hook" \
+expect_has "$first_row" -F "Context added by SubagentStart hook" \
 	"the cell lost its context row (saw: $cell_rows)"
-expect_has "$second_row" -F "⎿  smoke151 no deploys on Fridays" \
+expect_has "$second_row" -F "smoke151 no deploys on Fridays" \
 	"the exit-2 reason is not a message row under the cell (saw: $cell_rows)"
 
 task_line="$(printf '%s\n' "$agent_view" | grep -nF '❯ Survey the repo.' | cut -d: -f1 | head -1)"
@@ -183,13 +180,27 @@ if [ -z "$task_line" ] || [ -z "$cell_line" ] || [ "$task_line" -ge "$cell_line"
 fi
 
 touch "$RELEASE"
-wait_pane 30 "$S151" -S -300 -- -F "Surveyed: nothing to report." >/dev/null ||
+wait_for 30 "$S151" -F "Surveyed: nothing to report." ||
 	fail "the agent never answered in its session view"
+wait_turn_idle 30 "$S151" || fail "the agent's own turn never settled"
+agent_done="$(pane "$S151" -S -300)"
+expect_has "$agent_done" -F "$HOOK_CELL" "the agent lost its hook cell after answering"
+expect_has "$agent_done" -F "Surveyed: nothing to report." "the agent lost its settled answer"
 
-# ---- back with the lead: the cell belongs to the agent alone ----
-keys "$S151" Escape
-lead_view="$(wait_settled 40 "$S151" -S -300 -- -F 'All done.')" || fail "the lead's turn never ended"
+# 选择标签后焦点仍可能在条上，Esc 只交回 composer；明确选 main，避免把仍在
+# agent 会话的屏幕当作主会话。先等主回合空闲，再读它的完整历史。
+keys "$S151" Down
+keys "$S151" Left
+keys "$S151" Enter
+# 主会话的条以 `● main` 开头；agent 视图里 main 会降为 `◯ main`。
+wait_for 5 "$S151" -E '^● main' || fail "the session bar did not return to main"
+wait_for 5 "$S151" -E '^❯ smoke151 brief$' || fail "the main conversation did not come back"
+wait_turn_idle 40 "$S151" || fail "the lead's turn never ended"
+lead_view="$(pane "$S151" -S -300)"
 dump "the lead's conversation" "$lead_view"
+expect_has "$lead_view" -F 'All done.' "the lead never answered after the agent returned"
+expect_has "$lead_view" -E '^❯ smoke151 brief$' "the main conversation was not restored"
 expect_lacks "$lead_view" -F "SubagentStart hook" "the agent's hook cell showed on the lead's conversation"
+expect_lacks "$lead_view" -F "smoke151 no deploys on Fridays" "the agent's hook message leaked into the lead's conversation"
 
 tmux kill-session -t "$S151" 2>/dev/null

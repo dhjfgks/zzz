@@ -36,7 +36,10 @@ pub struct Seg {
 
 /// 代码块或文件单元格用的语法主题——`/theme` 目录里一个条目对应一个
 /// （`docs/ui/theme.md`）：每个都与它配套的界面色板同一家族，于是回复里的代码和
-/// 周围的界面不会打架。[`CodeTheme::ALL`] 按目录顺序列出它们。
+/// 周围的界面不会打架。[`CodeTheme::ALL`] 按目录顺序列出它们；末尾的 [`Focus`]
+/// 是默认 Zeroth 主题自己的语法，没有单独的 `/theme` 条目。
+///
+/// [`Focus`]: CodeTheme::Focus
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CodeTheme {
     /// Catppuccin Mocha——默认。
@@ -62,11 +65,14 @@ pub enum CodeTheme {
     Monokai,
     /// 终端自己的 ANSI 色板：每个角色都是命名色，于是代码跟着终端配色走。
     Ansi,
+    /// Zeroth 默认主题的 Focus 语法：只保留关键字青、字符串鼠尾草、数字暖沙
+    /// 三个色相，其余角色退到中性墨色，代码块不再和活动回合抢注意力。
+    Focus,
 }
 
 impl CodeTheme {
     /// 全部主题，按 `/theme` 目录的顺序。
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::CatppuccinMocha,
         Self::CatppuccinMacchiato,
         Self::CatppuccinFrappe,
@@ -78,6 +84,7 @@ impl CodeTheme {
         Self::SolarizedDark,
         Self::Monokai,
         Self::Ansi,
+        Self::Focus,
     ];
 
     /// 主题在目录里的名字——`/theme` 选择器与 `bat --theme` 用的就是它。
@@ -95,6 +102,7 @@ impl CodeTheme {
             Self::SolarizedDark => "Solarized Dark",
             Self::Monokai => "Monokai",
             Self::Ansi => "ansi",
+            Self::Focus => "Focus",
         }
     }
 }

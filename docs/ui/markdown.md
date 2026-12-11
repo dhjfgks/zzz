@@ -74,7 +74,7 @@
 - 块：`bullet_and_ordered_lists_use_expected_markers`、
   `ordered_lists_renumber_from_their_start`、`task_items_render_checkboxes`、
   `blocks_are_separated_by_exactly_one_blank_line`、
-  `a_blockquote_renders_as_quoted_text`、`a_blockquote_wears_accent_green`、
+  `a_blockquote_renders_as_quoted_text`、`a_blockquote_wears_muted_ink`、
   `headings_keep_the_hashes_and_their_per_level_style`、
   `a_thematic_break_renders_an_em_dash_rule`、
   `indented_code_renders_verbatim`、`code_is_syntax_highlighted`、

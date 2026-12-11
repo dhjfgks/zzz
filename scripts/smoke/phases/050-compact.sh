@@ -24,12 +24,16 @@ dump "captured pane (/compact with nothing to compact)" "$blank_compact"
 # Put one real turn on the transcript; every canned reply closes on the same
 # hand-off sentence, so wait for it to appear and the screen to stop moving.
 submit "$sess" "hello there"
-wait_settled 12 "$sess" -F "$SETTLED_REPLY"
+# 全屏下长回复锚在首行，收尾的 handoff 句可能落在可见窗口下方；回合结束的
+# 信号是状态行形状消失，不是 SETTLED_REPLY 出现在屏幕。等空闲再输入 /compact。
+wait_turn_idle 25 "$sess" || fail "the first turn never finished"
+keys "$sess" C-End
+sleep 0.2
 
 type_text "$sess" "/compact"
 sleep 0.3
 keys "$sess" Enter
-compacted="$(wait_pane 20 "$sess" -S -80 -- -F "Context compacted")"
+compacted="$(wait_pane 20 "$sess" -S -- -F "Context compacted")"
 dump "captured pane (after /compact — marker cell, summary never rendered)" "$compacted"
 
 # After compaction the derived context should carry the bridge instead of the

@@ -62,7 +62,7 @@ up_stop() {
 	wait "$UP_SERVER" 2>/dev/null
 	UP_SERVER=""
 }
-UP_BASE="env -u ZEROTH_UPDATE_CHECK NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 ZEROTH_TUI=inline ZEROTH_PROJECT_CONFIG=0 ZEROTH_CHECKPOINTS=0 ZEROTH_HISTORY_FILE=/dev/null ZEROTH_SKILLS_DIR=$SMOKE_SKILLS ZEROTH_AGENTS_DIR=$SMOKE_AGENTS ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS"
+UP_BASE="env -u ZEROTH_UPDATE_CHECK NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 ZEROTH_PROJECT_CONFIG=0 ZEROTH_CHECKPOINTS=0 ZEROTH_HISTORY_FILE=/dev/null ZEROTH_SKILLS_DIR=$SMOKE_SKILLS ZEROTH_AGENTS_DIR=$SMOKE_AGENTS ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS"
 up_quit() {
 	submit "$S116" "/quit"
 	sleep 0.6
@@ -132,7 +132,7 @@ up_quit
 # channel's status file carries the check) — never settings.json.
 tmux new-session -d -s "$S116" -x 100 -y 34 "$UP_BASE ZEROTH_UPDATE_URL=http://127.0.0.1:$UP_PORT/test/zeroth ZEROTH_CONFIG_DIR=$UP_TMP/home $BIN"
 sleep 1.5
-up_second="$(tmux capture-pane -t "$S116" -p -S -40)"
+up_second="$(pane "$S116" -S)"
 dump "the relaunch (no second card today)" "$up_second"
 if printf '%s' "$up_second" | grep -qF "$UP_CARD"; then
 	fail "the relaunch repeated the card on the same day"
@@ -170,7 +170,7 @@ up_quit
 # the environment cannot be cycled around from inside the app.
 tmux new-session -d -s "$S116" -x 100 -y 34 "$UP_BASE ZEROTH_UPDATE_CHECK=0 ZEROTH_UPDATE_URL=http://127.0.0.1:$UP_PORT/test/zeroth ZEROTH_CONFIG_DIR=$UP_TMP/off $BIN"
 sleep 1.5
-up_off="$(tmux capture-pane -t "$S116" -p -S -40)"
+up_off="$(pane "$S116" -S)"
 if printf '%s' "$up_off" | grep -qF "$UP_CARD"; then
 	fail "ZEROTH_UPDATE_CHECK=0 still showed the card"
 fi
@@ -198,7 +198,7 @@ for _ in $(seq 1 50); do
 	sleep 0.1
 done
 sleep 0.5
-up_current="$(tmux capture-pane -t "$S116" -p -S -40)"
+up_current="$(pane "$S116" -S)"
 dump "a launch against the current version" "$up_current"
 if printf '%s' "$up_current" | grep -qF "$UP_CARD"; then
 	fail "an up-to-date build was told to update"

@@ -3,7 +3,6 @@ use super::*;
 
 fn workspace() -> App {
     let mut app = App::new();
-    app.set_fullscreen(true);
     app.start_agent_group(false, &agent_specs(false));
     app
 }
@@ -99,27 +98,40 @@ fn workspace_focus_tracks_identity_when_roster_changes() {
 }
 
 #[test]
-fn workspace_main_only_and_inline_have_distinct_focus_paths() {
+fn workspace_down_targets_the_shell_count_or_the_session_bar() {
     let mut app = app_with_shells(&["sleep 99"]);
     app.on_key(key(KeyCode::Down));
     assert!(app.background_focused());
     assert_eq!(app.session_bar_focused(), None);
-    // Full screen with shells but no agent tabs: the bar holds only
-    // `● main · 1 shell`, whose count is the one thing worth acting on, so ↓
-    // lights it rather than focusing a bar with nothing to switch to. Enter
-    // then opens the manager (docs/ui/redesign.md §1.11).
+    // 有 shell 但没有 agent 标签时，条上只有 `● main · 1 shell`，计数是唯一
+    // 可操作的东西：↓ 点亮它，而不是聚焦一个无处可切的条；Enter 随后打开
+    // 管理器（docs/ui/redesign.md §1.11）。
     let mut app = App::new();
-    app.set_fullscreen(true);
     app.bg_started("shell", "sleep 99", None, false, None);
     app.on_key(key(KeyCode::Down));
     assert!(app.background_focused(), "↓ lights the shell count");
     assert_eq!(app.session_bar_focused(), None);
 
-    // With an agent tab the bar has somewhere to go, so ↓ focuses the bar and
-    // leaves the shell count alone.
+    // 有 agent 标签时条上就有地方可去，↓ 聚焦条，shell 计数不动。
     let mut app = workspace();
     app.bg_started("shell", "sleep 99", None, false, None);
     app.on_key(key(KeyCode::Down));
     assert_eq!(app.session_bar_focused(), Some(0), "↓ focuses the roster");
     assert!(!app.background_focused());
+}
+
+#[test]
+fn x_on_a_focused_agent_tab_stops_that_agent() {
+    // 会话条接管旧页脚花名册的 `x`：聚焦 main 时什么也不停，聚焦 agent 标签
+    // 时停掉它；这个键不再落进 composer。
+    let mut app = workspace();
+    app.on_key(key(KeyCode::Down));
+    assert_eq!(app.on_key(key(KeyCode::Char('x'))), Action::None);
+    assert_eq!(app.editor.input.text(), "");
+    app.on_key(key(KeyCode::Right));
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('x'))),
+        Action::StopAgent("a1".into())
+    );
+    assert_eq!(app.editor.input.text(), "");
 }

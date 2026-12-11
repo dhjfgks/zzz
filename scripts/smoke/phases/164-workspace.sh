@@ -4,7 +4,7 @@
 smoke_begin
 
 T="${S}_workspace"
-tmux new-session -d -s "$T" -x 100 -y 34 "$APP_ABS --fullscreen"
+tmux new-session -d -s "$T" -x 100 -y 34 "$APP_ABS"
 wait_for 10 "$T" -E '^❯'
 expect_lacks "$(tmux capture-pane -p -t "$T" | tail -1)" -F '● main' 'main tab should hide without subagents'
 submit "$T" 'launch a subagent that streams a table'

@@ -151,7 +151,9 @@ touch "$GO"
 main="$(wait_settled 60 "$S144" -S -300 -- -F 'All done.')" ||
 	fail "the lead's turn never ended"
 dump "the lead's transcript" "$main"
-expect_has "$main" -F "● AgentOutput(Survey the work directory)" \
+# 全屏整帧里工具单元格是 rail 卡片：头部可能带 `├─ ` / `╰─ ` 前缀，所以只
+# 匹配 `AgentOutput(` 本身（前面可以有 rail 或 `✓ ` 状态字形）。
+expect_has "$main" -F "AgentOutput(Survey the work directory)" \
 	"the agentoutput cell is missing or not named by the agent's task"
 expect_has "$main" -E "Done \(agent a[0-9a-z]{8} · Survey the work directory · [0-9]+s · 2 tool uses\)" \
 	"the report's frame is missing"

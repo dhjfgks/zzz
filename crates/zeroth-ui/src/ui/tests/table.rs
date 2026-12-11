@@ -717,29 +717,34 @@ fn the_hunk_gap_is_dim() {
 }
 
 #[test]
-fn a_running_backend_cell_counts() {
-    // 条带的预览槽由 `preview_rows` 定尺：没有可预览的东西就只留输入区
-    // 那一行，有内容则加分隔行与盒子……
+fn a_running_backend_cell_lives_in_the_conversation() {
+    // 唯一界面没有预览槽：流式回复和运行中的工具格都长在对话尾部，
+    // `preview_rows` 恒为 0。
     let mut app = App::new();
     app.begin_stream();
-    assert_eq!(
-        preview_rows(&app, 40),
-        0,
-        "empty pre-stream pause: no preview"
-    );
+    assert_eq!(preview_rows(&app, 40), 0, "no preview slot");
     app.push_chunk("hi");
     assert_eq!(
         preview_rows(&app, 40),
-        1,
-        "a streaming reply previews one row"
+        0,
+        "the streamed reply lives in the conversation tail"
     );
     app.start_tool("Bash", "sleep 1", None);
-    // 越过提示延迟，于是 Ctrl+B 提示行也算进预览。
+    // 越过提示延迟，于是 Ctrl+B 提示行也出现在实时单元格里。
     app.set_command_elapsed(Some(Duration::from_secs(3)));
-    assert_eq!(
-        preview_rows(&app, 40),
-        3,
-        "a running backend tool previews header + ⎿ Running… + the Ctrl+B hint"
+    assert_eq!(preview_rows(&app, 40), 0, "still no preview slot");
+    let tail = conversation_live_lines(&app, 40)
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        tail.contains("Bash(sleep 1)") && tail.contains("Running…"),
+        "the running cell lives in the conversation: {tail}"
+    );
+    assert!(
+        tail.contains("(ctrl+b to run in background)"),
+        "the live cell carries its hint: {tail}"
     );
 }
 

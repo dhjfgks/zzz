@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 156 — --fullscreen runs the screen-owning TUI on the alternate screen
+# Phase 156 — runs the screen-owning TUI on the alternate screen
 
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
@@ -11,7 +11,7 @@ smoke_begin
 S_FULL="${S}_full"
 RAW156="$(mktemp)"
 # 侧栏已删除：全屏只有一条内容列。空屏先画 welcome，提交后是普通 banner。
-tmux new-session -d -s "$S_FULL" -x 100 -y 32 "$APP_ABS --fullscreen"
+tmux new-session -d -s "$S_FULL" -x 100 -y 32 "$APP_ABS"
 # Record from before the first frame: the alternate-screen enter happens during
 # startup, so a pipe attached after the prompt appears would miss it.
 tmux pipe-pane -t "$S_FULL" -o "cat >> $RAW156"
@@ -36,7 +36,7 @@ for _ in $(seq 1 200); do # ~30s: wait for the turn to settle, then jump to the 
 	fi
 	sleep 0.15
 done
-echo "==== Phase 156: captured pane (--fullscreen — a dummy turn painted in the alternate screen) ===="
+echo "==== Phase 156: captured pane (a dummy turn painted in the alternate screen) ===="
 printf '%s\n' "$full_turn"
 
 # The turn paints in the screen-owning frame: the reply, the tool cells, and
@@ -83,7 +83,7 @@ expect_eq "$pinned_row" "❯ hello" \
 # the top.
 S_PIN="${S}_pin"
 LONG156="why does the parser reject this particular input line even though every other line in the same table parses without complaint at all"
-tmux new-session -d -s "$S_PIN" -x 90 -y 20 "$APP_ABS --fullscreen"
+tmux new-session -d -s "$S_PIN" -x 90 -y 20 "$APP_ABS"
 wait_for 10 "$S_PIN" -E '^❯'
 submit "$S_PIN" "$LONG156"
 pin_turn_done() { ! pane_has "$S_PIN" -F "esc to interrupt"; }
@@ -165,7 +165,7 @@ fi
 # list entirely (the bug this pins).
 S_PERM="${S}_perm"
 tmux new-session -d -s "$S_PERM" -x 100 -y 40 \
-	"env $CFG_ENV_NOHIST ZEROTH_STARTUP_DELAY_MS=2500 ZEROTH_PERMISSION_MODE=manual $BIN --fullscreen"
+	"env $CFG_ENV_NOHIST ZEROTH_STARTUP_DELAY_MS=2500 ZEROTH_PERMISSION_MODE=manual $BIN"
 wait_for 10 "$S_PERM" -E '^❯'
 submit "$S_PERM" "permission demo please"
 if ! wait_for 20 "$S_PERM" -F "Do you want to create hello.py?"; then
@@ -230,7 +230,7 @@ img156_rollout="$img156_day/rollout-2026-07-23T10-00-00-15615616.jsonl"
 # 侧栏删除后，banner 的三行 ASCII 字标会正常出现在滚动帧顶部（合法）。
 # 下面的图片检查只扫描 banner 之后的身体行，避免把 banner 的 `▄` 当成图片。
 tmux new-session -d -s "$S_IMG" -x 100 -y 30 -c "$IMG156_DIR" \
-	"env $CFG_ENV_NOHIST ZEROTH_SESSIONS_DIR=$IMG156_SESS ZEROTH_IMAGE_PROTOCOL=halfblocks ZEROTH_IMAGE_CELL_SIZE=5x10 ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS $BIN_ABS --fullscreen --resume $img156_rollout"
+	"env $CFG_ENV_NOHIST ZEROTH_SESSIONS_DIR=$IMG156_SESS ZEROTH_IMAGE_PROTOCOL=halfblocks ZEROTH_IMAGE_CELL_SIZE=5x10 ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS $BIN_ABS --resume $img156_rollout"
 if ! wait_for 10 "$S_IMG" -E '^❯'; then
 	fail "the image fixture never came up in full-screen mode"
 fi
@@ -260,7 +260,7 @@ rm -rf "$IMG156_DIR" "$IMG156_SESS"
 
 # 侧栏已删除：默认就是全宽单列。空屏由 welcome 接管，没有任何列/seam 可画。
 S_NOSIDE="${S}_noside"
-tmux new-session -d -s "$S_NOSIDE" -x 140 -y 30 "$APP_ABS --fullscreen"
+tmux new-session -d -s "$S_NOSIDE" -x 140 -y 30 "$APP_ABS"
 if ! wait_for 10 "$S_NOSIDE" -E '^❯'; then
 	fail "the fullscreen fixture never came up"
 fi

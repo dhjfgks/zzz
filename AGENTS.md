@@ -14,10 +14,10 @@
 ### 0.2 程序只有全屏模式
 
 - 交互界面只有全屏：备用屏幕、整帧绘制。`-p` 是无屏运行，不是第二种界面。
-- 不读 `ZEROTH_TUI`，不加 `--inline` 一类开关，不用 `set_fullscreen(bool)` 分第二套布局。
-- `--inline`、`ZEROTH_TUI=inline`、`ScreenMode::Inline`、`term::Viewport::Inline` 和 `InlineViewport` 的 inline 分支都是**待删除历史**：碰到就删，不修、不扩展、不在新测试里使用。`--fullscreen` 最终也删。
+- 不读 `ZEROTH_TUI`，不加 `--inline`/`--fullscreen` 一类开关，不用 `set_fullscreen(bool)` 分第二套布局。
+- inline viewport、scrollback 提交、`ScreenMode::Inline`、`Viewport::Inline` 与 `InlineViewport` 已删除；碰到残留引用按本页模型删掉，不修、不扩展、不在新测试里使用。
 - 布局、滚动、光标都按“整帧 + 自己的滚动窗口”来想；不引入 content-anchored viewport、scrollback commit、purge-rebuild。
-- `InlineViewport` 最终改名 `Terminal`/`Screen`；`term.rs` 只负责“备用屏幕 + 差分整帧 + 覆盖层”。
+- `term.rs` 只负责“备用屏幕 + 差分整帧 + 覆盖层”，唯一的屏幕类型是 `Screen`。
 
 > 一个二进制，一种界面。任何“再加一个模式”的提案默认拒绝。
 
@@ -127,11 +127,12 @@ cargo clippy -p <crate> --all-targets --target x86_64-unknown-linux-gnu -- -D wa
 3. **等待用 `wait_*`，不要 `sleep`。** 首帧、选择器、回合结束都有对应 helper；
    固定 `sleep` 在 CI runner 上一定太短。`SMOKE_STARTUP_WAIT`（默认 30s）是
    `launch` 等的首帧上限，不是延迟。
-4. **套件现在跑在 inline 上，这是刻意的。** 程序默认是全屏（AGENTS §0.2），
-   但本节这套 164 个相位是围绕 inline 的终端 scrollback 写的：`capture-pane -S`
-   能读到已提交的历史。全屏模式下没有终端 scrollback（备用屏），同一批断言会
-   大面积失败——那是"删掉 inline"这一刀要连带迁移的工作，不是 flaky。在迁移
-   完成前，`CFG_ENV` 保留 `ZEROTH_TUI=inline`，别单独删它。
+4. **套件跑在全屏上，`-S` 读的是应用自己的滚动窗口。** 备用屏没有终端
+   scrollback，`CFG_ENV` 也不再设 `ZEROTH_TUI=inline`。`pane()` 见到 `-S` 就
+   走 `full_history`：C-End 到尾、PageUp 逐页读最近的窗口、再 C-End 跟随，并去掉
+   相邻页的重叠行（钉住的提问摘要与每帧变化的状态行先剥掉）；流式回合（状态行
+   仍在）只返回当前屏，避免和尾部锚定打架。`SMOKE_CAPTURE_FULL=0` 可临时退回 tmux 直接 capture。新的相位
+   不要再依赖终端 scrollback。
 5. **`launch -c` 的 cwd 决定路径怎么显示。** 断言 footer 尾部（`· N shells`、
    上下文条）的相位必须跑在 `work_dir` 里，否则深路径会把那一段挤出 40 列。
 
@@ -213,9 +214,9 @@ Apple Silicon 与 Intel 都是发布目标；不要假设 `aarch64`。
 
 ## 6. 全屏模式的不变量
 
-1. **stdin 只有一个读者。** `InlineViewport::init_full` 在 crossterm `EventStream` 之前同步完成唯一一次 DSR/游标查询；其它终端询问搭同一次读。detached-exec 钩子必须留在 `main()` 第一条语句。
-2. **一帧一画。** 所有绘制走 `draw_full` / `draw_full_with_tail`：整帧差分、一次 flush、包在同步更新里。不要在帧外直接写 stdout，也不要按行“补画”。
-3. **重建就是整帧重画。** 尺寸变化、`/clear`、rewind、`/resume` 都从历史重新生成整帧；全屏没有 scrollback commit，`insert_before` 在 full 下什么也不做，对话由 tail 每帧重建。
+1. **stdin 只有一个读者。** `Screen::init` 在 crossterm `EventStream` 之前同步完成唯一一次 DSR/游标查询；其它终端询问搭同一次读。detached-exec 钩子必须留在 `main()` 第一条语句。
+2. **一帧一画。** 所有绘制走 `draw_full_with_tail`：整帧差分、一次 flush、包在同步更新里。不要在帧外直接写 stdout，也不要按行“补画”。
+3. **重建就是整帧重画。** 尺寸变化、`/clear`、rewind、`/resume` 都从历史重新生成整帧；没有 scrollback commit，对话由 tail 每帧重建。
 4. **工具调用与文本交错。** `ToolStart` 先把之前的助手文本收束成独立历史项；并行批次先宣告（`ToolBatch`）再顺序执行；正在跑的显示实时输出，兄弟项显示等待。Ctrl+O 由 `ui::TranscriptCache` 增量构建。
 5. **宽度、图片、链接走统一通道。** 宽度用 `cols()`，不用 `chars().count()`；交给后端的每个单元格都经过 `term::visible_cells`；图片先 `images::place` 预留、再在绘制边界 `ImageStore::stamp`；主题色只在 `ui/palette.rs` 出现。
 6. **输入框是 `textarea::TextArea`。** 不用 `String` 直接改；宽度用 `ui::layout::text_field_width`，保证光标有格可站。

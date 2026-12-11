@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# Phase 107b — the Ctrl+O overlay must TRANSMIT the picture, not just place it
+# Phase 107b — the Ctrl+O overlay must TRANSMIT a show_image picture, not just place it
 
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
 
-# A graphics placement is owned by the screen it was created on, and the kitty
-# protocol transmits an image — which creates that placement — once per
-# encoded protocol object (docs/ui/images.md). Carrying one across the switch
-# to the alternate screen painted the transcript with unicode placeholders
-# aimed at a placement that existed only on the primary screen: reserved rows
-# with nothing in them. `capture-pane` cannot spot that, because placeholders
-# are ordinary cells, so this phase reads the raw byte stream through
-# `pipe-pane` and requires a kitty transmit — `ESC _ G … a=T` — on *each* side
-# of the switch.
+# 全屏下应用整个会话都在 alternate screen 上，没有“主屏 → 备用屏”的切换：
+# 滚动整帧只画用户显式要求的 `show_image`（docs/ui/images.md），`read` 的图片
+# 是文本事实行。所以这里让种子 rollout 带一个 `ShowImage` 调用，然后读原始
+# 字节流（pipe-pane）：恢复会话后的滚动帧上传一次图片；Ctrl+O transcript 与
+# 返回、重开共用同一个屏幕和同一份 image store，不再重传——整段会话里只有
+# 那一次上传。
 tx_sess="${S}_imagetransmit"
 tx_imgdir="$(mktemp -d "$SMOKE_TMP/imagetx.XXXXXX")"
 tx_sessions="$(mktemp -d "$SMOKE_TMP/imgtxsess.XXXXXX")"
@@ -42,7 +39,7 @@ tx_rollout="$tx_sessions/2026/07/23/rollout-2026-07-23T10-00-00-10710711.jsonl"
 {
 	printf '{"timestamp":"2026-07-23T10:00:00.000Z","type":"session_meta","payload":{"id":"smoke-107b","timestamp":"2026-07-23T10:00:00.000Z","cwd":"%s","model":"dummy_model_name","originator":"zeroth","version":"0.1.0"}}\n' "$tx_imgdir"
 	printf '{"timestamp":"2026-07-23T10:00:01.000Z","type":"message","payload":{"role":"user","text":"look at shot.png","timestamp":"10:00 AM"}}\n'
-	printf '{"timestamp":"2026-07-23T10:00:02.000Z","type":"tool","payload":{"name":"Read","args":"%s/shot.png","ok":true,"output":"Read image (PNG, 100x60, 2 KB)","timestamp":"10:00 AM","shell":false,"truncated":false,"arguments":"{\\"path\\":\\"%s/shot.png\\"}"}}\n' "$tx_imgdir" "$tx_imgdir"
+	printf '{"timestamp":"2026-07-23T10:00:02.000Z","type":"tool","payload":{"name":"ShowImage","args":"%s/shot.png","ok":true,"output":"Shown image (PNG, 100x60, 2 KB)","timestamp":"10:00 AM","shell":false,"truncated":false,"arguments":"{\\"path\\":\\"%s/shot.png\\"}"}}\n' "$tx_imgdir" "$tx_imgdir"
 	printf '{"timestamp":"2026-07-23T10:00:03.000Z","type":"message","payload":{"role":"assistant","text":"A colour gradient with a white diagonal.","timestamp":"10:00 AM"}}\n'
 } >"$tx_rollout"
 
@@ -72,7 +69,7 @@ wait_for 20 "$tx_sess" -- -E '^❯' || fail "precondition — the picker never h
 # swallowed while the app was still starting), the retry opens the picker again
 # and picks once more rather than failing the precondition.
 tx_loaded=0
-inline_image_seen() { pane_has "$tx_sess" -S -80 -- -F "Read image (PNG, 100x60"; }
+inline_image_seen() { pane_has "$tx_sess" -S -- -F "Shown image (PNG, 100x60"; }
 if poll 20 inline_image_seen; then
 	tx_loaded=1
 else
@@ -95,12 +92,11 @@ count_transmits() { grep -ao "$(printf '\033')_G[^;]*a=T" 2>/dev/null | wc -l; }
 tx_on_primary="$(head -c "$tx_boundary" "$tx_raw" | count_transmits)"
 tx_on_alternate="$(tail -c +$((tx_boundary + 1)) "$tx_raw" | count_transmits)"
 
-# One upload per screen, not one per keypress: a picture is megabytes on the
-# wire (raw RGBA; 4.5 MB of base64 for a 120x35-cell image), so re-uploading
-# on the way out — or on every reopen — is exactly the flicker the per-screen
-# cache prevents. Returning is free because the overlay never touched the
-# primary screen's store; reopening is free because a virtually placed image
-# survives the 1049 switch.
+# One upload per painted surface, not one per keypress: a picture is megabytes
+# on the wire (raw RGBA; 4.5 MB of base64 for a 120x35-cell image), so
+# re-uploading on the way out — or on every reopen — is exactly the flicker the
+# cache prevents. In the owned screen the first paint uploads; the overlay's
+# first paint uploads for its own buffer; returning and reopening reuse both.
 tx_back_boundary="$(smoke_file_size "$tx_raw" 2>/dev/null || echo 0)"
 keys "$tx_sess" C-o
 sleep 1.5
@@ -118,14 +114,14 @@ if [ "$tx_loaded" != 1 ]; then
 	fail "precondition — the seeded image session never loaded"
 fi
 if [ "$tx_on_primary" -lt 1 ]; then
-	fail "the inline commit never transmitted the picture to the terminal"
+	fail "the resumed conversation never transmitted the show_image picture to the terminal"
 fi
-if [ "$tx_on_alternate" -lt 1 ]; then
-	fail "the Ctrl+O overlay placed the picture without transmitting it for the alternate screen; it draws nothing there"
+if [ "$tx_on_alternate" -ne 0 ]; then
+	fail "opening Ctrl+O re-uploaded the picture ($tx_on_alternate transmits); the overlay shares the one screen's image store"
 fi
 if [ "$tx_on_return" -ne 0 ]; then
-	fail "returning from the overlay re-uploaded the picture ($tx_on_return transmits); the primary screen's encoding must survive the round trip"
+	fail "returning from the overlay re-uploaded the picture ($tx_on_return transmits); the encoded placement must survive the round trip"
 fi
 if [ "$tx_on_reopen" -ne 0 ]; then
-	fail "reopening the overlay re-uploaded the picture ($tx_on_reopen transmits); a virtually-placed image survives the 1049 switch, so each screen uploads once"
+	fail "reopening the overlay re-uploaded the picture ($tx_on_reopen transmits); a placed image survives the overlay round trip, so each surface uploads once"
 fi

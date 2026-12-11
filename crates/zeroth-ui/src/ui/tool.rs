@@ -23,6 +23,16 @@ pub(super) fn tool_bullet(status: ToolStatus) -> &'static str {
     }
 }
 
+/// A tool's name ink: bright while the call is live, muted once it settles.
+/// Focus keeps the bright tier for what is still happening; the status bullet
+/// carries the outcome (`docs/ui/tool-streaming.md`).
+fn tool_name_ink(status: ToolStatus) -> Color {
+    match status {
+        ToolStatus::Waiting | ToolStatus::Running => tool_name_color(),
+        ToolStatus::Ok | ToolStatus::Failed | ToolStatus::Backgrounded => tool_settled_name_color(),
+    }
+}
+
 /// One lifecycle colour per state: dim while waiting, grey while running,
 /// green once ok or backgrounded, red on failure. A running bullet never
 /// changes hue — it blinks instead (see [`bullet_span`]), so this palette is
@@ -109,7 +119,7 @@ pub(super) fn tool_header_lines(
     path_display: &PathDisplay,
 ) -> Vec<Line<'static>> {
     let label_style = Style::new()
-        .fg(tool_name_color())
+        .fg(tool_name_ink(call.status))
         .add_modifier(Modifier::BOLD);
     let dot = || {
         bullet_span(
@@ -1037,7 +1047,7 @@ fn ask_cell_lines(
         Span::styled(
             truncate_cols(headline, head_room).to_string(),
             Style::new()
-                .fg(tool_name_color())
+                .fg(tool_settled_name_color())
                 .add_modifier(Modifier::BOLD),
         ),
     ])];

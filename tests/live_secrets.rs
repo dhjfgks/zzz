@@ -61,6 +61,7 @@ fn live_harness(secrets: &SecretRegistry) -> Harness {
         api_base: None,
         cache_key: None,
         service_tier: None,
+        wire_api: None,
     };
     let cfg = zeroth::llm::ProvidersFile::builtin()
         .model_config(&selection)

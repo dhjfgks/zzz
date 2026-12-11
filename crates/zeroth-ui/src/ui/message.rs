@@ -25,7 +25,7 @@ fn role_bullet(role: Role) -> (&'static str, Color) {
 ///
 /// Line one opens with a coloured role bullet; later lines are indented so
 /// their text lines up under the first line's body. The lines are owned and
-/// `'static`, safe to hand straight to `insert_before`.
+/// `'static`, ready for the frame painter.
 #[must_use]
 pub fn message_lines(role: Role, text: &str, width: u16) -> Vec<Line<'static>> {
     message_lines_with_paths(role, text, width, None)

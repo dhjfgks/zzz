@@ -48,6 +48,34 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Changed
 
+- A model row can now name its own wire (`wire_api` under
+  `[[providers.<id>.models]]`), and OpenCode Go's Muse Ember 1.1 Free row uses
+  it: the block stays Chat Completions while Muse goes to `/responses`, which is
+  the API the catalog recommends for it. An unknown spelling leaves the
+  provider's wire in place.
+- The Responses wire now replays the `message` phase (`commentary` /
+  `final_answer`) it received and asks for `reasoning.encrypted_content`
+  even when a reasoning-capable model has no effort selected. Phases stay with
+  their original message items; only post-call commentary loses its phase to
+  avoid a gateway rejection. Replay is route-scoped and respects current tool
+  arguments, so it cannot undo argument folding. This prevents premature stops
+  in multi-step tasks without treating transitional prose as a final answer.
+- The interactive UI has one implementation: the full-screen, alternate-screen
+  frame. The inline viewport, scrollback commits, `--inline` / `--fullscreen`,
+  `ZEROTH_TUI`, `ScreenMode` and the footer's agent-roster selection are gone;
+  `--inline` and `--fullscreen` are now rejected as unknown arguments. `Screen`
+  composes every frame from `App` history, diffs it against the previous frame,
+  and leaves the alternate screen on exit; `-p` remains the headless run over
+  the same session. A screen-tall framed menu still shows its bottom-anchored
+  tail in full screen, and its clipped top is not separately scrollable.
+- The default `Zeroth` theme is now **Focus**, an attention-first palette:
+  neutral graphite surfaces, three readable ink tiers, and a single cool accent
+  reserved for the live action (spinner, caret, selection, running tool).
+  Success/error/warning stay small signals; diff backgrounds are nearly
+  invisible; footer model/cwd/branch, settled tool names, thinking, inline code,
+  list markers and quotes use the neutral ramp. The code theme follows with
+  three syntax hues (keyword cyan, string sage, number sand) instead of
+  Dracula's rainbow.
 - A fast reply no longer pays loop-bottom bookkeeping once per delta: the TUI
   drains reply events in a bounded batch, skips the loop-bottom work for
   live-only deltas (text, reasoning, streamed tool arguments/output) and asks

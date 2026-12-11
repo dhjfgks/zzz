@@ -240,7 +240,11 @@ fn unfinished_error(kind: Unfinished) -> String {
 fn keeps_empty_turn(reasoning: Option<&ProviderReasoning>) -> bool {
     matches!(
         reasoning.map(|memo| &memo.replay),
-        Some(ReasoningReplay::AnthropicBlocks(_) | ReasoningReplay::ResponsesItems(_))
+        Some(
+            ReasoningReplay::AnthropicBlocks(_)
+                | ReasoningReplay::ResponsesItems(_)
+                | ReasoningReplay::ResponsesOutput(_)
+        )
     )
 }
 

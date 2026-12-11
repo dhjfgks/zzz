@@ -41,8 +41,8 @@ sleep 1.0
 
 pane="$(pane "$S87" -S -200)"
 dump "the 26-col pane wraps the URL (tail)" "$(printf '%s\n' "$pane" | tail -30)"
-# Reduced to 24 columns of content, the URL cannot fit one row: the split
-# prefix is there and the whole URL is not.
+# 全屏时滚动条再让出一列：内容宽度不足 24 列，URL 的第一段因此更短，但
+# 仍以 `https://cnb.cool/yxxbc` 开头；整条 URL 不可能落在一行里。
 expect_has "$pane" -F "https://cnb.cool/yxxbc" "the reply's wrapped URL prefix is missing from the pane"
 expect_lacks "$pane" -F "· https://cnb.cool/yxxbc/ZZZ ·" "the reply fits one row; narrow the pane so this phase tests the split"
 

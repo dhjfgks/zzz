@@ -88,6 +88,10 @@ fn help_opens_on_the_product_name_and_mentions_the_prompt() {
         assert!(text.contains(expected), "missing {expected:?} in {text}");
     }
     assert!(!text.contains("mcp"), "{text}");
+    // 帮助页不再提供 viewport 选择：交互界面只有全屏一种，`-p` 是无屏运行。
+    for retired in ["--inline", "--fullscreen", "ZEROTH_TUI"] {
+        assert!(!text.contains(retired), "help mentions {retired}: {text}");
+    }
 }
 
 #[test]
@@ -129,6 +133,29 @@ fn an_unknown_flag_is_the_clap_trailer_on_stderr_and_exits_two() {
         !call.err.contains('\x1b'),
         "a pipe must not receive escapes"
     );
+}
+
+#[test]
+fn retired_viewport_flags_are_refused_before_the_terminal_starts() {
+    // 交互界面只有全屏一种：旧的模式开关被当作未知参数，退出 2 且不进入
+    // TUI（因此可以在没有终端的测试进程里安全执行）。
+    for flag in ["--inline", "--fullscreen"] {
+        let call = invoke(&[flag]);
+        assert_eq!(call.code, Some(2), "{flag}: {}", call.err);
+        assert!(call.out.is_empty(), "{flag}: {}", call.out);
+        assert_eq!(
+            call.err,
+            format!(
+                "{}\n",
+                cli::usage_error(
+                    HelpPage::Main,
+                    &format!("unrecognized argument: {flag}"),
+                    HelpStyle::Plain
+                )
+            ),
+            "{flag}"
+        );
+    }
 }
 
 #[test]

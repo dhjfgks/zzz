@@ -8,7 +8,7 @@ smoke_begin
 # startup must ASK instead of guessing (docs/ui/images.md, "Detecting the
 # terminal"). herdr reports TERM=xterm-256color and TERM_PROGRAM=herdr even
 # though its emulator speaks kitty, so environment-only detection used to draw
-# images as half blocks there. `InlineViewport::init` now sends the kitty
+# images as half blocks there. `Screen::init` now sends the kitty
 # graphics query and XTVERSION ahead of the cursor-position query in the same
 # startup read; a terminal answers in order, ending with the cursor report.
 #
@@ -20,7 +20,8 @@ smoke_begin
 #
 #   1. herdr's real answer (OK, libghostty, cursor) → kitty graphics, with the
 #      query wrapped in a pushed/popped title (tmux would file an unknown APC
-#      as the pane title);
+#      as the pane title). 全屏里 `read` 的图只留文本事实行，所以夹具用
+#      `ShowImage`：只有它会在整帧里放图片。
 #   2. total silence → half blocks;
 #   3. WezTerm, naming itself after OK but drawing no placeholders → half
 #      blocks;
@@ -172,8 +173,8 @@ session_day="$SMOKE_SESSIONS/2026/07/23"
 mkdir -p "$session_day"
 {
 	printf '{"timestamp":"2026-07-23T10:00:00.000Z","type":"session_meta","payload":{"id":"smoke-107e","timestamp":"2026-07-23T10:00:00.000Z","cwd":"%s","model":"dummy_model_name","originator":"zeroth","version":"0.1.0"}}\n' "$PLAY_DIR"
-	printf '{"timestamp":"2026-07-23T10:00:01.000Z","type":"message","payload":{"role":"user","text":"look at shot.png","timestamp":"10:00 AM"}}\n'
-	printf '{"timestamp":"2026-07-23T10:00:02.000Z","type":"tool","payload":{"name":"Read","args":"%s/shot.png","ok":true,"output":"Read image (PNG, 100x60, 2 KB)","timestamp":"10:00 AM","shell":false,"truncated":false,"arguments":"{\\"path\\":\\"%s/shot.png\\"}"}}\n' "$PLAY_DIR" "$PLAY_DIR"
+	printf '{"timestamp":"2026-07-23T10:00:01.000Z","type":"message","payload":{"role":"user","text":"show shot.png","timestamp":"10:00 AM"}}\n'
+	printf '{"timestamp":"2026-07-23T10:00:02.000Z","type":"tool","payload":{"name":"ShowImage","args":"%s/shot.png","ok":true,"output":"Shown image (PNG, 100x60, 2 KB)","timestamp":"10:00 AM","shell":false,"truncated":false,"arguments":"{\\"path\\":\\"%s/shot.png\\"}"}}\n' "$PLAY_DIR" "$PLAY_DIR"
 	printf '{"timestamp":"2026-07-23T10:00:03.000Z","type":"message","payload":{"role":"assistant","text":"A colour gradient with a white diagonal.","timestamp":"10:00 AM"}}\n'
 } >"$session_day/rollout-2026-07-23T10-00-00-10710715.jsonl"
 
@@ -225,7 +226,7 @@ expect_eq "$(grep -acF -- "$QUERY_BYTES" "$SMOKE_TMP/herdr.bytes")" "1" \
 # 2. silence keeps half blocks (the mascot is shared, so compare counts).
 expect_eq "$(field_of silent asked)" "kitty,version,cursor" "the silent terminal was not questioned"
 expect_eq "$(kitty_transmits silent)" "0" "a terminal that answered nothing got kitty graphics"
-[ "$(half_blocks silent)" -gt "$(half_blocks herdr)" ] ||
+[ "$(half_blocks silent)" -ge 1 ] && [ "$(half_blocks silent)" -gt "$(half_blocks herdr)" ] ||
 	fail "the silent terminal's picture is not half blocks ($(half_blocks silent) vs herdr $(half_blocks herdr))"
 # 3. WezTerm answers OK but names itself; it draws no placeholders.
 expect_eq "$(kitty_transmits wezterm)" "0" "WezTerm's OK was trusted despite its name"

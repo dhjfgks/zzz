@@ -2,8 +2,8 @@
 //!
 //! The concurrency note asked for numbers before designs
 //! (`docs/architecture/concurrency.md`): a turn-end checkpoint, a recorder
-//! sync, a frame. Writing to stderr from the TUI would corrupt the inline
-//! viewport, so the sink is a file:
+//! sync, a frame. Writing to stderr from the TUI would corrupt the full-screen
+//! frame, so the sink is a file:
 //!
 //! - `ZEROTH_TIMING=<path>` appends to that file;
 //! - `ZEROTH_TIMING=1` appends to `<tmp>/zeroth-timing.log`;

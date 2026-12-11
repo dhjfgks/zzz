@@ -189,6 +189,18 @@ vision = false
 context = 1000000
 max_output = 384000
 
+# 免费模型要求 Responses；阶段与加密推理的回放由该协议实现。
+# 模型行可覆盖供应商默认协议，同编号的静态能力优先于在线目录。
+# 限时免费，不在此配置价格（`docs/providers/opencode.md`）。
+[[providers.opencode_go.models]]
+id = "muse-ember-1.1-free"
+name = "Muse Ember 1.1 Free"
+wire_api = "responses"
+reasoning = ["minimal", "low", "medium", "high", "xhigh", "max"]
+vision = true
+context = 1048576
+max_output = 270000
+
 # DeepSeek's own API, not an aggregator: the base has no `/v1` prefix (its
 # chat and listing paths are `{base}/chat/completions` and `{base}/models`),
 # and the thinking mode is DeepSeek's `thinking: {"type": …}` object rather

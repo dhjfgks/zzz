@@ -45,8 +45,13 @@
 >
 > 另一条更便宜的路：把 `-S` 的用法集中到一个 helper，让它在全屏下退化成一个
 > 有限的“当前屏 + 已重绘历史”窗口——但那是另一篇设计。
+>
+> **2026-12-11 状态：第一刀已落地。** 相位通过 `scripts/smoke/lib.sh` 的
+> `full_history` helper 读取应用自己的滚动窗口，套件默认全屏；`InlineViewport`、
+> `--inline`/`--fullscreen`、`ZEROTH_TUI`、`ScreenMode::Inline`、scrollback 提交
+> 管道与旧 inline 提交路径均已删除。下面三步保留为已执行记录。
 
-`AGENTS.md` 已明确规定程序只有全屏模式，`--inline`、`ZEROTH_TUI=inline`、`ScreenMode::Inline`、`Viewport::Inline` 和 `InlineViewport` 的 inline 分支都是待删除历史，但当前仍大量残留：
+第一刀的三步（均已完成）：
 
 1. **清理 `src/term.rs`（1,527 行）**：移除 `InlineViewport` 中围绕内容锚定、scrollback 提交（`insert_before` / `commit_above` / `reflow`）的状态机，只保留备用屏幕整帧差分绘制与 overlay。
 2. **清理 CLI 与入口**：删掉 `src/cli.rs`（1,602 行）与 `src/main.rs` 中的 `--inline`、`ZEROTH_TUI` 解析分支及对应否定测试。

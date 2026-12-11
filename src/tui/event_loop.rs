@@ -19,7 +19,7 @@
 //! outlives the call).
 //!
 //! **Invariant 1:** the `EventStream` is the sole stdin reader.
-//! `InlineViewport::init` already queried the cursor position over stdin,
+//! `Screen::init` already queried the cursor position over stdin,
 //! synchronously, before that stream existed — a second reader would steal the
 //! reply. Nothing here (and nothing in `workers`) may read stdin. The keys that
 //! read took in on the way (typed while it waited) are replayed before the
@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt;
 
-use zeroth::term::InlineViewport;
+use zeroth::term::Screen;
 
 use super::Session;
 use super::actions::Flow;
@@ -61,7 +61,7 @@ const REPLY_BATCH_BUDGET: Duration = Duration::from_millis(2);
 /// `[PROMPT]`, applied before the first frame (`docs/cli/cli.md`). Returns the
 /// active session's id when the run recorded a conversation — the exit hint
 /// `main` prints after the terminal is restored — else `None`.
-pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Result<Option<String>> {
+pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Option<String>> {
     // One timing line when `ZEROTH_TIMING` asks for it: the first frame's two
     // halves are otherwise indistinguishable in the pty startup measurement
     // (`scripts/perf/startup.py`).
@@ -69,7 +69,7 @@ pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Resu
         let _boot = super::timing::TimingGuard::new("startup.bootstrap");
         Session::bootstrap(term, startup, None)?
     };
-    // Keys typed while `InlineViewport::init`'s startup read waited on the
+    // Keys typed while `Screen::init`'s startup read waited on the
     // terminal: that read took them in, so they go first — through the same
     // handler, and ahead of anything the EventStream reads (`term::query`).
     for event in session.screen.take_typeahead() {
@@ -115,12 +115,13 @@ pub(crate) async fn run(term: &mut InlineViewport, startup: Startup) -> io::Resu
                 }
             }
 
-            // 2. A streamed reply event. App state is always updated; lines are
-            //    only committed to scrollback in the conversation view (in an
-            //    overlay we hold off and repaint on return). Drain a bounded
-            //    burst first: a fast model can outrun the loop one event at a
-            //    time, and the frame request / loop-bottom bookkeeping then
-            //    runs once per batch instead of once per delta.
+            // 2. A streamed reply event. Every event is folded into App
+            //    history; the next frame composes the screen from it (an
+            //    overlay only defers that repaint to its return). Drain a
+            //    bounded burst first: a fast model can outrun the loop one
+            //    event at a time, and the frame request / loop-bottom
+            //    bookkeeping then runs once per batch instead of once per
+            //    delta.
             Some(event) = session.conversation.reply_rx.recv() => {
                 let mut events = Vec::with_capacity(REPLY_BATCH_MAX);
                 events.push(event);

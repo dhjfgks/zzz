@@ -58,7 +58,7 @@ submit "$batch_sess" "run three pings in parallel"
 wait_for 25 "$batch_sess" -F "Waiting…" ||
 	fail "the parallel batch never showed a ⎿ Waiting… sibling"
 keys "$batch_sess" Escape
-interrupted="$(wait_settled 5 "$batch_sess" -S -60 -- -F "Conversation interrupted")"
+interrupted="$(wait_settled 5 "$batch_sess" -S -- -F "Conversation interrupted")"
 dump "after Esc mid-batch, before any rebuild" "$interrupted"
 
 # Every call keeps its cell: the running one and both waiting siblings.
@@ -104,7 +104,7 @@ expect_lacks "$context" -E "$SUMMARY_RE" "the receipt reached the model's contex
 # A width change purge-rebuilds scrollback from history (invariant 3); it
 # must agree with the live commit exactly.
 tmux resize-window -t "$batch_sess" -x 80 -y 40
-rebuilt="$(wait_settled 5 "$batch_sess" -S -200 -- -F "Conversation interrupted")"
+rebuilt="$(wait_settled 5 "$batch_sess" -S -- -F "Conversation interrupted")"
 dump "after a resize rebuild (scrollback included)" "$rebuilt"
 tmux kill-session -t "$batch_sess" 2>/dev/null
 
@@ -119,13 +119,18 @@ expect_eq "$(count_summaries "$rebuilt")" "1" "the rebuild does not show the rec
 # from history — which is why this variant used to show only the first cell.
 launch "$perm_sess" 90 40
 submit "$perm_sess" "parallel permission demo"
-asking="$(wait_pane 20 "$perm_sess" -S -60 -- -F "Do you want to proceed?")"
+asking="$(wait_pane 20 "$perm_sess" -S -- -F "Do you want to proceed?")"
 dump "the batch's first permission prompt" "$asking"
-expect_eq "$(count_of "$asking" "Waiting…")" "2" \
-	"while the first call asks, both cells of the batch read ⎿ Waiting…"
+# 全屏下同一屏有两份批次：权限提示正文里一份（无缩进两格），会话窗口里一份
+# （缩进四格的 live cell）。只数会话窗口那份（`^    ● Bash(...)` 起的卡片），
+# 它应有两行 `⎿ Waiting…`；提示正文本身另算一份，不按总数 2 断言。
+window_waiting="$(printf '%s\n' "$asking" | awk '/^    [├╰]?─? ?● Bash\(/ {cell=1; next} /^[^ ]/ {cell=0} cell && /⎿  Waiting…/ {n++} END {print n+0}')"
+if [ "$window_waiting" -lt 2 ]; then
+	fail "while the first call asks, the session window's batch cells do not both read ⎿ Waiting… (got $window_waiting)"
+fi
 
 keys "$perm_sess" Escape
-cancelled="$(wait_settled 5 "$perm_sess" -S -60 -- -F "Conversation interrupted")"
+cancelled="$(wait_settled 5 "$perm_sess" -S -- -F "Conversation interrupted")"
 dump "after Esc on the prompt" "$cancelled"
 keys "$perm_sess" C-d
 perm_context="$(wait_settled 5 "$perm_sess" -- -F "C O N T E X T")"

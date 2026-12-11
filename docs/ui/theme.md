@@ -14,7 +14,7 @@ TUI 的每一处样式都从 `crates/zeroth-ui/src/ui/theme/` 取。**颜色以�
 
 | 名字 | 标题 | 说明 |
 | --- | --- | --- |
-| `zeroth` | Zeroth | 产品自己的调色板：品牌青、紫罗兰、深靛 |
+| `zeroth` | Zeroth | 注意力先行的中性石墨：一个活动强调色、低饱和语义色 |
 | `macchiato` / `frappe` / `latte` | Catppuccin | 中暗 / 最亮的暗色 / 浅色 |
 | `onedark` | One Dark | TUI 最初的界面配色 |
 | `dracula` | Dracula | 紫红青的强烈对比 |
@@ -31,7 +31,8 @@ TUI 的每一处样式都从 `crates/zeroth-ui/src/ui/theme/` 取。**颜色以�
 
 - **界面**：accent、link、success、warning、error、dim、header 文字、tool_ok、
   tool_fail、tool_running、system、user 气泡前景/底色、diff 增删底色、
-  menu 选中、inline code、border、scrollbar、footer 路径、banner 渐变两端……
+  menu 选中、border、scrollbar、banner 渐变两端……（inline code 用字重，
+  footer 与工具名用中性墨色；accent 只留给活动状态）
 - **语义**：终端里同一个“红”可能同时是错误与删除；角色把它们分开，主题可以让它们
   不同。
 - **语法**：围栏代码块按语言高亮（`docs/ui/markdown.md`），颜色来自该主题的
@@ -63,6 +64,9 @@ TUI 的每一处样式都从 `crates/zeroth-ui/src/ui/theme/` 取。**颜色以�
 
 ## 测试对应
 
+- 角色预算：`crates/zeroth-ui/src/ui/tests/palette.rs` 的
+  `the_default_theme_is_the_attention_first_focus_palette`、
+  `the_footer_is_chrome_and_never_competes_with_the_live_accent`。
 - 选择器：`crates/zeroth-ui/src/ui/tests/theme_view.rs`
   （`the_page_is_framed_with_search_rows_preview_and_hint`、
   `every_row_wears_its_own_swatch`、

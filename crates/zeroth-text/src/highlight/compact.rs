@@ -97,6 +97,14 @@ impl Palette {
                 "#f8f8f2", "#f92672", "#66d9ef", "#a6e22e", "#e6db74", "#75715e", "#ae81ff",
                 "#f92672", "#66d9ef", "#e6db74",
             ],
+            // Focus: three chromatic anchors (keyword cyan, string sage,
+            // number sand), neutral types/functions/tags, and a dim comment.
+            // Code stays scannable without becoming a second rainbow beside
+            // the live turn.
+            CodeTheme::Focus => [
+                "#f2f3f5", "#6fd6e4", "#c2c6ce", "#c2c6ce", "#9cc49a", "#6e7684", "#d0b07a",
+                "#c2c6ce", "#d0b07a", "#d0b07a",
+            ],
             CodeTheme::Ansi => return Self::ansi(),
         };
         Self::rgb(table)

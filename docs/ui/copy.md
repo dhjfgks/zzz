@@ -7,7 +7,7 @@
 
 纯核心已经决定**复制什么**——`Action::Copy(text)`；没有可复制内容时，它用自己的
 信息 toast 回答，而不是走到边界（`docs/ui/toast.md`）。边界 `Session::copy_to_clipboard`
-只做剪贴板 I/O，结果以临时 toast 呈现，**不进 scrollback**。
+只做剪贴板 I/O，结果以临时 toast 呈现，**不进历史**。
 
 ## 两条剪贴板实现
 

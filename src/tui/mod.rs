@@ -32,12 +32,12 @@
 //! | [`event_loop`] | [`event_loop::run`]: the `select!` over the eleven sources, the loop-bottom work, the teardown. |
 //! | [`actions`] | The [`zeroth::app::Action`] dispatch — one method per key-press outcome. |
 //! | [`turn`] | Starting and ending turns: user, queued, `!` shell, background follow-up, `/compact`. |
-//! | [`stream`] | Folding one streamed reply event into `App` + scrollback. |
+//! | [`stream`] | Folding one streamed reply event into `App`. |
 //! | [`agent`] | Subagent events, the roster's clocks, the linger sweep (`docs/agents/agent-tool.md`). |
 //! | [`background`] | Background-shell events and settling their notices (`docs/tools/background.md`). |
 //! | [`permission`] | The permission gate's session rules and the prompt's answers (`docs/state/permissions.md`). |
-//! | [`view`] | Drawing: the inline region, the overlays, the repaints, the status clocks. |
-//! | [`commit`] | Writing finished lines to scrollback — the one place invariant 4 is enforced. |
+//! | [`view`] | Drawing: the whole-screen frame, the overlays, the status clocks. |
+//! | [`commit`] | Recording finished items in `App` — history order is invariant 4. |
 //! | [`models`] | The reply backend and everything that selects it (`docs/providers/llm.md`). |
 //! | [`config`] | Reading the environment: providers, keys, settings, permission rules. |
 //! | [`bootstrap`] | Assembling a [`Session`] before the first frame. |
@@ -217,20 +217,6 @@ pub(crate) struct Session<'t> {
     /// serves it from a thread tied to the `Clipboard`'s lifetime). Held only
     /// for its `Drop` — never read (`docs/ui/copy.md`).
     clipboard_lease: Option<ClipboardLease>,
-    /// Whether the terminal was resized while an overlay covered the inline
-    /// view, which upgrades that return's repaint to a purge rebuild
-    /// (invariant 3).
-    overlay_resized: bool,
-    /// The signature of the framed-view rows currently **flowed** into
-    /// scrollback — a screen-tall `/hooks` page's top,
-    /// committed above the live region so the terminal's own scrolling reads
-    /// the whole page (`ui::view_flow`, `docs/ui/view-flow.md`). `None` when
-    /// nothing is flowed. The draw tick compares it against the current
-    /// state's signature and answers any mismatch — a navigation, a resize,
-    /// the close — with the standard purge rebuild, which re-establishes (or
-    /// clears) the flow; while it is `Some`, scrollback commits pause
-    /// ([`Session::commits_allowed`]) so nothing tears the flowed page.
-    flowed_view: Option<u64>,
 }
 
 /// The live status indicator's clocks, bundled (the impurity kept at the

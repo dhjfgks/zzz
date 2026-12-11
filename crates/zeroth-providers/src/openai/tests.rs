@@ -1,3 +1,5 @@
+//! 验证请求编码、流式解析及模型切换时的能力隔离。
+
 use super::*;
 
 #[test]
@@ -1988,8 +1990,12 @@ fn a_pinned_model_drops_the_sessions_speed_tier_with_its_thinking_mode() {
     // 模式和视觉判定一样被丢弃。
     let mut cfg = ModelConfig::fallback();
     cfg.service_tier = Some("priority".to_string());
-    let p = OpenAiClient::new(cfg)
-        .with_model("other")
-        .build_payload(&[ChatMessage::user("hi")]);
+    cfg.thinks = true;
+    let client = OpenAiClient::new(cfg).with_model("other");
+    assert!(
+        !client.cfg.thinks,
+        "the old model's reasoning capability must not leak"
+    );
+    let p = client.build_payload(&[ChatMessage::user("hi")]);
     assert!(p.get("service_tier").is_none(), "{p}");
 }

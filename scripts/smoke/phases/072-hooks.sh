@@ -56,7 +56,7 @@ expect_has "$(printf '%s\n' "$blocked" | sed -n 2p)" -F "Hook: ~/.zeroth/hooks/n
 	"the refusal cell did not name the hook that refused (saw: $blocked)"
 expect_has "$(printf '%s\n' "$blocked" | sed -n 3p)" -F "Config: ~/.zeroth/hooks.json" \
 	"the refusal cell did not name the hooks.json its hook is configured in (saw: $blocked)"
-stop_row="$(below '● Ran 1 Stop hook (ctrl+o to expand)' 1)"
+stop_row="$(below '● Ran 1 Stop hook' 1)"
 expect_has "$stop_row" -F "⎿  Stop hook feedback: Before you finish, explain what a Stop hook does." \
 	"the Stop hook's cell lost the feedback row under its header (saw: $stop_row)"
 

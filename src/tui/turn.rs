@@ -1,48 +1,38 @@
-//! Starting and ending turns.
+//! 开始与结束回合。
 //!
-//! Every way a turn can begin funnels through this module, and they all do the
-//! same four things: record what caused it, reset the per-turn clocks and the
-//! renderer, derive the context, and spawn the backend on it. The four kinds:
+//! 每个回合的开始都汇入本模块，它们做同样的四件事：记录起因、重置逐回合
+//! 时钟、派生上下文、在上下文上生成后端。五种起因：
 //!
-//! - [`Session::start_turn`] — the user's message(s). A `Submit` is a batch of
-//!   one; a queue flush sends one batch as a single turn (`docs/input/queue.md`).
-//! - [`Session::run_shell`] — a `!command`, run locally but on the same reply
-//!   channel, so the status strip, the Esc interrupt and the resize repaint work
-//!   with no special cases (`docs/input/shell-command.md`).
-//! - [`Session::start_background_turn`] — the automatic follow-up that tells the
-//!   model a background shell or agent finished (`docs/tools/background.md`).
-//! - [`Session::start_compact_turn`] — summarization turn, whose reply is
-//!   diverted into the compact buffer instead of the transcript
-//!   (`docs/architecture/compact.md`).
-//! - [`Session::submit_startup_prompt`] — the `[PROMPT]` given on the command
-//!   line, submitted at bootstrap exactly as Enter would have (`docs/cli/cli.md`).
+//! - [`Session::start_turn`] — 用户的消息（可能是一批）。`Submit` 是单条批次；
+//!   队列冲刷把一批作为同一个回合发送（docs/input/queue.md）。
+//! - [`Session::run_shell`] — `!command`，本地运行但走同一条回复通道，状态条、
+//!   Esc 中断和整帧重绘因此无需特例（docs/input/shell-command.md）。
+//! - [`Session::start_background_turn`] — 告诉模型后台 shell 或 agent 已完成的
+//!   自动后续回合（docs/tools/background.md）。
+//! - [`Session::start_compact_turn`] — 摘要回合，回复被转入 compact 缓冲而不进
+//!   会话记录（docs/architecture/compact.md）。
+//! - [`Session::submit_startup_prompt`] — 命令行上的 `[PROMPT]`，在 bootstrap
+//!   时像 Enter 一样提交（docs/cli/cli.md）。
 //!
-//! The end of a turn is one function too: [`Session::dispatch_after_turn`], run
-//! at *every* turn-end site (`StreamDone`, a backend error, both Esc-interrupt
-//! outcomes, and an idle completion arrival) so those paths can never drift. It
-//! snapshots the code state, settles held notices, then dispatches whatever
-//! comes next — a queued batch, or a follow-up turn about a completion the model
-//! never heard about.
+//! 回合结束也只有一个函数：[`Session::dispatch_after_turn`]，在**每个**回合结束
+//! 点运行（`StreamDone`、后端错误、两种 Esc 中断结果、空闲完成到达），这些
+//! 路径因此不会漂移。它快照代码状态、落定暂存的通知，再分发接下来的内容——
+//! 排队的批次，或关于模型从未听说过的完成的后续回合。
 //!
-//! Stopping a turn is [`super::conversation::Conversation::abandon_inflight`], and the one rule there is
-//! **never `join()` on the loop**: a real backend can be parked in a blocking
-//! read for up to an op-timeout, and joining froze the whole UI for that long
-//! (`docs/input/interrupt.md`).
+//! 停止回合是 [`super::conversation::Conversation::abandon_inflight`]，那里唯一的
+//! 规则是**绝不在循环上 `join()`**：真实后端可能停在阻塞读取里长达一个
+//! op-timeout，join 会把整个 UI 冻结那么久（docs/input/interrupt.md）。
 
-use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use ratatui::text::Line;
-
-use zeroth::app::{App, HistoryItem, QueuedTurn, Role};
+use zeroth::app::{App, QueuedTurn};
 use zeroth::background::PendingNotice;
 use zeroth::checkpoint;
 use zeroth::context;
 use zeroth::paste;
 use zeroth::project_doc;
 use zeroth::stream::{CancelToken, ReplySource};
-use zeroth::ui;
 
 use super::Session;
 use super::conversation::Conversation;
@@ -58,25 +48,22 @@ pub(crate) struct TurnInput {
     pub(crate) images: Vec<(String, PathBuf)>,
 }
 
-/// A recorded submission. The runtime uses the prompt and attachment paths;
-/// a frontend may render only the newly appended history items.
+/// 一次已记录的提交。运行时使用提示与附件路径；历史项本身已经写入
+/// `App`，整帧绘制从那里读取。
 struct RecordedUserTurn {
-    history: Range<usize>,
     prompt: String,
     paths: Vec<PathBuf>,
 }
 
 fn record_user_turn(app: &mut App, input: TurnInput) -> RecordedUserTurn {
     let TurnInput { texts, images } = input;
-    let start = app.conversation.history.len();
     let paths = images.iter().map(|(_, path)| path.clone()).collect();
-    // The same placeholder may appear in more than one queued message.
+    // 同一个占位符可能出现在多条排队消息里。
     let attachments = paste::distribute_images(&texts, images);
     for (text, attachments) in texts.iter().zip(attachments) {
         app.record_user_message_with_images(text, attachments);
     }
     RecordedUserTurn {
-        history: start..app.conversation.history.len(),
         prompt: texts.join("\n"),
         paths,
     }
@@ -138,16 +125,14 @@ pub(crate) struct PendingCheckpoint {
 }
 
 impl Session<'_> {
-    /// Start one turn for `input`'s texts: record + commit each user bullet to
-    /// scrollback, open the stream, reset the per-turn clocks, and spawn the
-    /// backend on the joined prompt. Shared by the `Submit` key arm *and* every
-    /// queue flush, so the paths can never drift. Empty batches are the caller's
-    /// job to skip. See `docs/input/queue.md`.
+    /// 为 `input` 的文本启动一个回合：记录每条用户消息，打开流，重置逐回合
+    /// 时钟，并在合并后的提示上生成后端。`Submit` 键分支和每次队列冲刷共用
+    /// 它，因此两条路径不会漂移。空批次由调用方跳过。
+    /// 见 docs/input/queue.md。
     pub(crate) fn start_turn(&mut self, input: TurnInput) {
         // 空屏壁纸是 welcome 的一次性图片：第一回合开始后丢掉编码缓存，
         // 把空闲内存还给会话（docs/ui/redesign.md 的性能红线）。
-        let first_turn = self.screen.fullscreen()
-            && self.conversation.app.conversation.history.is_empty()
+        let first_turn = self.conversation.app.conversation.history.is_empty()
             && !self.conversation.app.turn_active();
         let Some(recorded) = self.conversation.record_or_queue_user_turn(input) else {
             return;
@@ -155,20 +140,6 @@ impl Session<'_> {
         if first_turn {
             self.screen.invalidate_images();
         }
-        // A suspended view rebuilds from recorded history when it returns.
-        if self.commits_allowed() {
-            let width = self.screen.screen().width;
-            for item in &self.conversation.app.conversation.history[recorded.history.clone()] {
-                if let HistoryItem::Message(message) = item {
-                    self.screen
-                        .insert_before(ui::message_lines(Role::User, &message.text, width));
-                    self.screen
-                        .insert_before(ui::image_block_lines(item, width));
-                    self.screen.insert_before(vec![Line::default()]);
-                }
-            }
-        }
-        self.view.render.reset();
         self.conversation.prepare_user_turn(&recorded);
 
         // These host callbacks still report through the Session. Refresh them
@@ -201,37 +172,25 @@ impl Session<'_> {
         });
     }
 
-    /// Run a `!command` locally as a turn (the `Action::RunShell` arm; see
-    /// `docs/input/shell-command.md`). Echoes `❯ !command` to scrollback + history,
-    /// calls `App::begin_shell` (which sets up the status strip with the command
-    /// as its running tool), then spawns the runner on the same streamed-reply
-    /// channel — so the existing `ToolEnd`/`StreamDone` arms commit the cell with
-    /// **no** `Ran for Ns` summary (`App::end_turn` deliberately returns `None`
-    /// for a shell turn — the cell is the record, parity), and Esc routes
-    /// through the normal interrupt path.
+    /// 把 `!command` 作为本地回合运行（`Action::RunShell` 分支；见
+    /// docs/input/shell-command.md）。`App::begin_shell` 记录 `❯ !command`
+    /// 表头（`Role::Shell`）并把命令装成运行中的工具，然后在同一个流式回复
+    /// 通道上生成 runner——现有的 `ToolEnd`/`StreamDone` 分支记录单元格，
+    /// 且**没有** `Ran for Ns` 回执（`App::end_turn` 对 shell 回合有意返回
+    /// `None`——单元格就是记录），Esc 走普通中断路径。
     pub(crate) fn run_shell(&mut self, command: String) {
-        // See `start_turn`: a `!` command is a turn too, and must not run
-        // while the turn-end snapshot is still reading the tree.
+        // 同 `start_turn`：`!` 命令也是回合，不能在回合结束快照仍在读取工作树
+        // 时运行。
         if self.conversation.checkpoint_pending() {
             self.conversation.app.queue_shell_command(command);
             return;
         }
-        let width = self.screen.screen().width;
-        // begin_shell records the cell's `! command` header (Role::Shell) in
-        // history; commit it with NO trailing blank — the `⎿ Running…` preview
-        // (and later the committed `⎿` output) sits flush below it, forming the
-        // exec cell (docs/input/shell-command.md). Suppressed under an
-        // agent session view — and an active view flow — like every main
-        // commit (docs/agents/agent-tool.md, docs/ui/view-flow.md).
+        // begin_shell 把单元格的 `! command` 表头写进历史；整帧绘制从那里
+        // 渲染，不需要额外记录（docs/input/shell-command.md）。
         self.conversation.app.begin_shell(&command);
-        if self.commits_allowed() {
-            self.screen
-                .insert_before(ui::message_lines(Role::Shell, &command, width));
-        }
-        self.view.render.reset();
         self.conversation.clocks.start_turn();
-        // The `!` shell run IS the command (no separate ToolStart), so start its
-        // Ctrl+B-hint clock here — a quick `!` command never flashes the hint.
+        // `!` shell 运行**就是**命令（没有单独的 ToolStart），所以在这里启动
+        // 它的 Ctrl+B 提示时钟——快速 `!` 命令永远不会闪现提示。
         self.conversation.clocks.command_start = Some(Instant::now());
         let cancel = CancelToken::new();
         let handle = spawn_shell_command(
@@ -243,17 +202,14 @@ impl Session<'_> {
         self.conversation.inflight = Some((cancel, handle));
     }
 
-    /// Start the automatic follow-up turn for background completions the model
-    /// has not heard about: like [`Session::start_turn`] but with **no new user
-    /// message** — the just-settled notices are the turn's cause and already sit
-    /// in history, so the derived context carries them (the prompt text is their
-    /// context form, for the empty-context fallback / the dummy). The model then
-    /// reports the result, exactly like the user's example transcript. See
-    /// `docs/tools/background.md`.
+    /// 为模型还没听说的 background 完成启动自动后续回合：像
+    /// [`Session::start_turn`] 但**没有新的用户消息**——刚落定的注记就是本回合
+    /// 的起因，已经在历史里，派生上下文会带着它们（提示文本用它们的上下文
+    /// 形式，供空上下文回退/dummy 使用）。模型随后报告结果。
+    /// 见 docs/tools/background.md。
     fn start_background_turn(&mut self, notices: &[PendingNotice]) {
-        // A loop-initiated turn: its prompt is synthesized from the notice
-        // board, so the UserPromptSubmit hook must not fire for it
-        // (docs/tools/hooks.md).
+        // 循环发起的回合：提示由注记牌板合成，所以 UserPromptSubmit 钩子不能
+        // 为它触发（docs/tools/hooks.md）。
         self.conversation.models.mark_synthetic_turn();
         self.conversation.app.begin_stream();
         let prompt = notices
@@ -262,8 +218,7 @@ impl Session<'_> {
             .collect::<Vec<_>>()
             .join("\n\n");
         self.conversation.app.count_user_input(&prompt);
-        self.view.render.reset();
-        // A follow-up turn about background completions — text, no command yet.
+        // 关于 background 完成的后续回合——文本，尚无命令。
         self.conversation.clocks.start_turn();
         // The agent that just finished in the background may have written a
         // skill; this turn is a real model turn, so it re-walks like any other
@@ -296,7 +251,6 @@ impl Session<'_> {
         self.conversation
             .app
             .count_user_input(context::SUMMARIZATION_PROMPT);
-        self.view.render.reset();
         self.conversation.clocks.start_turn();
         let cancel = CancelToken::new();
         // The summarizer reads the same window the model does — the AGENTS.md
@@ -351,11 +305,10 @@ impl Session<'_> {
             return;
         }
         let _timing = super::timing::TimingGuard::new("turn-end");
-        // Every turn end closes the open read/search group where the turn
-        // ended (docs/ui/tool-groups.md); this is the backstop, so a group no
-        // close point reached can never hold its reads out of scrollback.
-        let committing = self.commits_allowed();
-        self.close_tool_group(committing, self.screen.screen().width);
+        // 每个回合结束都在结束处关闭打开的 read/search 组
+        // （docs/ui/tool-groups.md）；这是兜底，任何关闭点漏掉的组都不会把
+        // 它的读取挡在历史之外。
+        self.close_tool_group();
         // 首轮对话完成后在后台静默生成会话主题标题并追加到 rollout 文件末尾。
         if !self.conversation.title_requested
             && let Some(path) = self
@@ -696,10 +649,12 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
+    use zeroth::app::{HistoryItem, Role};
+
     use super::*;
 
     #[test]
-    fn recording_a_user_turn_without_a_view_preserves_the_batch_and_attachments() {
+    fn recording_a_user_turn_preserves_the_batch_and_attachments() {
         let mut app = App::new();
         app.record_system_message("existing history");
         let recorded = record_user_turn(
@@ -713,7 +668,7 @@ mod tests {
             },
         );
 
-        assert_eq!(recorded.history, 1..3);
+        assert_eq!(app.conversation.history.len(), 3);
         assert_eq!(recorded.prompt, "first [Image #1]\nsecond [Image #1]");
         assert_eq!(
             recorded.paths,

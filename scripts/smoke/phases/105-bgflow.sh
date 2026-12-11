@@ -5,18 +5,14 @@
 smoke_begin
 
 # A background shell's details page is taller than this 18-row terminal. The
-# band is anchored at the bottom, so its top rows have nowhere to sit in the
-# viewport; they must instead flow into real terminal scrollback (see
-# docs/ui/view-flow.md and docs/tools/background.md). The old behaviour simply
-# dropped them into no buffer, which meant scrolling the terminal up could not
-# find the "Shell details" title, the status block or the command.
-#
-# This fixture drives a long-running shell whose output keeps ticking, then
-# opens its details page, and checks four things:
+# band is bottom-anchored: the visible screen holds the page's tail, including
+# the live output box and the `← to go back` hint, while the rows above stay
+# clipped. The one-screen interface owns the terminal, so there is no
+# scrollback to page; this phase pins what that shape guarantees:
 #   * the visible screen holds the page's tail, with the closing rule last;
-#   * the skipped top is reachable via terminal scrollback;
-#   * the box keeps live-tailing while the flowed top stays put exactly once;
-#   * Esc purges the flowed rows but leaves the conversation above intact.
+#   * the skipped top is off screen (the page really overflows);
+#   * the box keeps live-tailing while the page is open;
+#   * Esc closes the band and leaves the conversation and cell intact.
 flow_sess="${S}_bgflow"
 flow_script="$SMOKE_CFG/flowjob.sh"
 
@@ -57,7 +53,6 @@ keys "$flow_sess" Enter
 wait_for 4 "$flow_sess" -F "flowline"
 
 visible="$(wait_pane 4 "$flow_sess" -F "to go back")"
-full="$(tmux capture-pane -t "$flow_sess" -p -S -200)"
 dump "the screen-tall details page (visible pane)" "$visible"
 
 # The bottom of the page is what the 18-row window shows.
@@ -68,17 +63,11 @@ case "$last_row" in
 *) fail "the bottom rule is not the last screen row" ;;
 esac
 
-# The page really did overflow...
+# The page really did overflow: its top is clipped.
 expect_lacks "$visible" -F "Shell details" \
 	"the page fits the pane; the fixture must overflow for this phase to test the flow"
 
-# ...and everything it pushed off the top is in the terminal's scrollback.
-dump "the flowed page top (scrollback + screen)" "$full"
-for field in "Shell details" "Status:" "Runtime:" "Command:"; do
-	expect_has "$full" -F "$field" "the flowed page top is missing '$field' from scrollback+screen"
-done
-
-# The flow is frozen, the page is not: wait for the newest flowline to move.
+# The box keeps tailing while the page is open: the newest flowline moves.
 seq_before="$(last_flowline)"
 seq_now="$seq_before"
 tries=0
@@ -91,27 +80,15 @@ done
 [ "$seq_now" != "$seq_before" ] ||
 	fail "the details box stopped tailing under the flow ($seq_before)"
 
-# After the tick, the flowed title must still be committed exactly once.
-after_tick="$(tmux capture-pane -t "$flow_sess" -p -S -200)"
-note "the flowed top after the page has ticked on"
-printf '%s\n' "$after_tick" | grep -n "Shell details" || true
-title_hits="$(printf '%s\n' "$after_tick" | grep -cF "Shell details" || true)"
-if [ "$title_hits" != "1" ]; then
-	fail "the flowed title is in scrollback $title_hits times, expected exactly 1"
-	printf '%s\n' "$after_tick" >&2
-fi
-expect_has "$after_tick" -F "FLOWCONV_MARKER_105" \
-	"the conversation above the flowed page was lost from scrollback"
-
-# Esc closes the band: flowed rows purge, conversation and cell remain.
+# Esc closes the band: the composer returns and the conversation above it
+# survives in the same frame.
 keys "$flow_sess" Escape
 sleep 0.8
-closed="$(tmux capture-pane -t "$flow_sess" -p -S -200)"
+closed="$(tmux capture-pane -t "$flow_sess" -p)"
 note "closed back to the composer"
 printf '%s\n' "$closed" | tail -14
-expect_lacks "$closed" -F "Shell details" "stale flowed rows survived the close (the purge should have wiped them)"
-expect_has "$closed" -F "FLOWCONV_MARKER_105" "the conversation did not survive the flow-exit rebuild"
-expect_has "$closed" -F "Running in the background" "the backgrounded cell did not survive the flow-exit rebuild"
+expect_lacks "$closed" -F "Shell details" "the details page survived the close"
+expect_has "$closed" -F "Running in the background" "the backgrounded cell did not survive the flow-exit repaint"
 
 tmux kill-session -t "$flow_sess" 2>/dev/null
 rm -f "$flow_script"

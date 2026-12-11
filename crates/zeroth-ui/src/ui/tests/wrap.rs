@@ -658,9 +658,9 @@ mod rendered {
     }
 
     #[test]
-    fn a_wrapped_running_tail_is_counted_by_preview_rows() {
-        // 尾巴折行时，条带定高与实际绘制仍一致：preview_rows 数的是折后的
-        // 行（头 + 窗口内的尾巴 + 时钟行 + Ctrl+B 提示），不是每条源行一行。
+    fn a_wrapped_running_tail_is_counted_by_the_live_conversation() {
+        // 尾巴折行时，实时单元格的行数反映折后的行（头 + 窗口内的尾巴 +
+        // 时钟行 + Ctrl+B 提示），不是每条源行一行；条带恒为 0。
         let mut app = App::new();
         // 逐次调用的单元：读取类命令否则会收进 read/search 组的单元
         // （docs/ui/tool-groups.md）。
@@ -670,8 +670,9 @@ mod rendered {
         // 超过提示延迟，Ctrl+B 提示行才算进预览。
         app.set_command_elapsed(Some(Duration::from_secs(3)));
         app.push_tool_output(&"y".repeat(70)); // 35 内容列 → 两行
+        assert_eq!(preview_rows(&app, 40), 0, "no preview slot");
         assert_eq!(
-            preview_rows(&app, 40),
+            conversation_live_lines(&app, 40).len(),
             5,
             "header + 2 wrapped tail rows + the clock row + the Ctrl+B hint"
         );

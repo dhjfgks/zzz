@@ -11,7 +11,7 @@ smoke_begin
 # (no per-frame hide/show). Record ten typed characters and require no frame
 # with both escapes — and no Hide at all, since the entry's caret is visible.
 S161="${S}_fullcaretshow"
-APP_CARET="env $CFG_ENV_NOHIST ZEROTH_STARTUP_DELAY_MS=500 $BIN --fullscreen"
+APP_CARET="env $CFG_ENV_NOHIST ZEROTH_STARTUP_DELAY_MS=500 $BIN"
 launch "$S161" 80 24 "$APP_CARET"
 submit "$S161" "ask me some questions"
 ask_shown=""

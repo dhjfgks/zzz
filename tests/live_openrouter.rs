@@ -93,6 +93,7 @@ impl ConfigSpec {
             wire_api: zeroth::llm::WireApi::Chat,
             temperature: self.temperature,
             thinking: None,
+            thinks: false,
             vision: None,
             context: None,
             max_output: None,
@@ -360,6 +361,7 @@ fn venice_reports_usage_and_hits_its_cache() {
         api_base: None,
         cache_key: Some(format!("zeroth-live-venice-{salt}")),
         service_tier: None,
+        wire_api: None,
     };
     let cfg = providers.model_config(&sel).expect("a0_venice is built in");
     let default_backend = LlmBackend::configure(cfg, Some(long_system_prompt(salt)), false);
@@ -3584,6 +3586,7 @@ fn venice_backend(system_note: Option<String>) -> LlmBackend {
         api_base: None,
         cache_key: None,
         service_tier: None,
+        wire_api: None,
     };
     let cfg = providers.model_config(&sel).expect("a0_venice is built in");
     LlmBackend::with_system_prompt(cfg, system_note)
@@ -3918,6 +3921,7 @@ fn venice_skill_provider(registry: &zeroth::skills::SkillRegistry) -> LlmBackend
         api_base: None,
         cache_key: None,
         service_tier: None,
+        wire_api: None,
     };
     let cfg = providers.model_config(&sel).expect("a0_venice is built in");
     LlmBackend::configure(

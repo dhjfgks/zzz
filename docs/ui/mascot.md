@@ -17,8 +17,8 @@
 
 `blocks` spinner 用吉祥物自己的四分之三块字形 `▙ ▛ ▜ ▟`，缺口顺时针走，沿横幅渐变着色：
 首帧青、末帧蓝（`crates/zeroth-ui/src/ui/theme/chrome.rs`，`docs/ui/spinner.md`）。
-横幅在启动提交进 scrollback，并在每次全量重绘（resize、`/clear`、`/mascot` 切换）时重新
-发射到顶部，从而在 scrollback purge 后仍存在。
+横幅是帧顶部的一行 chrome，不进入会话历史；每次整帧重绘（resize、`/clear`、
+`/mascot` 切换）都从视图状态重新画到顶部，因此空屏字标与标题始终一致。
 
 ## 测试对应
 

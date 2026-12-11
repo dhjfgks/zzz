@@ -18,10 +18,11 @@ tmux send-keys -t "$SESSION" -l "launch a subagent that streams a table"
 sleep 0.3
 tmux send-keys -t "$SESSION" Enter
 wait_for 20 "$SESSION" -F "Stream a comparison table" # 后台启动把它的行放到花名册
-# ↓ ↓ Enter 打开该 agent 的会话视图（第 96 阶段的走法）。
+# ↓ 聚焦会话条，→ 走到该 agent 的标签，Enter 打开它的会话视图
+# （会话条导航，`docs/ui/workspace.md`）。
 tmux send-keys -t "$SESSION" Down
 sleep 0.15
-tmux send-keys -t "$SESSION" Down
+tmux send-keys -t "$SESSION" Right
 sleep 0.15
 tmux send-keys -t "$SESSION" Enter
 sleep 0.3
@@ -74,7 +75,7 @@ fi
 # 第 0 列提交，此时第二条仍在后面缩进等待。
 FIRST_FRAME=""
 for _ in $(seq 1 400); do
-	frame="$(tmux capture-pane -t "$SESSION" -p -S -200)"
+	frame="$(pane "$SESSION" -S)"
 	if printf '%s' "$frame" | grep -qE '^❯ first follow up$'; then
 		FIRST_FRAME="$frame"
 		break
@@ -84,7 +85,7 @@ done
 if [ -z "$FIRST_FRAME" ]; then
 	fail "the agent never ran its first Tab follow-up as a turn of its own"
 	echo "---- the last frame seen ----" >&2
-	tmux capture-pane -t "$SESSION" -p -S -200 >&2
+	pane "$SESSION" -S >&2
 else
 	echo "==== Phase 101: the first follow-up ran on the agent's own transcript ===="
 	printf '%s\n' "$FIRST_FRAME" | grep -E '^❯ first follow up$'
@@ -94,7 +95,7 @@ fi
 
 SECOND_FRAME=""
 for _ in $(seq 1 400); do
-	frame="$(tmux capture-pane -t "$SESSION" -p -S -200)"
+	frame="$(pane "$SESSION" -S)"
 	if printf '%s' "$frame" | grep -qE '^❯ second follow up$'; then
 		SECOND_FRAME="$frame"
 		break
@@ -112,7 +113,7 @@ fi
 # 的会话，主会话自己的队列从未被碰过。
 tmux send-keys -t "$SESSION" Escape
 sleep 0.8
-MAIN_FRAME="$(tmux capture-pane -t "$SESSION" -p -S -200)"
+MAIN_FRAME="$(pane "$SESSION" -S)"
 if printf '%s' "$MAIN_FRAME" | grep -qF "follow up"; then
 	fail "a message typed into the subagent leaked into the main conversation"
 	echo "---- the main view ----" >&2

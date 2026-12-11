@@ -407,7 +407,9 @@ fn update_card_keeps_every_character_at_all_widths() {
 
 #[test]
 fn update_card_uses_the_active_theme_for_title_border_and_commands() {
-    use crate::ui::theme::{border_color, header_accent_color, notice_text_color};
+    use crate::ui::theme::{
+        border_color, header_accent_color, inline_code_color, notice_text_color,
+    };
     use zeroth_host::update::DEFAULT_REPO_URL;
 
     for theme in zeroth_app::app::Theme::ALL {
@@ -441,7 +443,7 @@ fn update_card_uses_the_active_theme_for_title_border_and_commands() {
             // The wrapper splits a code span at its space, so the command's
             // second word stands for it; the title's `Update` is capitalised.
             for command in ["update", "/settings", "ZEROTH_UPDATE_CHECK=0"] {
-                assert_eq!(span_for(command).style.fg, Some(header_accent_color()));
+                assert_eq!(span_for(command).style.fg, Some(inline_code_color()));
             }
         });
     }

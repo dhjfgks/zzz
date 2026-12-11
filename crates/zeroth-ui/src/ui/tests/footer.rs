@@ -9,7 +9,7 @@ use crate::ui::palette::{palette, with_theme};
 use crate::ui::theme::{
     FOOTER_INDENT, context_usage_full_color, context_usage_warn_color, error_color, footer_color,
     footer_cwd_color, footer_mode_color, footer_model_color, footer_qualifier_color,
-    search_query_color, shell_mode_color, status_thinking_color, toast_color, toast_error_color,
+    search_query_color, shell_mode_color, toast_color, toast_error_color,
 };
 use crate::ui::wrap::cols;
 use std::path::Path;
@@ -739,10 +739,10 @@ fn footer_rows_keeps_its_row_under_an_open_band() {
 }
 
 #[test]
-fn footer_line_names_the_model_in_the_accent_and_the_cwd_in_green() {
+fn footer_line_names_the_model_and_the_cwd_in_neutral_chrome() {
     let lines = footer_lines(&with_session(), 60);
     assert_eq!(lines.len(), 2, "location above, stats below");
-    // 第一行：路径穿绿色。
+    // 第一行：路径穿 footer 的暗色，不再是“成功绿”。
     assert_eq!(plain(&lines[0]), "  ~/zeroth");
     assert_eq!(lines[0].spans[1].style.fg, Some(footer_cwd_color()));
     // 第二行还没有用量，所以只有靠右的 `✻ 模型`；
@@ -765,11 +765,12 @@ fn footer_line_names_the_model_in_the_accent_and_the_cwd_in_green() {
         .find(|s| s.content == "dummy_model_name")
         .expect("the model name");
     assert_eq!(model.style.fg, Some(footer_model_color()));
-    // Every skin paints the two apart from each other and from the dim.
+    // Every skin keeps the model one neutral step above the dim row; the cwd
+    // itself is chrome (Focus: a path is not a success signal).
     for skin in Theme::ALL {
         with_theme(skin, || {
             assert_ne!(footer_model_color(), footer_color(), "{skin:?}");
-            assert_ne!(footer_cwd_color(), footer_color(), "{skin:?}");
+            assert_eq!(footer_cwd_color(), footer_color(), "{skin:?}");
             assert_ne!(footer_model_color(), footer_cwd_color(), "{skin:?}");
         });
     }
@@ -806,15 +807,15 @@ fn footer_line_shows_the_thinking_mode_beside_the_model() {
         "{:?}",
         plain(&rendered)
     );
-    // The perm wears the status rendered's thinking colour, so the effort and
-    // the `Thinking for` clause it buys read as one fact.
+    // The perm is footer chrome: dim, like the rest of the row, while the
+    // status line's own `Thinking for` clause uses the secondary ink.
     let perm = rendered
         .spans
         .iter()
         .find(|s| s.content == " medium")
         .expect("the perm piece");
     assert_eq!(perm.style.fg, Some(footer_qualifier_color()));
-    assert_eq!(footer_qualifier_color(), status_thinking_color());
+    assert_eq!(footer_qualifier_color(), footer_color());
     let model = rendered
         .spans
         .iter()
@@ -1143,7 +1144,6 @@ fn the_fullscreen_footer_carries_the_shell_count_beside_the_gauge() {
     // 计数在用量旁边：不新开一行，所以 shell 启动不会把对话顶上去
     // （上报的“跳屏幕”）。
     let mut ui = App::new();
-    ui.set_fullscreen(true);
     ui.set_session_info("kimi-k2", "~/repo");
     ui.bg_started("bash_1", "ping x.com", None, true, None);
     let stats = plain(&footer_last(&ui, 80));
@@ -1157,7 +1157,6 @@ fn the_fullscreen_footer_carries_the_shell_count_beside_the_gauge() {
 fn the_fullscreen_footer_lights_up_for_a_shell() {
     // ↓ 点亮 footer 里的计数——它现在是那段文字唯一的家。
     let mut ui = App::new();
-    ui.set_fullscreen(true);
     ui.set_session_info("kimi-k2", "~/repo");
     ui.bg_started("bash_1", "ping x.com", None, true, None);
     use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
@@ -1172,44 +1171,6 @@ fn the_fullscreen_footer_lights_up_for_a_shell() {
         focused.spans.iter().any(|s| s.style.bg.is_some()),
         "the focused shell count is not painted"
     );
-}
-
-#[test]
-fn the_roster_selection_marks_rows_and_swaps_the_footer_hint() {
-    let mut ui = App::new();
-    ui.set_session_info("dummy_model_name", "~/repo");
-    ui.begin_stream();
-    ui.start_agent_group(
-        false,
-        &[zeroth_model::events::AgentSpec {
-            id: "a1".into(),
-            description: "Fetch Warsaw".into(),
-            agent_type: "general-purpose".into(),
-            prompt: "warsaw?".into(),
-            background: false,
-            call_id: None,
-            arguments: None,
-        }],
-    );
-    // ↓ opens the selection on `● main`.
-    use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
-    ui.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let texts: Vec<String> = agent_list_lines(&ui, 100).iter().map(plain).collect();
-    assert!(texts[1].starts_with("❯ ● main"), "{}", texts[1]);
-    assert_eq!(
-        plain(&agent_hint_line(&ui)),
-        "  ↑/↓ to select · Enter to view"
-    );
-    assert_eq!(footer_rows(&ui, 0), 1, "the hint takes the footer slot");
-    // ↓ moves onto the agent row; the hint gains the stop key.
-    ui.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let texts: Vec<String> = agent_list_lines(&ui, 100).iter().map(plain).collect();
-    assert!(texts[2].starts_with("❯ ◯ "), "{}", texts[2]);
-    assert_eq!(plain(&agent_hint_line(&ui)), "  Enter to view · x to stop");
-    // Once that agent has settled (here: the user's own `x`), the same key
-    // means something else — the red row is cleared, not stopped again.
-    ui.stop_agent("a1");
-    assert_eq!(plain(&agent_hint_line(&ui)), "  Enter to view · x to clear");
 }
 
 // --- the `!` shell perm + its exec cell (docs/input/shell-command.md) ---
@@ -1565,7 +1526,6 @@ fn the_footer_is_model_cwd_branch_gauge_and_mode_only() {
     // 定稿的四段 + 右缘模式（`docs/ui/redesign.md` §1.11）：没有品牌、没有
     // shell 计数、没有第二行。任何一段回来了，这条就会响。
     let mut ui = App::new();
-    ui.set_fullscreen(true);
     ui.set_session_info("deepseek-v4.1", "~/repo");
     ui.set_git_status(Some("main".to_string()), true);
     ui.set_context_window(Some(100));
@@ -1583,8 +1543,4 @@ fn the_footer_is_model_cwd_branch_gauge_and_mode_only() {
     );
     // 两行：位置在上，用量在下；没有第三行。
     assert_eq!(rendered.lines().count(), 2, "{rendered:?}");
-    assert!(
-        ui.fullscreen(),
-        "the four-segment rule is the fullscreen one"
-    );
 }

@@ -38,7 +38,7 @@ dump "Enter — rewound, the first message back in the composer" "$rewound"
 # The rewind purges scrollback too (docs/input/backtrack.md, as /resume and a
 # resize do). With "alpha question" held in the composer, any copy of
 # "beta question" found above the fold means the dropped exchange lingered.
-rewound_scroll="$(tmux capture-pane -t "$S30" -p -S -120)"
+rewound_scroll="$(pane "$S30" -S)"
 
 tmux send-keys -t "$S30" Enter # resubmit the recalled draft
 resent="$(wait_pane 30 "$S30" -S -40 -- -F "$SUMMARY_TURN3")"

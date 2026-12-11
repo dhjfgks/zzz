@@ -15,8 +15,7 @@ use crate::stream::{CancelToken, StreamEvent};
 /// 不依赖任何具体后端。
 ///
 /// `spawn` 必须立刻返回，把实际工作放到后台线程（或任务）上；该线程**只能往
-/// `tx` 发送**，绝不能读 stdin（终端初始化和 `insert_before` 独占 stdin，见
-/// `main.rs`）。它应当轮询 `cancel`，一旦收到取消请求就尽早收手；失败时可以发
+/// `tx` 发送**，绝不能读 stdin（终端初始化独占 stdin，见 `main.rs`）。它应当轮询 `cancel`，一旦收到取消请求就尽早收手；失败时可以发
 /// [`StreamEvent::Error`] 代替 [`StreamEvent::StreamDone`]。
 ///
 /// `images` 是本轮通过 Ctrl+V 粘贴的图片的临时 PNG 路径（对应 的

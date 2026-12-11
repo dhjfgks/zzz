@@ -71,7 +71,7 @@ dump "all changes" "$opened"
 for part in "Git changes" "Files" "Patch" "alpha-worktree.txt" "beta-staged.txt" "gamma-untracked.txt"; do
 	expect_has "$opened" -F "$part" "the review is missing '$part'"
 done
-expect_eq "$(tmux display-message -p -t "$S120" '#{alternate_on}')" "1" "/diff did not use the alternate screen"
+expect_eq "$(tmux display-message -p -t "$S120" '#{alternate_on}')" "1" "/diff did not paint over the app's alternate screen"
 expect_lacks "$opened" -F "dummy_model_name" "the conversation footer leaked into the full-screen review"
 
 # ---- filters (toolbar order: 1 All, 2 Unstaged, 3 Staged, 4 Untracked) ----
@@ -180,7 +180,9 @@ wait_for 3 "$S120" -F "gamma-untracked.txt" || fail "the review did not recover 
 keys "$S120" q
 closed="$(wait_pane 3 "$S120" -F "dummy_model_name")"
 expect_has "$closed" -F "dummy_model_name" "q did not restore the conversation"
-expect_eq "$(tmux display-message -p -t "$S120" '#{alternate_on}')" "0" "closing /diff left the terminal on its alternate screen"
+# 全屏下应用整个会话都在 alternate screen 上：/diff 只是同一块屏幕上的页面
+# 切换，关闭它不离开 alternate screen；只有退出进程才回到普通屏。
+expect_eq "$(tmux display-message -p -t "$S120" '#{alternate_on}')" "1" "closing /diff left the alternate screen mid-session"
 expect_eq "$(repo_snapshot)" "$before_review" "reviewing changed the Git index or working files"
 
 # ---- refresh sees a file created after opening; Ctrl+C closes, not quits ----
@@ -207,7 +209,7 @@ poll 30 grep -rqF --include='*.jsonl' '"type":"summary"' "$SMOKE_SESSIONS" || fa
 expect_eq "$(tmux display-message -p -t "$S120" '#{alternate_on}')" "1" "finishing the turn unexpectedly closed the review"
 
 keys "$S120" q
-returned="$(wait_pane 3 "$S120" -S -80 -- -F "$SETTLED_REPLY")"
+returned="$(wait_pane 3 "$S120" -S -- -F "$SETTLED_REPLY")"
 dump "conversation restored after a turn finished under /diff" "$returned"
 expect_has "$returned" -F "$SETTLED_REPLY" "the completed reply was not restored after closing /diff"
 expect_has "$returned" -E "$SUMMARY_RE" "the completed turn's summary was not restored after closing /diff"
@@ -226,8 +228,10 @@ clean_view="$(wait_pane 8 "$S120C" -F "Working tree clean")"
 expect_has "$clean_view" -F "Working tree clean" "a clean unborn repository did not show its empty state"
 poll 3 grep -aqF 'Working tree clean' "$CLEAN_RAW" || fail "the valid-repo terminal recording never reached the review"
 tmux pipe-pane -t "$S120C"
-# Positive control for the non-Git recording below.
-expect_file_has "$CLEAN_RAW" -aF $'\033[?1049h' "a valid repository did not record its alternate-screen entry"
+# Positive control for the non-Git recording below: 全屏下应用从一开始就在
+# alternate screen 上，`/diff` 并不“进入”它，所以记录里没有新的 1049h；
+# 能区分“有效仓库打开了 review”的是同一屏幕上的页面切换（review 标题）。
+expect_file_has "$CLEAN_RAW" -aF 'Working tree clean' "a valid repository did not paint its review on the screen"
 
 keys "$S120C" Escape
 clean_closed="$(wait_pane 3 "$S120C" -F "dummy_model_name")"
@@ -250,15 +254,17 @@ tmux pipe-pane -t "$S120N"
 dump "outside a Git worktree" "$nonrepo"
 expect_has "$nonrepo" -E '^  Not a Git repository\.$' "a non-Git directory did not show only the concise Git info toast"
 expect_lacks "$nonrepo" -F "fatal:" "the non-Git toast exposed Git's raw fatal diagnostic"
-# Zeroth's default theme puts info toasts in its dim foreground (#7f849c),
-# the footer's neutral grey; errors would be red instead.
-if ! printf '%s\n' "$nonrepo_styled" | grep -F 'Not a Git repository.' | grep -qF '38;2;108;112;149'; then
+# 默认主题 Focus 的 info toast 用 `dim`（palette().dim = #808897 = 128;136;151），
+# 也就是页脚的灰；error toast 会是红色。
+if ! printf '%s\n' "$nonrepo_styled" | grep -F 'Not a Git repository.' | grep -qF '38;2;128;136;151'; then
 	fail "the non-Git notice is not styled as a neutral info toast"
 fi
-if grep -aqF $'\033[?1049h' "$PLAIN_RAW"; then
-	fail "a non-Git /diff entered the alternate screen before rejecting the directory"
+# 全屏下整个会话都在 alternate screen 上，`/diff` 不会为拒绝而“进入”它；
+# 被拒的目录只是在对话里留下 toast，从不出现 review 标题。
+if grep -aqF 'Working tree clean' "$PLAIN_RAW"; then
+	fail "a non-Git /diff painted a review page before rejecting the directory"
 fi
 expect_has "$nonrepo" -F "dummy_model_name" "a rejected /diff did not leave the conversation usable"
-expect_eq "$(tmux display-message -p -t "$S120N" '#{alternate_on}')" "0" "a non-Git directory entered the alternate screen"
+expect_eq "$(tmux display-message -p -t "$S120N" '#{alternate_on}')" "1" "a non-Git /diff left the app's own alternate screen"
 [ ! -e "$PLAIN_DIR/.git" ] || fail "/diff initialized a Git repository"
 tmux kill-session -t "$S120N" 2>/dev/null

@@ -56,7 +56,7 @@ pub fn render_session_bar(area: Rect, buf: &mut Buffer, app: &App) -> SessionBar
         row: area.y,
         ..SessionBarHits::default()
     };
-    if area.height == 0 || area.width == 0 || !app.fullscreen() {
+    if area.height == 0 || area.width == 0 {
         return hits;
     }
     let agents = app.sessions();

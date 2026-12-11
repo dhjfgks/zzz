@@ -24,7 +24,7 @@ tmux send-keys -t "$SESSION" Enter # 普通 Enter 提交这段多行草稿
 await_two_line_commit() {
 	local frame=""
 	for _ in $(seq 1 40); do
-		frame="$(tmux capture-pane -t "$SESSION" -p -S -40)"
+		frame="$(pane "$SESSION" -S)"
 		if printf '%s' "$frame" | grep -qF "❯ CCC" &&
 			printf '%s' "$frame" | grep -qF "DDD"; then
 			break

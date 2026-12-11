@@ -6,10 +6,11 @@ smoke_begin
 
 # The path in a file tool header is wrapped in an OSC 8 hyperlink pointing at
 # the file's absolute file:// URI (docs/ui/links.md *The file tool header*).
-# The visible row still reads `● Read(about.py)`; only the path's cells carry
-# the escape. So this phase asserts twice: the pane still shows the plain
-# headers, and the RAW byte stream (recorded with pipe-pane) carries one open
-# with the URI, one close, and no SGR 58 colour — the link id must travel
+# The visible row still names the file (`Read(about.py)` / `Edit(about.py)`;
+# the full-screen cell may carry a rail glyph in front); only the path's cells
+# carry the escape. So this phase asserts twice: the pane still shows the
+# plain headers, and the RAW byte stream (recorded with pipe-pane) carries one
+# open with the URI, one close, and no SGR 58 colour — the link id must travel
 # inside the escape, never as the carrier's underline colour.
 S113="${S}_filelink"
 raw="$SMOKE_TMP/filelink.$RANDOM.raw"
@@ -18,11 +19,14 @@ tmux pipe-pane -t "$S113" -o "cat >> $raw"
 sleep 0.4
 submit "$S113" "$USER_MSG"
 wait_for 15 "$S113" -S -200 -- -F "$SETTLED_REPLY"
-sleep 0.5
+# The reply text can be on screen a beat before the turn ends; page the
+# app-owned transcript only once the status clause is gone (`turn_is_idle`).
+wait_turn_idle 20 "$S113"
+sleep 0.3
 
-frame="$(tmux capture-pane -t "$S113" -p -S -200)"
+frame="$(pane "$S113" -S)"
 dump "the default turn's Read/Edit cells (headers unchanged)" "$(printf '%s\n' "$frame" | grep -F "about.py" | head -6)"
-for header in "● Read(about.py)" "● Edit(about.py)"; do
+for header in "Read(about.py)" "Edit(about.py)"; do
 	expect_has "$frame" -F "$header" "'$header' is missing from the pane"
 done
 

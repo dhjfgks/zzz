@@ -164,13 +164,6 @@ impl App {
         self.turn.agent_group.as_ref()
     }
 
-    /// ↓ roster selection: `Some(0)` is the `● main` row, `Some(i + 1)` the
-    /// i-th visible roster entry.
-    #[must_use]
-    pub const fn agent_selection(&self) -> Option<usize> {
-        self.agent_selection
-    }
-
     /// Rows the footer list shows: every entry the user's `x` has not
     /// cleared. A stopped agent stays red, a finished one green, until the
     /// linger sweep runs or a second `x` removes it.
@@ -597,8 +590,6 @@ impl App {
                 self.close_agent_view();
             }
             self.discard_workspace_draft(id);
-            self.forget_agent_selection(id);
-            self.clamp_agent_selection();
             self.roster.agents_generation += 1;
             return Some(AgentStop::Cleared);
         }
@@ -674,8 +665,6 @@ impl App {
             self.close_agent_view();
         }
         self.discard_workspace_draft(id);
-        self.forget_agent_selection(id);
-        self.clamp_agent_selection();
     }
 
     /// Evict retired runs past the retention cap or the retired-byte budget
@@ -815,14 +804,13 @@ impl App {
         self.agent_model = model.filter(|name| !name.trim().is_empty());
     }
 
-    /// Open an agent's session view (Enter on the roster selection). The pick
-    /// is remembered as where the next ↓ returns.
+    /// Open an agent's session view (a session-bar Enter). The bar's focus is
+    /// set by the caller.
     pub fn open_agent_view(&mut self, id: &str) {
-        if self.fullscreen && self.overlays.agent_view.as_deref() != Some(id) {
+        if self.overlays.agent_view.as_deref() != Some(id) {
             self.swap_workspace_draft(Some(id));
         }
         self.overlays.agent_view = Some(id.to_string());
-        self.roster.agent_selection_memory = Some(id.to_string());
         self.shortcuts_open = false;
         self.composer.backtrack = Backtrack::default();
         self.command_menu = None;
@@ -832,7 +820,7 @@ impl App {
 
     /// Leave the agent session view, back to the main conversation.
     pub fn close_agent_view(&mut self) {
-        if self.fullscreen && self.overlays.agent_view.is_some() {
+        if self.overlays.agent_view.is_some() {
             self.swap_workspace_draft(None);
         }
         self.overlays.agent_view = None;
@@ -988,145 +976,5 @@ impl App {
         run.user_messages.push(text.to_string());
         self.roster.agents_generation += 1;
         (previous.is_final() && !waiting).then(|| restart_notice(run, previous, at))
-    }
-
-    /// Should ↓ open the roster selection? Mirrors
-    /// [`background_focusable`](App::background_focusable): an idle-looking
-    /// composer plus at least one visible roster row.
-    pub(super) fn agent_selectable(&self) -> bool {
-        !self.visible_agents().is_empty()
-            && self.editor.input.is_empty()
-            && !self.shell_mode
-            && self.command_menu.is_none()
-            && self.overlays.file_search.is_none()
-    }
-
-    /// Where ↓ opens the roster selection: the last picked agent's row if it
-    /// is still listed, else `0` (the `● main` row). This makes stepping
-    /// between agents resume where the previous visit left off instead of
-    /// restarting at `main` (`docs/agents/agent-tool.md`). Entering a session
-    /// view counts as a pick, so Enter-then-↓ returns to that agent; walking
-    /// the `❯` onto `● main` forgets it.
-    pub(super) fn agent_selection_start(&self) -> usize {
-        let Some(id) = self.roster.agent_selection_memory.as_deref() else {
-            return 0;
-        };
-        self.visible_agents()
-            .iter()
-            .position(|run| run.id == id)
-            .map_or(0, |index| index + 1)
-    }
-
-    /// Remember the row the selection just landed on. Landing on `● main`
-    /// forgets, so the next ↓ opens on `main` again.
-    fn remember_agent_selection(&mut self, selected: usize) {
-        self.roster.agent_selection_memory = selected
-            .checked_sub(1)
-            .and_then(|index| self.visible_agents().get(index).map(|run| run.id.clone()));
-    }
-
-    /// Drop the memory when it points at `id` as that agent leaves the roster;
-    /// ↓ then falls back to `● main`.
-    fn forget_agent_selection(&mut self, id: &str) {
-        if self.roster.agent_selection_memory.as_deref() == Some(id) {
-            self.roster.agent_selection_memory = None;
-        }
-    }
-
-    /// Keep the selection on a real row while the roster shrinks.
-    fn clamp_agent_selection(&mut self) {
-        let rows = self.visible_agents().len();
-        if rows == 0 {
-            self.agent_selection = None;
-        } else if let Some(selected) = self.agent_selection {
-            self.agent_selection = Some(selected.min(rows));
-        }
-    }
-
-    /// Keys while the ↓ roster selection is active, following the
-    /// [`on_key_background_focus`](App::on_key_background_focus) contract:
-    /// ↑/↓ move (↑ from `main` steps back onto the footer's shell indicator
-    /// when a shell runs — the reverse of ↓'s walk — else exits to the
-    /// composer), Enter views (`main` leaves an open agent view), `x` stops
-    /// the selected agent, Esc/Ctrl+C dismiss, and any other key clears the
-    /// selection and falls through.
-    pub(super) fn on_key_agent_selection(&mut self, key: KeyEvent) -> Option<Action> {
-        let selected = self.agent_selection?;
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            self.agent_selection = None;
-            return Some(Action::None);
-        }
-        let rows = self.visible_agents().len();
-        match key.code {
-            KeyCode::Down => {
-                let next = (selected + 1).min(rows);
-                self.agent_selection = Some(next);
-                self.remember_agent_selection(next);
-                Some(Action::None)
-            }
-            KeyCode::Up => {
-                if selected == 0 {
-                    // Retrace ↓: `● main` steps onto the footer's shell
-                    // indicator while a shell runs (a second ↑ dismisses it
-                    // to the composer), otherwise straight to the composer.
-                    self.agent_selection = None;
-                    if self.background_focusable() {
-                        self.background_focus = true;
-                    }
-                } else {
-                    let previous = selected - 1;
-                    self.agent_selection = Some(previous);
-                    self.remember_agent_selection(previous);
-                }
-                Some(Action::None)
-            }
-            KeyCode::Enter
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
-            {
-                if selected == 0 {
-                    // `● main`: return from an open agent view, or simply
-                    // close the selection when already in the main session.
-                    self.agent_selection = None;
-                    if self.overlays.agent_view.take().is_some() {
-                        return Some(Action::LeaveAgentView);
-                    }
-                    return Some(Action::None);
-                }
-                let chosen = self
-                    .visible_agents()
-                    .get(selected - 1)
-                    .map(|run| run.id.clone());
-                let Some(id) = chosen else {
-                    return Some(Action::None);
-                };
-                // The selection hands over to the view: the composer takes
-                // the keys again and the `❯` goes with the selection; the
-                // roster marks the viewed agent with a filled bullet instead
-                // (`ui::agent_list_lines`).
-                self.agent_selection = None;
-                if self.overlays.agent_view.as_deref() == Some(id.as_str()) {
-                    return Some(Action::None);
-                }
-                self.open_agent_view(&id);
-                Some(Action::ViewAgent(id))
-            }
-            KeyCode::Char('x') if selected > 0 => {
-                let target = self
-                    .visible_agents()
-                    .get(selected - 1)
-                    .map(|run| run.id.clone());
-                target.map_or(Some(Action::None), |id| Some(Action::StopAgent(id)))
-            }
-            KeyCode::Esc => {
-                self.agent_selection = None;
-                Some(Action::None)
-            }
-            _ => {
-                self.agent_selection = None;
-                None
-            }
-        }
     }
 }

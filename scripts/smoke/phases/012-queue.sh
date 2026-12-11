@@ -44,7 +44,7 @@ printf '%s\n' "$QUEUE_BAND"
 read_midturn_band() {
 	local frame=""
 	for _ in $(seq 1 400); do # 最多 ~60s：等这一回合的工具批次落定
-		frame="$(tmux capture-pane -t "$SESSION" -p -S -120)"
+		frame="$(pane "$SESSION" -S)"
 		if printf '%s' "$frame" | grep -qE '^❯ world$' &&
 			printf '%s' "$frame" | grep -qE '^❯ again$' &&
 			printf '%s' "$frame" | grep -qF "esc to interrupt"; then
@@ -60,7 +60,7 @@ printf '%s\n' "$MIDTURN_BAND"
 
 wait_summaries 45 "$SESSION" 1 -S -80 >/dev/null # 最多 ~45s：等唯一的回合跑完
 sleep 2 # 再给“本应不存在的第二回合”留出启动时间，然后断言它确实没有
-DONE_BAND="$(tmux capture-pane -t "$SESSION" -p -S -80)"
+DONE_BAND="$(pane "$SESSION" -S)"
 echo "==== captured pane (the turn that read them, finished) ===="
 printf '%s\n' "$DONE_BAND"
 tmux kill-session -t "$SESSION" 2>/dev/null
@@ -73,7 +73,7 @@ expect_has "$QUEUE_BAND" -F "  ❯ again" "the second queued message was not sho
 if [ -z "$MIDTURN_BAND" ]; then
 	fail "the queued messages never reached the RUNNING turn — '❯ world'/'❯ again' did not commit at column 0 while the status line was still up (docs/input/queue.md)"
 	echo "---- the last frame seen ----" >&2
-	tmux capture-pane -t "$SESSION" -p -S -120 >&2
+	pane "$SESSION" -S >&2
 fi
 if ! printf '%s' "$DONE_BAND" | grep -qF "❯ world" ||
 	! printf '%s' "$DONE_BAND" | grep -qF "❯ again"; then

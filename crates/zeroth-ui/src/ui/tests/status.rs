@@ -988,15 +988,35 @@ fn the_status_verb_rests_in_the_page_titles_dress_in_every_theme() {
 }
 
 #[test]
+fn the_thinking_clause_is_quiet_chrome_not_a_second_accent() {
+    // Reasoning is a state, but not the live action: it must not compete with
+    // the spinner or the semantic warning/error clauses.
+    with_theme(Theme::Zeroth, || {
+        assert_eq!(
+            status_thinking_color(),
+            crate::ui::palette::palette().text_muted
+        );
+        assert_ne!(
+            status_thinking_color(),
+            crate::ui::palette::palette().accent
+        );
+        assert_ne!(
+            status_thinking_color(),
+            crate::ui::palette::palette().purple
+        );
+    });
+}
+
+#[test]
 fn the_thinking_clause_wears_the_thinking_colour() {
-    // 模型思考时，说明这一点的子句用调色板的紫色（页脚的思考模式也用它），
+    // 模型思考时，说明这一点的子句用次级墨色，不占用活动强调色；
     // 其余指标保持暗色。
     let line = status_line(&status(150, TokenArrow::Down, 1, Some(4)), 200);
     let clause = span_holding(&line, "Thinking for");
     assert_eq!(
         clause.style.fg,
         Some(status_thinking_color()),
-        "purple clause"
+        "the thinking clause"
     );
     let metrics = line
         .spans
@@ -1077,10 +1097,10 @@ fn settled_one_liners_start_at_the_edge_like_the_turn_summary() {
 }
 
 #[test]
-fn render_live_shell_run_shows_running_elapsed_and_hides_the_status_line() {
-    // `!` 运行完全抑制 spinner 状态行，把耗时放进 `⎿ Running… (Ns)`
-    // 预览：条带就是预览格（运行行加上仅实时可见的 Ctrl+B 提示）加空行，
-    // 然后是输入框上框线——没有状态行，也没有 `esc to interrupt`。
+fn render_live_shell_run_hides_the_status_line_and_keeps_the_box() {
+    // `!` 运行完全抑制 spinner 状态行；运行耗时属于对话尾部的实时单元格，
+    // 条带没有任何行，输入框直接领到区域顶部——没有状态行，也没有
+    // `esc to interrupt`。
     let mut subject = App::new();
     subject.begin_shell("sleep 30");
     subject.set_status_times(Duration::from_secs(3), None);
@@ -1090,23 +1110,23 @@ fn render_live_shell_run_shows_running_elapsed_and_hides_the_status_line() {
     render_live(canvas.area, &mut canvas, &subject);
 
     assert_eq!(
-        row(&canvas, 0, 40).trim_end(),
-        "  ⎿  Running… (3s)",
-        "the preview carries the elapsed the status line would have shown"
+        canvas[(0, 0)].symbol(),
+        "─",
+        "the box starts the region — no strip rows at all"
     );
-    assert_eq!(
-        row(&canvas, 1, 40).trim(),
-        "(ctrl+b to run in background)",
-        "the live cell offers the background handoff"
+    assert_eq!(preview_rows(&subject, 40), 0, "no preview slot");
+    let tail = conversation_live_lines(&subject, 40)
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        tail.contains("Running… (3s)"),
+        "the conversation cell carries the elapsed the status line would have shown: {tail}"
     );
     assert!(
-        row(&canvas, 2, 40).trim().is_empty(),
-        "a blank gap follows the preview"
-    );
-    assert_eq!(
-        canvas[(0, 3)].symbol(),
-        "─",
-        "the top rule sits right under the gap — no status row in between"
+        tail.contains("(ctrl+b to run in background)"),
+        "the live cell offers the background handoff: {tail}"
     );
     let all: String = (0..6).map(|y| row(&canvas, y, 40)).collect();
     assert!(
@@ -1115,8 +1135,8 @@ fn render_live_shell_run_shows_running_elapsed_and_hides_the_status_line() {
     );
     assert_eq!(
         all.matches("Running…").count(),
-        1,
-        "`Running…` appears in the preview only: {all:?}"
+        0,
+        "`Running…` lives in the conversation, never the strip: {all:?}"
     );
 }
 

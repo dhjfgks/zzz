@@ -19,15 +19,15 @@ smoke_begin
 # The switch: Enter persists `{config}/theme.json`, raises a toast, and
 # triggers a PURGE REBUILD, so rows already in scrollback are recoloured —
 # checked on the raw SGR bytes, where the banner's `/login` hint changes from
-# Zeroth's cyan to Dracula's. A second process against the same config home
-# then launches in the saved theme.
+# Zeroth's live accent to Dracula's. A second process against the same config
+# home then launches in the saved theme.
 S111="${S}_theme"
 cfg="$(mktemp -d)"
 app="env ZEROTH_PROJECT_CONFIG=0 ZEROTH_CONFIG_DIR=$cfg ZEROTH_CHECKPOINTS=0 ZEROTH_SKILLS_DIR=$SMOKE_SKILLS ZEROTH_HISTORY_FILE=/dev/null ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS $BIN"
 
-# The two accents as SGR truecolor parameters: Zeroth's cyan (#7FE9F5, the
-# default) and Dracula's (#8BE9FD).
-CYAN_DEFAULT="38;2;127;233;245"
+# The two accents as SGR truecolor parameters: Zeroth's Focus cyan (#6FD6E4,
+# the default) and Dracula's (#8BE9FD).
+CYAN_DEFAULT="38;2;111;214;228"
 CYAN_DRACULA="38;2;139;233;253"
 
 # frame [capture opts] — the pane's text (or its escapes, with -e). The `${@+…}`
@@ -54,7 +54,7 @@ sleep 0.8
 page="$(frame -e)"
 echo "==== Phase 111: the banner hint wears the default theme's accent ===="
 hint_has "$CYAN_DEFAULT" || {
-	fail "the banner's /login hint is not in Zeroth's cyan accent at launch"
+	fail "the banner's /login hint is not in Zeroth's Focus accent at launch"
 	hint_dump
 }
 
@@ -75,7 +75,7 @@ expect_all \
 	"→ zeroth" "macchiato" "frappe" "latte" "onedark" "dracula" "nord" "gruvbox" "solarized" "monokai" "(1/11)" \
 	"❯ Rename the greeting in greet.py" "● Edit(greet.py)" "Updated greet.py (+1 -1)" \
 	'-    print("Hello, world")' '+    print(f"Hello, {name}")' "● Done — greet.py greets by name now:" \
-	"Zeroth" "Brand cyan, violet and deep indigo (the default)" \
+	"Zeroth" "Focus-first graphite, one live accent (the default)" \
 	"↑/↓ to navigate · Type to search · Enter to choose · Esc to cancel"
 
 # Ten rows wear their five-swatch sample — that is the window's size.

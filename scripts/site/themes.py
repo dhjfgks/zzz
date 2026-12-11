@@ -29,10 +29,9 @@ OUT = ROOT / "assets/web/themes.css"
 GROUNDS = {
     # The product palette replaced Catppuccin Mocha as the default
     # (`docs/ui/redesign.md` §1.7). A Palette has no background role — the TUI
-    # paints on the terminal's own ground — so the site needs one value from
-    # the design system: the deep indigo between `on_accent` (#0B0C16) and
-    # `tool_bg` (#191A2E).
-    "ZEROTH": "#0F1020",
+    # paints on the terminal's own ground — so the site uses the neutral
+    # graphite the Focus hierarchy was tuned against.
+    "ZEROTH": "#1E1E2E",
     "MACCHIATO": "#24273A",
     "FRAPPE": "#303446",
     "LATTE": "#EFF1F5",
@@ -112,7 +111,7 @@ def parse_palettes(source: str) -> dict[str, dict[str, str]]:
     for name, body in re.findall(r"const (\w+): Palette = Palette \{(.*?)\n\};", source, re.S):
         values: dict[str, str] = {}
         for field in FIELDS:
-            rgb = re.search(rf"\b{field}:\s*Color::Rgb\(([^)]*)\)", body)
+            rgb = re.search(rf"\b{field}:\s*(?:Color::Rgb|rgb)\(([^)]*)\)", body)
             if rgb:
                 parts = [int(part.strip(), 16) for part in rgb.group(1).split(",")]
                 values[field] = "#%02X%02X%02X" % tuple(parts)

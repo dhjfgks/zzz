@@ -1,42 +1,31 @@
-//! Subagents: their events, their roster, and the session view onto one
-//! (`docs/agents/agent-tool.md`).
+//! 子 agent：它们的事件、名册，以及打开某个子 agent 会话的视图
+//! （docs/agents/agent-tool.md）。
 //!
-//! The model's `agent` tool launches side-agents that run their own tool loops
-//! on their own threads and report on a **dedicated** channel. That channel is
-//! separate for a reason: agents outlive turns, while the reply channel is
-//! swapped on every interrupt and `/clear`.
+//! 模型的 `agent` 工具会在自己的线程上启动侧 agent，它们跑自己的工具循环，
+//! 并通过**专用**通道汇报。通道独立是有原因的：agent 的寿命长于回合，
+//! 而回复通道会在每次中断和 `/clear` 时被换掉。
 //!
-//! [`Session::on_agent_event`] folds one event into its roster entry — which is
-//! what the footer roster, the live group cell and the Ctrl+O cells all render
-//! from — and, while the user is **inside that agent's session view**, commits it
-//! to the screen incrementally through `agent_render`, mirroring
-//! `Session::on_stream_event`'s commit shape over the agent's own state.
+//! [`Session::on_agent_event`] 把一个事件折叠进名册条目——页脚名册、运行中的
+//! 组单元格和 Ctrl+O 单元格都从那里渲染。全屏视图每帧从历史绘制当前会话，
+//! 因此这里只维护 `App` 的记录和顺序，不做增量提交。
 //!
-//! Two things reach outside the roster:
+//! 有两件事跨出名册：
 //!
-//! - **A permission request is the user's business, not the roster's.** It raises
-//!   the same shared prompt the main turn does and stops there; the agent's own
-//!   state is untouched while it waits (`docs/state/permissions.md`).
-//! - **A settled background agent posts its note on the shared board**, so the
-//!   in-flight main turn hears it at its next round and an idle completion starts
-//!   the follow-up turn — the background-shell pattern exactly.
+//! - **权限请求是用户的事，不是名册的事。** 它升起与主回合相同的共享提示并
+//!   停在那里；agent 自己的状态在等待期间不变（docs/state/permissions.md）。
+//! - **落定的后台 agent 把注记放到共享牌板上**，运行中的主回合在下一轮读到
+//!   它，空闲时的完成则启动后续回合——与后台 shell 完全相同的模式。
 //!
-//! The clocks here are the boundary's: [`Session::tick_agent_roster`] injects each
-//! running agent's elapsed before a draw and sweeps finished rows once their
-//! `AGENT_LINGER` is up — deferred while the user is inside that agent's view, so
-//! leaving restarts the full linger.
+//! 这里的时钟属于边界：[`Session::tick_agent_roster`] 在绘制前注入每个运行中
+//! agent 的耗时，并在 `AGENT_LINGER` 到期后清扫已结束的行——用户正在该
+//! agent 的视图里时推迟，离开后重新计满整个 linger。
 
 use std::time::{Duration, Instant};
 
-use ratatui::text::Line;
-
 use zeroth::agents::{AGENT_LINGER, AgentEvent};
-use zeroth::app::{
-    AgentNotice, AgentStop, CONNECTION_LOST_NOTICE, HistoryItem, Role, ToastKind, ToolStatus, View,
-};
+use zeroth::app::{AgentNotice, AgentStop, CONNECTION_LOST_NOTICE, ToastKind, ToolStatus, View};
 use zeroth::session::RequestUsage;
 use zeroth::stream::{AgentChatDelivery, StreamEvent};
-use zeroth::ui;
 
 use super::Session;
 
@@ -66,17 +55,11 @@ impl Session<'_> {
         }
     }
 
-    /// The lead stopped `id` with `agentkill`: settle its row locally, as the
-    /// user's `x` does — the session view committing what the stop recorded —
-    /// but owing no notice, since the lead's own result reported the stop.
+    /// lead 用 `agentkill` 停掉 `id`：像用户按 `x` 一样在本地落定该行，
+    /// 但不欠通知——lead 自己的结果已经报告了这次停止。
     fn on_agent_stopped_by_lead(&mut self, id: &str) {
-        let width = self.screen.screen().width;
-        let on_screen = self.viewing_agent(id);
-        let recorded = self.begin_local_agent_settle(id, width);
+        self.begin_local_agent_settle(id);
         if self.conversation.app.stop_agent_by_lead(id) {
-            if on_screen {
-                self.commit_agent_tail(recorded, width);
-            }
             self.conversation.agent_clocks.remove(id);
             self.conversation.agent_thinking_clocks.remove(id);
             let linger = self
@@ -90,37 +73,32 @@ impl Session<'_> {
         }
     }
 
-    /// Fold one subagent event into its roster entry, committing to the screen
-    /// when the user is inside that agent's session view (see the module doc).
-    /// `settle` is `Some` for a run's settle as the registry delivered it —
-    /// `Some(true)` when an `agentoutput` already reported it, which owes
-    /// no completion notice (`docs/agents/agent-tools.md`).
+    /// 把一个子 agent 事件折叠进名册条目。`settle` 是 registry 送达的运行
+    /// 落定——`Some(true)` 表示 `agentoutput` 已经报告过它，因此不欠完成
+    /// 通知（docs/agents/agent-tools.md）。显示由整帧从记录重绘，这里只维护
+    /// 记录与顺序。
     pub(crate) fn on_agent_event(
         &mut self,
         id: &str,
         event: StreamEvent,
         settle: Option<(bool, u64)>,
     ) {
-        let width = self.screen.screen().width;
-        // A subagent's permission request is the *user's* business, not the
-        // roster's: raise the same shared prompt the main turn does, and stop —
-        // the agent's own state is untouched while it waits
-        // (docs/state/permissions.md).
+        // 子 agent 的权限请求是**用户**的事，不是名册的事：升起与主回合相同的
+        // 共享提示，然后停下——等待期间 agent 自己的状态不变
+        // （docs/state/permissions.md）。
         if let StreamEvent::Permission(mut request) = event {
-            // Stamp **which** agent asked. The backend fills the type (the
-            // title's `· from the general-purpose agent`); only this channel
-            // knows the id, and the prompt's context cells need it to tell
-            // the viewed agent's own batch from another conversation's
-            // (`docs/state/permissions.md`).
+            // 标记**哪个** agent 在问。类型由后端填（标题里的
+            // `· from the general-purpose agent`）；只有本通道知道 id，
+            // 提示的上下文单元格需要它来区分被查看 agent 自己的批次
+            // （docs/state/permissions.md）。
             request.agent_id = Some(id.to_string());
             self.conversation.app.open_permission(request);
             return;
         }
-        // A subagent's request is paid for by this conversation too: its
-        // `usage` line, tagged with the agent, lands in the lead's rollout
-        // where it finished — whatever the roster then makes of the event, a
-        // late one included, since the provider billed it either way
-        // (docs/state/rollout-records.md).
+        // 子 agent 的请求也由本会话付费：它的 `usage` 行带着 agent 标记写进
+        // lead 的 rollout，位置就是它结束的地方——无论名册随后如何处理该
+        // 事件（迟到的事件也一样），provider 反正已经计费
+        // （docs/state/rollout-records.md）。
         if let StreamEvent::Usage(usage) = &event {
             self.conversation.recorder.record_usage(RequestUsage {
                 after: self.conversation.app.conversation.history.len(),
@@ -129,23 +107,18 @@ impl Session<'_> {
                 compact: false,
             });
         }
-        // Screen commits pause while a framed view's flow covers the agent
-        // session view (a menu opened from its palette, `docs/ui/view-flow.md`)
-        // — the flow-exit rebuild regenerates the agent transcript from its
-        // history, exactly like the view's own returns.
+        // 用户是否正看着这个 agent 的会话。视图每帧从它的历史绘制，这个判断
+        // 只用于决定是否把这个失败归咎于它（toast）。
         let viewing = self.viewing_agent(id);
-        // Freeze the entry's runtime at its live value before a settling event
-        // (the per-frame injection stops once the status is final) — the
-        // runtime alone: the status verb moves only with a drawn frame, so a
-        // settling turn's summary names the verb its view last showed
-        // (docs/ui/status-indicator.md).
+        // 在落定事件之前把条目的运行时间冻结在当前值（状态终结后逐帧注入
+        // 就停止了）——只冻结时间：状态动词只随绘制帧移动，因此落定回合的
+        // 摘要仍是视图最后显示的那个动词（docs/ui/status-indicator.md）。
         if let Some(elapsed) = self.conversation.agent_clocks.get(id).map(Instant::elapsed) {
             self.conversation.app.freeze_agent_runtime(id, elapsed);
         }
-        // A thinking phase opens: start its clock, and — with the display on
-        // (`/settings` **Hide thinking**, read per phase like the main
-        // session's) — open the agent's reasoning buffer below, which is the
-        // whole gate. See `docs/agents/agent-view-streaming.md`.
+        // 思考阶段打开：启动它的时钟；显示打开时（`/settings` 的
+        // **Hide thinking**，与主会话一样逐阶段读取）再打开 agent 的推理
+        // 缓冲——这个判断就是整个门。见 docs/agents/agent-view-streaming.md。
         let opening =
             matches!(event, StreamEvent::ThinkingStart) && self.conversation.show_thinking();
         if matches!(event, StreamEvent::ThinkingStart) {
@@ -154,13 +127,12 @@ impl Session<'_> {
                 .insert(id.to_string(), Instant::now());
             self.conversation.app.set_agent_thinking(id, Duration::ZERO);
         }
-        // The command clock — the main turn's `StatusClocks::command_start`,
-        // per agent: started at the call's `ToolStart` and injected each
-        // frame as the `(Ns)` the session view's tail counts — the call's
-        // own runtime, never the agent's. Nothing removes it here: which
-        // clocks still apply is derived from the run's queue at each roster
-        // tick (`tick_agent_roster`), so no resolution path has to remember
-        // it (`docs/agents/agent-view-streaming.md`).
+        // 命令时钟——主回合的 `StatusClocks::command_start`，每个 agent 一份：
+        // 在调用的 `ToolStart` 启动，每帧注入为会话视图尾部计数的 `(Ns)`，
+        // 即调用自己的运行时间，绝不是 agent 的。这里什么都不移除：哪些
+        // 时钟仍然适用由名册 tick 从运行的队列推导
+        // （`tick_agent_roster`），因此任何解析路径都不必记住它
+        // （docs/agents/agent-view-streaming.md）。
         if matches!(event, StreamEvent::ToolStart { .. }) {
             self.conversation
                 .agent_command_clocks
@@ -169,85 +141,35 @@ impl Session<'_> {
                 .app
                 .set_agent_command_elapsed(id, Duration::ZERO);
         }
-        // A retry voids the agent's failed attempt (docs/providers/offline.md *A
-        // connection lost mid-reply*): withdrawn here, ahead of the fold, to
-        // learn what the session view must give back — the fold's own
-        // withdrawal then finds nothing. A phase it opened goes without
-        // settling, so its clock stops; the view's render starts the next
-        // attempt clean, and is rebuilt below once the fold has run.
+        // 重试作废 agent 失败的尝试（docs/providers/offline.md *A connection
+        // lost mid-reply*）：在折叠之前撤回，以便知道是否该向用户说明；
+        // 折叠自己的撤回随后什么也找不到。它打开的阶段不落定，时钟停止。
         let retracted = if matches!(event, StreamEvent::Retrying { .. }) {
             self.conversation.agent_thinking_clocks.remove(id);
-            let shown = viewing && self.view.agent_render.has_committed();
-            let withdrawn = self.conversation.app.withdraw_agent_attempt(id);
-            if viewing {
-                self.view.agent_render.reset();
-            }
-            Some((withdrawn, shown))
+            Some(self.conversation.app.withdraw_agent_attempt(id))
         } else {
             None
         };
-        // Settle the phase this event ends — the one settle helper, at all
-        // three of its points: `ThinkingEnd`, a backend error, and a run that
-        // ended still thinking. **Before** the segment flush below, because
-        // the fold records the flushed text after the cell
-        // (`AgentRun::flush_segment` runs inside `apply`, which comes last),
-        // and screen order must match history order or a rebuild reorders
-        // them (invariant 4). With no text buffered — the only state a real
-        // backend reaches, since opening a phase flushes — both are no-ops
-        // and the order does not arise.
+        // 落定这个事件结束的阶段——唯一的落定助手，覆盖三个时点：
+        // `ThinkingEnd`、后端错误、以及结束时仍在思考的运行。在下面的段落
+        // 收束**之前**，因为折叠会把收束的文本记录在该单元格之后
+        // （`AgentRun::flush_segment` 在 `apply` 内、最后运行），历史顺序
+        // 必须与显示顺序一致。真实后端在打开阶段时已经收束过，缓冲为空时
+        // 两者都是 no-op。
         if matches!(
             event,
             StreamEvent::ThinkingEnd | StreamEvent::StreamDone | StreamEvent::Error(_)
         ) {
-            self.settle_agent_reasoning(id, viewing, width);
+            self.settle_agent_reasoning(id);
         }
-        // The view's segment boundaries: the agent's streamed text finalises
-        // before a tool cell / the live thinking block / the end of the run,
-        // exactly like the main loop's flush points. Committed BEFORE the fold
-        // (the fold consumes the buffer).
-        //
-        // **Which events those are is the fold's own answer**
-        // ([`AgentRun::will_flush_segment`]), not a list kept here: the
-        // hand-kept one drifted, missing `HookNote` — whose arm flushes the
-        // buffer — so a `SubagentStop` continuation dropped the reply's
-        // withheld tail from the screen *and* left `agent_render` holding a
-        // prefix of a buffer that no longer existed, which the continuation's
-        // next `Chunk` then committed against
-        // (`docs/agents/agent-view-streaming.md`). `ThinkingStart` stays separate
-        // (`opening`): it flushes only when the display is on, and that gate
-        // is the boundary's. The fold's answer is asked of the run itself,
-        // because one boundary is a matter of state: the piece that opens a
-        // previewed `write` (docs/ui/write-streaming.md).
-        if viewing
-            && (opening
-                || self
-                    .conversation
-                    .app
-                    .agent(id)
-                    .is_some_and(|run| run.will_flush_segment(&event)))
-            && let Some(text) = self
-                .conversation
-                .app
-                .viewed_agent()
-                .and_then(|run| run.streaming.clone())
-                .filter(|text| !text.is_empty())
-        {
-            self.flush_agent_segment(&text, width);
-        }
-        // A phase opening records the flushed segment on the agent's own
-        // transcript and opens the buffer — the `ThinkingStart` dance, so the
-        // `● Thinking…` header sits under the same blank spacer the settled
-        // cell will take (`docs/ui/thinking-stream.md`).
+        // 打开阶段：在 agent 自己的记录上打开推理缓冲——`ThinkingStart`
+        // 的舞步，`● Thinking…` 头部会占据已落定单元格将要占用的位置
+        // （docs/ui/thinking-stream.md）。`AgentRun::apply` 有意不处理它。
         if opening {
             self.conversation.app.begin_agent_reasoning(id);
         }
-        // What the fold appends to the agent's transcript is what the screen
-        // owes it — see `commit_agent_view_event`.
-        let recorded = self
-            .conversation
-            .app
-            .agent(id)
-            .map_or(0, |run| run.history.len());
+        // 折叠：把事件应用到 agent 自己的记录上。显示由整帧从这份历史重绘，
+        // 这里不再提交任何行。
         let was_final = self
             .conversation
             .app
@@ -258,20 +180,18 @@ impl Session<'_> {
             &event,
             matches!(settle, Some((true, _))),
         );
-        if viewing {
-            self.commit_agent_view_event(&event, width, recorded);
+        // 失败通知只存在 `run.error` 字段里，历史长度不变——缓存键看不到它，
+        // 因此强制下一帧重建被查看 agent 的尾部，红通知才会出现。
+        if matches!(event, StreamEvent::Error(_)) {
+            self.view.full_tail_dirty = true;
         }
-        // What the withdrawal took had reached the view's scrollback: rebuild
-        // it from the agent's transcript, which no longer holds any of it —
-        // saying why the text went first, since the rebuild paints the live
-        // region at once (the main view's rule, `tui::stream`).
-        if viewing && let Some((withdrawn, shown)) = retracted {
-            if withdrawn.anything() {
-                self.toast(CONNECTION_LOST_NOTICE, ToastKind::Info);
-            }
-            if shown || withdrawn.records > 0 {
-                let _ = self.repaint_agent_view();
-            }
+        // 撤回的内容已经不在 agent 的历史里；说明文本为什么先消失，下一帧
+        // 会从历史重绘（主视图的规则，`tui::stream`）。
+        if viewing
+            && let Some(withdrawn) = retracted
+            && withdrawn.anything()
+        {
+            self.toast(CONNECTION_LOST_NOTICE, ToastKind::Info);
         }
         // A message delivered into a settled run reopened it — the lead's
         // `agentsend`, or a message typed in the settle window
@@ -338,248 +258,54 @@ impl Session<'_> {
         }
     }
 
-    /// Commit the run of streamed text `text` finalises — the tail
-    /// `agent_render` withheld, then the spacer — and reset the render so the
-    /// next segment starts clean.
+    /// 本地落定 `id` 之前要做的记录工作——这条落定不携带 `StreamEvent`，
+    /// 因此 [`Session::on_agent_event`] 的折叠不会替它落定思考阶段。
     ///
-    /// One helper for both kinds of segment boundary: the event fold's flush
-    /// block above, and the **local** settles that carry no event at all
-    /// ([`Session::begin_local_agent_settle`], which finalise the same buffer
-    /// through `AgentRun::interrupt`). Those used to skip it entirely, so a
-    /// settled agent's partial reply lost its withheld tail from the view's
-    /// scrollback and left the render stale for the chat continuation that
-    /// follows (`docs/agents/agent-view-streaming.md`).
-    fn flush_agent_segment(&mut self, text: &str, width: u16) {
-        self.screen
-            .insert_before(self.view.agent_render.finish(text, width));
-        self.screen.insert_before(vec![Line::default()]);
-        self.view.agent_render.reset();
+    /// `AgentRun::interrupt` 自己会收束阶段、流式文本和运行中的调用；这里
+    /// 先用会话的时钟落定思考单元格，保证记录顺序（思考在部分回复之前），
+    /// 并移除该 agent 的思考时钟。
+    ///
+    /// **三个入口**都走到这里：名册的 `x`（[`Session::stop_agent`]），以及
+    /// 会带走前台组的回合级解析——后端 `Error` 与 Esc 中断。
+    fn begin_local_agent_settle(&mut self, id: &str) {
+        self.settle_agent_reasoning(id);
     }
 
-    /// The pre-fold work the session view owes a **local** settle of `id` —
-    /// one that carries no `StreamEvent`, so `on_agent_event`'s flush block
-    /// never runs. Returns the agent's transcript length, for the
-    /// [`commit_agent_tail`](Session::commit_agent_tail) that must follow the
-    /// settle itself.
-    ///
-    /// `AgentRun::interrupt` finalises the same three things a settling event
-    /// does — the open thought, the run of streamed text, the running call —
-    /// and the first two have committers of their own that a bare
-    /// `commit_agent_tail` never triggers. Without this the settled thought
-    /// and the partial reply's withheld tail never reached the screen, and
-    /// `agent_render` stayed holding a prefix of a buffer `flush_segment`
-    /// had already taken — which the next chat continuation's `Chunk` then
-    /// committed against (`docs/agents/agent-view-streaming.md`).
-    ///
-    /// **Three doors reach that settle**, and they all come through here: the
-    /// roster's `x` ([`Session::stop_agent`]), and the turn-level resolutions
-    /// that take a foreground group down with them —
-    /// `App::resolve_live_agent_group`, reached from the backend `Error` arm
-    /// and the Esc interrupt.
-    fn begin_local_agent_settle(&mut self, id: &str, width: u16) -> usize {
-        let on_screen = self.viewing_agent(id);
-        self.settle_agent_reasoning(id, on_screen, width);
-        if on_screen
-            && let Some(text) = self
-                .conversation
-                .app
-                .agent(id)
-                .and_then(|run| run.streaming.clone())
-                .filter(|text| !text.is_empty())
-        {
-            self.flush_agent_segment(&text, width);
-        }
-        self.conversation
-            .app
-            .agent(id)
-            .map_or(0, |run| run.history.len())
-    }
-
-    /// [`begin_local_agent_settle`](Session::begin_local_agent_settle) for the
-    /// viewed agent when a turn-level resolution is about to take its group
-    /// down — the backend `Error` arm and the Esc interrupt. Returns what the
-    /// matching [`Session::finish_turn_agent_settle`] needs, or `None` when
-    /// nothing on screen is being settled.
-    pub(crate) fn begin_turn_agent_settle(&mut self, width: u16) -> Option<(String, usize)> {
-        let id = self.conversation.viewed_agent_losing_its_turn()?;
-        let recorded = self.begin_local_agent_settle(&id, width);
-        Some((id, recorded))
-    }
-
-    /// Commit the cell the local settle recorded on the viewed agent's own
-    /// transcript — the second half of [`Session::begin_turn_agent_settle`],
-    /// run after the resolution itself.
-    pub(crate) fn finish_turn_agent_settle(&mut self, owed: Option<(String, usize)>, width: u16) {
-        if let Some((id, recorded)) = owed
-            && self.viewing_agent(&id)
-        {
-            self.commit_agent_tail(recorded, width);
+    /// 回合级解析即将带走被查看 agent 的前台组时（后端 `Error` 与 Esc
+    /// 中断），先做它的本地落定。没有被查看的 agent 时是 no-op。
+    pub(crate) fn begin_turn_agent_settle(&mut self) {
+        if let Some(id) = self.conversation.viewed_agent_losing_its_turn() {
+            self.begin_local_agent_settle(&id);
         }
     }
 
-    /// Close one subagent's thinking phase: record its `Thought for … · …
-    /// tokens` cell on **that agent's** transcript and, when its session view
-    /// is on screen, commit the collapsed line.
+    /// 关闭一个子 agent 的思考阶段：在**该 agent 自己的**记录上落定
+    /// `Thought for … · … tokens` 单元格。
     ///
-    /// The sibling of [`Session::settle_reasoning`], and the one settle helper
-    /// for all three points a phase can end — its own `ThinkingEnd`, the
-    /// agent's backend error, and a run that ended still thinking — plus the
-    /// user's `x`, which settles through the pure `AgentRun::interrupt`.
-    /// A no-op when no phase is open (the display is off, or it streamed no
-    /// text), so the call sites need no condition of their own.
-    ///
-    /// **Reseat before you commit** (invariant 3): the strip loses the live
-    /// block's rows as the cell lands, so the box must not rise off the
-    /// bottom. See `docs/agents/agent-view-streaming.md`.
-    fn settle_agent_reasoning(&mut self, id: &str, viewing: bool, width: u16) {
+    /// [`Session::settle_reasoning`] 的兄弟，也是阶段结束所有时点共用的
+    /// 落定助手——自己的 `ThinkingEnd`、agent 的后端错误、结束时仍在思考的
+    /// 运行，以及用户的 `x`（通过纯的 `AgentRun::interrupt`）。没有打开的
+    /// 阶段（显示关闭，或没流过文本）时是 no-op，调用方无需判断。
+    fn settle_agent_reasoning(&mut self, id: &str) {
         let secs = self
             .conversation
             .agent_thinking_clocks
             .remove(id)
             .map_or(0, |start| start.elapsed().as_secs());
-        let Some(reasoning) = self.conversation.app.finish_agent_reasoning(id, secs) else {
-            return;
-        };
-        if !viewing {
-            return;
-        }
-        let height = self.live_region_height();
-        self.screen.set_view_height(height);
-        self.screen
-            .insert_before(ui::reasoning_lines(&reasoning, width));
-        self.screen.insert_before(vec![Line::default()]);
+        let _ = self.conversation.app.finish_agent_reasoning(id, secs);
     }
 
-    /// Is `id`'s session the conversation currently on the inline screen?
-    ///
-    /// Commits pause while a framed view's flow covers it (a menu opened from
-    /// its palette, `docs/ui/view-flow.md`) — the flow-exit rebuild regenerates
-    /// the transcript from its history, exactly like the view's own returns.
+    /// `id` 的会话是否是当前屏幕上的会话？全屏每帧从历史绘制，这个判断只在
+    /// 需要把失败 toast 归到正确视图时使用。
     fn viewing_agent(&self, id: &str) -> bool {
         self.conversation.app.nav.view == View::Conversation
             && self.conversation.app.overlays.agent_view.as_deref() == Some(id)
-            && self.flowed_view.is_none()
     }
 
-    /// Commit whatever was just appended to the **viewed** agent's transcript
-    /// past `recorded` — each resolved call's collapsed cell, or the turn's
-    /// summary — reseating the viewport first, since the strip loses the live
-    /// cell (or the whole status line) as it lands (invariant 3).
-    ///
-    /// The one place the session view turns a transcript item into scrollback,
-    /// shared by the event fold and the **local** settles that carry no event
-    /// at all (the roster's `x` resolves the whole live batch itself). Keying
-    /// on the recorded items rather than on what triggered them is what stops
-    /// this view falling behind the main one again — see
-    /// [`Session::commit_agent_view_event`].
-    ///
-    /// Every other item has its own committer and must **not** land twice: a
-    /// flushed text segment belongs to `agent_render`
-    /// ([`Session::on_agent_event`]'s flush block), a settled thought to
-    /// [`Session::settle_agent_reasoning`], and a hook note is invisible
-    /// inline by design (`docs/tools/hooks.md`).
-    fn commit_agent_tail(&mut self, recorded: usize, width: u16) {
-        let Some(run) = self.conversation.app.viewed_agent() else {
-            return;
-        };
-        let paths = self.conversation.app.path_display();
-        // **Every** item past `recorded`, not only the last: a settle resolves
-        // a whole batch at once — the running call and each `⎿ Waiting…`
-        // sibling behind it (`AgentRun::interrupt`, `docs/input/interrupt.md`) — and
-        // committing only the newest item is how a resolved cell goes missing.
-        let owed: Vec<Vec<Line<'static>>> = (recorded..run.history.len())
-            .filter_map(|index| match &run.history[index] {
-                // A resolved call — its collapsed cell, through the same
-                // history-derived builder the rebuild uses (the history up to
-                // it), preserving the batch's announced order.
-                HistoryItem::Tool(_) => {
-                    ui::tool_commit_lines(&run.history[..=index], &run.tool_queue, width, paths)
-                }
-                // The turn's `Done for Ns · {n} tokens` receipt
-                // (`docs/agents/agent-tool.md`).
-                HistoryItem::Summary(summary) => Some(ui::summary_lines(summary, width)),
-                // A message the user queued into this agent, now that its loop
-                // has read it (`docs/input/queue.md`) — the bubble lands where the
-                // agent saw it, not where it was typed.
-                HistoryItem::Message(message) if message.role == Role::User => {
-                    Some(ui::message_lines(Role::User, &message.text, width))
-                }
-                // What the agent's SubagentStop hooks said — its `● Ran 1
-                // SubagentStop hook` cell (docs/tools/hooks.md *The hook-run
-                // cell*); a note with no report stays cell-less.
-                HistoryItem::HookNote(note) => note
-                    .report
-                    .as_ref()
-                    .map(|report| ui::hook_report_lines(report, width)),
-                _ => None,
-            })
-            .filter(|lines| !lines.is_empty())
-            .collect();
-        if owed.is_empty() {
-            return;
-        }
-        let height = self.live_region_height();
-        self.screen.set_view_height(height);
-        for lines in owed {
-            self.screen.insert_before(lines);
-            self.screen.insert_before(vec![Line::default()]);
-        }
-    }
-
-    /// The screen half of [`Session::on_agent_event`], for the agent whose
-    /// session view is open: commit its streamed rows, whatever the fold just
-    /// recorded on its transcript, and its error notice — reseating the
-    /// viewport first when its strip collapses (invariant 3). `recorded` is
-    /// the transcript's length *before* the fold.
-    ///
-    /// **Keyed on the item the fold appended, not on the event.** The event
-    /// list is what drifted: `write`/`edit` moved onto the two-text
-    /// `StreamEvent::ToolAnswered` when the file tools started handing the
-    /// model a one-line ack, the main view's arm was updated and this one was
-    /// not, so a subagent's file cells reached its transcript and stopped
-    /// there — appearing only when a resize rebuilt the view from that same
-    /// history (the reported bug, `docs/agents/agent-view-streaming.md`). Asking
-    /// what `AgentRun::apply` actually recorded cannot fall behind a new
-    /// resolution event the way a hand-kept list does, and it is the same
-    /// question a rebuild answers, which is what keeps the two agreeing.
-    ///
-    /// Every other item has its own committer and must **not** be committed
-    /// twice here: a flushed text segment belongs to `agent_render`
-    /// ([`Session::on_agent_event`]'s flush block), a settled thought to
-    /// [`Session::settle_agent_reasoning`], and a hook note is invisible
-    /// inline by design (`docs/tools/hooks.md`).
-    fn commit_agent_view_event(&mut self, event: &StreamEvent, width: u16, recorded: usize) {
-        if matches!(event, StreamEvent::Chunk(_)) {
-            if let Some(text) = self
-                .conversation
-                .app
-                .viewed_agent()
-                .and_then(|run| run.streaming.as_deref())
-            {
-                let lines = self.view.agent_render.commit(text, width);
-                self.screen.insert_before(lines);
-            }
-            return;
-        }
-        self.commit_agent_tail(recorded, width);
-        // The red notice is the one thing a failure does *not* record on the
-        // transcript (the run keeps only its `error` field), so it commits
-        // here — after the cell the failure resolved, the main view's order.
-        if let StreamEvent::Error(message) = event {
-            let height = self.live_region_height();
-            self.screen.set_view_height(height);
-            self.screen
-                .insert_before(ui::message_lines(Role::Error, message, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
-    }
-
-    /// Drain the subagent channel before folding a group's resolution: the
-    /// members' terminal events were enqueued *before* the backend sent the
-    /// resolution, so taking them first is what makes the roster snapshots the
-    /// recorded group entries are built from final (`docs/agents/agent-tool.md`).
-    /// A chat continuation's start drains it for the same reason — the run it
-    /// follows has ended in the registry, so its end is already enqueued.
+    /// 在折叠组的解析之前排空子 agent 通道：成员们的终止事件在**后端发出
+    /// 解析之前**就已入队，先取它们才能让记录的组条目建立在最终的名册快照上
+    /// （docs/agents/agent-tool.md）。聊天续写的开始也因同样原因排空——它
+    /// 跟随的运行已经在 registry 结束，其结束事件已经入队。
     pub(crate) fn drain_agent_events(&mut self) {
         while let Ok(message) = self.conversation.agent_rx.try_recv() {
             self.handle_agent_message(message);
@@ -597,27 +323,19 @@ impl Session<'_> {
     /// it starts the follow-up turn. The **second** `x` clears that row: the
     /// app hides it and the sweep collects the entry at the next tick.
     pub(crate) fn stop_agent(&mut self, id: &str) -> std::io::Result<()> {
-        // Deliberately looser than `viewing_agent`: a *clear* must take the
-        // screen back even from under a framed view's flow, since the view it
-        // covers is about to stop existing.
+        // 有意比 `viewing_agent` 宽松：*清除*必须把屏幕收回来，即使视图正被
+        // 覆盖——它覆盖的视图马上就要不存在了。
         let viewing = self.conversation.app.overlays.agent_view.as_deref() == Some(id);
-        // The stop resolves the agent's running call **locally** — no event
-        // follows to carry its cell — so the session view commits what the
-        // stop recorded, exactly as the fold does
-        // (`docs/agents/agent-view-streaming.md`).
-        let width = self.screen.screen().width;
-        let on_screen = self.viewing_agent(id);
-        let recorded = self.begin_local_agent_settle(id, width);
+        // 停止会**本地**解析 agent 运行中的调用——没有事件会带来它的单元格
+        // ——所以落定前先把思考阶段记录到该 agent 的记录上
+        // （docs/agents/agent-view-streaming.md）。
+        self.begin_local_agent_settle(id);
         match self.conversation.app.stop_agent(id) {
             Some(AgentStop::Stopped(notice)) => {
-                if on_screen {
-                    self.commit_agent_tail(recorded, width);
-                }
                 let stop = self.conversation.agent_registry.kill(id);
                 self.conversation.agent_clocks.remove(id);
-                // The open thought settled above, through the same helper the
-                // event path uses — this only makes sure no clock survives to
-                // re-arm the phase on the next roster tick.
+                // 打开的思考已经通过事件路径同一个助手落定——这里只确保没有
+                // 时钟残留下来，在下一个名册 tick 重新武装该阶段。
                 self.conversation.agent_thinking_clocks.remove(id);
                 let linger = self
                     .conversation
@@ -667,41 +385,35 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Enter on a roster row: swap the screen to that agent's own inline session
-    /// — purge + rebuild from its transcript, the `/clear` shape.
+    /// 在名册行上按 Enter：把屏幕切到该 agent 自己的会话——从它的记录
+    /// 整帧重绘。
     pub(crate) fn enter_agent_view(&mut self) -> std::io::Result<()> {
-        // What this view's Ctrl+D shows is the *viewed* type's — an
-        // `agents/*.md` body replaces the persona per type, and its `tools:`
-        // decides whether it was briefed at all — so both are resolved on
-        // entry rather than once at startup (`docs/agents/subagents.md`).
+        // 这个视图的 Ctrl+D 显示的是**被查看类型**的内容——每个类型用
+        // `agents/*.md` 正文替换 persona，其 `tools:` 决定是否给它简报——
+        // 所以两者在进入时解析，而不是启动时一次（docs/agents/subagents.md）。
         self.conversation.sync_agent_view_context();
         self.repaint_agent_view()
     }
 
-    /// Esc (or Enter on `● main`): back to the main conversation — purge +
-    /// rebuild from history, the in-flight partial included. The viewed agent's
-    /// linger re-arms via the sweep (its deadline was pushed while viewed).
+    /// Esc（或在 `● main` 上按 Enter）：回到主会话——从历史整帧重绘，
+    /// 进行中的部分回复也在内。被查看 agent 的 linger 由清扫重新武装
+    /// （查看期间它的截止时间被一直延后）。
     pub(crate) fn leave_agent_view(&mut self) -> std::io::Result<()> {
         self.repaint_conversation()
     }
 
-    /// Enter inside an agent session: deliver the draft to the agent. The
-    /// **registry** decides how — it is the only thing that knows whether the
-    /// loop is still running — and the view follows its answer
-    /// (`docs/input/queue.md`):
+    /// 在 agent 会话里按 Enter：把草稿交给该 agent。由 **registry** 决定
+    /// 怎么交——只有它知道循环是否还在跑——视图跟随它的答案
+    /// （docs/input/queue.md）：
     ///
-    /// - **running** → the message joins that agent's queue, showing above the
-    ///   box like the main session's steered rows, and reaches its loop at the
-    ///   next round boundary. Nothing is committed and nothing is claimed on
-    ///   its transcript: `StreamEvent::Steered` does both, when the agent
-    ///   genuinely has it.
-    /// - **idle** → a continuation run started with the message as its newest
-    ///   user turn, so the transcript records it now and the bubble commits
-    ///   here — an idle submit, one level down. An agent that had **settled**
-    ///   is news to the lead, which last heard it end: the notice that it is
-    ///   running again goes on the board like a completion's — read at the
-    ///   lead's next round, or recorded at once when it is idle — so the
-    ///   lead stops acting on "the agent failed" (docs/agents/agent-tools.md).
+    /// - **运行中** → 消息进入该 agent 的队列，像主会话的 steered 行一样显示
+    ///   在框上方，在下一轮边界到达它的循环。不记录、不在它的记录上声称任何
+    ///   内容：`StreamEvent::Steered` 在 agent 真正收到时才做这些。
+    /// - **空闲** → 以该消息作为最新用户轮启动续写运行，记录立刻写下，气泡由
+    ///   整帧重绘显示——下一层的空闲提交。已经**落定**的 agent 对 lead 是
+    ///   新闻：它重新运行的注记像完成一样放上牌板——在 lead 下一轮被读到，
+    ///   空闲时则立刻记录——lead 因此不再依据“agent 已失败”行动
+    ///   （docs/agents/agent-tools.md）。
     pub(crate) fn agent_chat(&mut self, id: &str, text: &str) {
         match self
             .conversation
@@ -714,23 +426,13 @@ impl Session<'_> {
                 self.conversation.agent_expiry.remove(id);
             }
             AgentChatDelivery::Started => {
-                // The registry restarted a settled run, whose terminal event
-                // is already on the channel — sent with its settle, or
-                // released just now from a waiting `agentoutput` — though
-                // the roster may not have folded it: a Tab follow-up
-                // dispatches from the draw tick. Fold it first, so the entry
-                // reopens for this run instead of settling under it, which
-                // would drop the run's events and its notice.
+                // registry 重启了一个已落定的运行，它的终止事件已经在通道
+                // 上——随落定一起发出，或刚从等待的 `agentoutput` 释放——
+                // 但名册可能还没折叠它：Tab 后续由绘制 tick 分发。先折叠，
+                // 让条目为这次运行重新打开，而不是在它下面落定，否则会丢掉
+                // 这次运行的事件和注记。
                 self.drain_agent_events();
                 let resumed = self.conversation.app.agent_chat(id, text);
-                let width = self.screen.screen().width;
-                if self.viewing_agent(id) {
-                    let height = self.live_region_height();
-                    self.screen.set_view_height(height);
-                    self.screen
-                        .insert_before(ui::message_lines(Role::User, text, width));
-                    self.screen.insert_before(vec![Line::default()]);
-                }
                 self.conversation
                     .agent_clocks
                     .entry(id.to_string())
@@ -739,9 +441,9 @@ impl Session<'_> {
                 if let Some(notice) = resumed {
                     self.conversation.hold_agent_note(notice, id, None);
                 }
-                // Idle: settle what is held now — the resume, which starts no
-                // turn of its own, and any end the drain folded — as the
-                // agent channel's own branch does (`on_agent_message`).
+                // 空闲：现在落定暂存的内容——重启（它不自己启动回合）和排空
+                // 折叠出的任何结束——就像 agent 通道自己的分支
+                // （`on_agent_message`）。
                 if !self.conversation.app.turn_active()
                     && self.conversation.app.has_pending_agent_notices()
                 {
@@ -921,18 +623,14 @@ impl super::conversation::Conversation {
         self.app.settings().show_thinking()
     }
 
-    /// The viewed agent when the turn is about to settle it *locally* — it is
-    /// a member of the live foreground group `App::resolve_live_agent_group`
-    /// interrupts on a backend error or an Esc. `None` whenever no agent view
-    /// is open, the viewed agent is not in that group, or it has already
-    /// settled: nothing is being taken from under the screen, so the view
-    /// owes nothing.
+    /// 回合即将**本地**落定被查看 agent 时的那个 agent——它是运行中的前台组
+    /// 成员，后端错误或 Esc 会让 `App::resolve_live_agent_group` 中断它。
+    /// 没有打开 agent 视图、被查看 agent 不在该组、或它已经落定时返回
+    /// `None`：没有任何东西正从屏幕下被拿走，视图不欠任何记录。
     fn viewed_agent_losing_its_turn(&self) -> Option<String> {
-        // Only a turn that is actually in flight reaches
-        // `App::resolve_live_agent_group` — both `fail_stream` and
-        // `interrupt_turn` return early otherwise, and a pre-fold flush with
-        // no settle behind it would reset the render while the buffer still
-        // held its text, re-committing the whole reply on the next chunk.
+        // 只有真正在途的回合才会走到 `App::resolve_live_agent_group`——
+        // `fail_stream` 和 `interrupt_turn` 否则都会提前返回；没有落定跟在
+        // 后面的预收束会提前记录思考，打乱它与后续文本的顺序。
         if !self.app.is_streaming() && !self.app.turn_active() {
             return None;
         }

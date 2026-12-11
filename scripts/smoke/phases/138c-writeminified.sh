@@ -178,7 +178,7 @@ expect_has "$settled" -F "Read 10 lines" "the read ran and committed"
 cell_body() {
 	awk -v corner="$1" '
 		index($0, corner) { open = 1; next }
-		open && /ctrl\+o to expand/ { exit }
+		open && /… \+[0-9]+ lines/ { exit }
 		open { print }
 	' <<<"$settled"
 }
@@ -188,7 +188,9 @@ for corner in "Wrote 10 lines to src/styles.css" "Read 10 lines"; do
 	expect_eq "$(grep -c '' <<<"$body")" "10" "the cell under '$corner' is not ten rows"
 	expect_has "$(tail -n 1 <<<"$body")" -E '…$' "the cell under '$corner' does not close its tenth row with a …"
 done
-expect_eq "$(grep -c -F '… +6 lines (ctrl+o to expand)' <<<"$settled")" "2" \
+# A grouped read/write turn carries one shared `ctrl+o` hint on its last
+# cell; both cells still show how many lines the peek cut.
+expect_eq "$(grep -c -F '… +6 lines' <<<"$settled")" "2" \
 	"each cell's hint should count lines 5–10"
 expect_lacks "$settled" -F "END138C" "line 4 was painted inline to its last word"
 expect_lacks "$settled" -F "@keyframes" "a line after the cut one was started"

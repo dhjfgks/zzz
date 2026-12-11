@@ -56,11 +56,11 @@ pub(super) const fn strip_rows(has_status: bool, preview_rows: u16, hang_rows: u
 /// 同一次遍历。
 #[must_use]
 pub fn preview_rows(app: &App, width: u16) -> u16 {
-    // 全屏模式下对话即尾部，实时单元格被并入其中
+    // 唯一的界面把对话画成尾部，实时单元格被并入其中
     // （[`super::live::conversation_live_lines`]），输入框上方没有预览槽。
     // agent 会话视图例外，它保留自己的流式条
     // （`docs/agents/agent-view-streaming.md`）。
-    if app.fullscreen() && app.viewed_agent().is_none() {
+    if app.viewed_agent().is_none() {
         return 0;
     }
     // agent 会话视图预览被查看 agent 的流：工具单元格、思考块或尚未提交的回复
@@ -547,8 +547,7 @@ pub fn key_onboarding_height(app: &App, width: u16, term_height: u16) -> Option<
 }
 
 /// 实时区域高度变化后的重钉方案：顶部保持锚定。输入框向下生长，只有越过屏幕
-/// 底部时才滚动；收缩则在下方腾出需要清空的行。`term::InlineViewport::draw`
-/// 直接消费这份决策。
+/// 底部时才滚动；收缩则在下方腾出需要清空的行。旧的内联绘制直接消费这份决策；全屏帧拥有整屏，但纯决策仍由 API 表面锁定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Repin {
     /// 整个屏幕需要上滚的行数（通常为 0，仅长高的输入框越过底部时非零）。

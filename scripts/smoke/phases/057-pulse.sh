@@ -27,10 +27,12 @@ submit "$SESS57" "parallel"
 batch="$(wait_pane 12.5 "$SESS57" -F "Waiting…")"
 dump "a batch mid-flight" "$batch"
 
-# For each frame, count headers that carry their `●` (`^● Bash(ping …)`) and
-# headers standing on two blanks instead (`^  Bash(ping …)` — the hidden half
-# of the blink, text still in place). A second capture with -e keeps the SGR
-# codes, so each shown bullet's colour can be read from the
+# For each frame, count headers that carry their `●` (`├─ ● Bash(ping …)`) and
+# headers standing on two blanks instead (`├─   Bash(ping …)` — the hidden half
+# of the blink, text still in place). The card's rail prefix (`├─`/`╰─`) sits
+# ahead of the bullet in the full-screen conversation, so the sample is
+# anchored on the rail, not the row start. A second capture with -e keeps the
+# SGR codes, so each shown bullet's colour can be read from the
 # `ESC[1m ESC[38;2;R;G;Bm ●` sequence.
 samples=""
 palette=""
@@ -39,31 +41,30 @@ whole_frames=0
 double_frames=0
 for _ in $(seq 1 30); do
 	frame="$(tmux capture-pane -t "$SESS57" -p 2>/dev/null)"
-	with_bullet="$(printf '%s\n' "$frame" | grep -cE '^● Bash\(ping ')"
-	without_bullet="$(printf '%s\n' "$frame" | grep -cE '^  Bash\(ping ')"
+	# 批次一旦落定，头部变成 `✓ Bash(…)`、项目符号消失；那不再是“隐藏半周期”，
+	# 继续采样会把结算后的帧误算成多枚 bullet 同时隐藏。
+	printf '%s\n' "$frame" | grep -qE "$SUMMARY_RE|✓ Bash\(ping" && break
+	# 全屏的 live 批次单元格可能是 rail 卡片（`├─ ● Bash(…)`），也可能只是
+	# 缩进的 live 单元格（`    ● Bash(…)`）；两种形态都以 `● Bash(ping ` 开头。
+	# 隐藏半周期把 bullet 换成等宽空格，同一行变成 `…   Bash(ping `，没有 `●`。
+	read -r with_bullet without_bullet <<<"$(printf '%s\n' "$frame" | awk '
+		/Bash\(ping / { if ($0 ~ /● Bash\(ping /) shown++; else hidden++ }
+		END { print shown + 0, hidden + 0 }')"
 	samples+="$with_bullet,$without_bullet
 "
 	[ "$without_bullet" -ge 1 ] && hidden_frames=$((hidden_frames + 1))
 	[ "$without_bullet" -eq 0 ] && [ "$with_bullet" -ge 1 ] && whole_frames=$((whole_frames + 1))
 	[ "$without_bullet" -gt 1 ] && double_frames=$((double_frames + 1))
 
-	# Only the tool headers' bullet is under test. The status line's own pulse
-	# spinner is also a bold `●` whose colour breathes from dim to white; since
-	# pulse became the default it appears on every frame and must not be read as
-	# a second bullet shade. Keep the coloured bullet only on rows whose visible
-	# text names a `Bash(ping …)` call.
+	# 只读**运行中工具 bullet** 的颜色：状态行的 pulse 圆点也会呼吸，同一帧里
+	# 它的混合灰不是“第二灰”。
+	# `-e` 的捕获把样式转义插在字形之间，`● Bash(ping` 不再是一个连续子串；
+	# 用参数里的 `google.com` 定位单元格所在行，取该行第一个前景色——bullet
+	# 在文本之前绘制，它的颜色就是第一个 `38;2;…`。
 	frame_colours="$(tmux capture-pane -t "$SESS57" -p -e 2>/dev/null |
-		python3 -c '
-import re, sys
-data = sys.stdin.buffer.read().decode("utf-8", "replace")
-pat = re.compile(r"\x1b\[1m\x1b\[38;2;([0-9]+;[0-9]+;[0-9]+)m\u25cf")
-found = []
-for line in data.split("\n"):
-    if "ping -c" not in line:
-        continue
-    found.extend(pat.findall(line))
-print(",".join(found))
-')"
+		grep 'google.com' |
+		awk '{ if (match($0, /38;2;[0-9]+;[0-9]+;[0-9]+/)) { s = substr($0, RSTART + 5, RLENGTH - 5); print s } }' |
+		paste -sd, -)"
 	palette+="$frame_colours
 "
 	sleep 0.07
@@ -75,12 +76,12 @@ echo "==== Phase 57: sampled bullet colours (one frame per line) ===="
 printf '%s' "$palette"
 
 # The sole grey a bullet may wear is the default theme's tool_running_color()
-# (== tool_waiting_color()), Catppuccin Zeroth's `dim` #7F849C = 108;112;149
-# (docs/ui/theme.md; ui/palette.rs). A "second grey" is any colour that is at
-# or below that value on every channel: text, green and red each exceed it on
-# some channel, so a darker all-round grey can only be another bullet shade.
+# (== tool_waiting_color()) = palette().dim. 默认主题 Focus 的 dim 是
+# #808897 = 128;136;151（crates/zeroth-ui/src/ui/palette.rs 的 ZEROTH 表）。
+# 更暗的“第二灰”（如 pulse_dim #3A404A = 58;64;74）就是被退役的呼吸动画的
+# 残影，正是这个相位要抓的缺陷。
 second_grey="$(printf '%s' "$palette" | tr ',' '\n' | awk -F';' '
-	NF == 3 && $1 + 0 <= 127 && $2 + 0 <= 132 && $3 + 0 <= 156 && $0 != "108;112;149" { print; exit }')"
+	NF == 3 && $1 + 0 <= 120 && $2 + 0 <= 128 && $3 + 0 <= 143 && $0 != "128;136;151" { print; exit }')"
 
 echo "==== Phase 57: frames with the running bullet hidden: $hidden_frames · every header shown: $whole_frames · more than one hidden: $double_frames ===="
 
@@ -119,10 +120,10 @@ fi
 if [ -n "$second_grey" ]; then
 	fail "a bullet wore a second grey ($second_grey): the blink must hide the bullet, never dim it"
 fi
-expect_has "$palette" "108;112;149" "no bullet wore the resting grey"
+expect_has "$palette" "128;136;151" "no bullet wore the resting grey"
 if [ -z "$finished" ]; then
 	fail "the batch never finished"
 fi
-# The resolved cell must land on the default theme's tool_ok_color(), Zeroth's
-# #A6E3A1 = 134;232;176.
-expect_has "$finished" "134;232;176" "a resolved cell lost its green bullet"
+# The resolved cell must land on the default theme's tool_ok_color(),
+# palette().success = Focus #7FBF8F = 127;191;143.
+expect_has "$finished" "127;191;143" "a resolved cell lost its green bullet"

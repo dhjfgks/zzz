@@ -192,7 +192,7 @@ mod list_page {
                 .position(|t| t.contains("Zeroth"))
                 .expect("the highlighted theme's title captions the preview");
             assert!(
-                texts[title + 1].contains("Brand cyan, violet and deep indigo (the default)"),
+                texts[title + 1].contains("Focus-first graphite, one live accent (the default)"),
                 "its blurb on the row under it: {texts:#?}"
             );
             assert!(
@@ -326,7 +326,7 @@ mod list_page {
         for (row, piece) in [
             (
                 "macchiato",
-                "Brand cyan, violet and deep indigo (the default)",
+                "Focus-first graphite, one live accent (the default)",
             ),
             ("latte", "❯ Rename the greeting in greet.py"),
             ("onedark", "● Edit(greet.py)"),
@@ -372,7 +372,7 @@ mod list_page {
         assert_eq!(texts[caption].trim_end(), "  Zeroth", "{texts:#?}");
         assert_eq!(
             texts[caption + 1].trim_end(),
-            "  Brand cyan, violet and deep indigo (the default)",
+            "  Focus-first graphite, one live accent (the default)",
             "{texts:#?}"
         );
         let bubble = texts

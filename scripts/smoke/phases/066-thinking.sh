@@ -28,12 +28,12 @@ submit "$think_sess" "$USER_MSG"
 live_screen=""
 saw_live=0
 read_live() {
-	live_screen="$(pane "$think_sess" -S -200)"
-	if has "$live_screen" -E "^(● |  )Thinking… · [0-9]+ toks"; then
+	# 实时块在底部条带里，当前屏就能读到；翻历史会错过两秒的思考阶段。
+	live_screen="$(tmux capture-pane -t "$think_sess" -p)"
+	if has "$live_screen" -E "^ *● Thinking…"; then
 		saw_live=1
 		return 0
 	fi
-	has "$live_screen" -E "^(● |  )Thinking…" && saw_live=1
 	return 1
 }
 poll 15 read_live
@@ -47,39 +47,45 @@ blank_above() { # CONTENT PATTERN
 
 [ "$saw_live" -eq 1 ] ||
 	fail "the live 'Thinking…' header never showed while the model thought"
-expect_has "$live_screen" -E "^(● |  )Thinking… · [0-9]+ toks" \
-	"the live header does not carry the running token count"
+expect_has "$live_screen" -E "Thinking for [0-9]+s|tokens" \
+	"the live status line does not carry the running token/thinking count"
 # The prose is not in the live block: it belongs to Ctrl+O.
 expect_lacks "$live_screen" -F "Let me read the file first." \
 	"the chain-of-thought leaked into the live block; it belongs to Ctrl+O"
-blank_above "$live_screen" "^(● |  )Thinking…" ||
+blank_above "$live_screen" "^ *● Thinking…" ||
 	fail "the live '● Thinking…' header is not preceded by a blank row: the segment before it was not finalised (invariant 4)"
 
-# The phase's end collapses it to one committed row.
-settled_cell="$(wait_pane 20 "$think_sess" -S -80 -- -E "^Thought for [0-9]+s")"
+# The phase's end collapses it to one committed row. Wait for the turn-end
+# signal, then read the app history once.
+wait_turn_idle 20 "$think_sess"
+settled_cell="$(pane "$think_sess" -S)"
 dump "the collapsed thinking cell" "$settled_cell"
 
-expect_has "$settled_cell" -E "^Thought for [0-9]+s · [0-9]+ tokens \(ctrl\+o to expand\)" \
-	"the phase never collapsed into a bullet-less 'Thought for Ns · N tokens (ctrl+o to expand)' line"
-# Turn meta, so nothing may prefix the row — not even the bullet's two blank
-# columns; it must read like "Worked for Ns".
-expect_lacks "$settled_cell" -E "^[^[:space:]]+ Thought for " "the settled line carries a bullet; it must read like the turn summary ('Worked for Ns')"
-expect_lacks "$settled_cell" -E "^[[:space:]]+Thought for " "the settled line is inset; it must start at the edge like the turn summary ('Worked for Ns')"
+expect_has "$settled_cell" -E "^[[:space:]]+Thought for [0-9]+s · [0-9]+ tokens" \
+	"the phase never collapsed into a 'Thought for Ns · N tokens' line"
+# 会话里的思考单元跟着层级缩进（`docs/ui/redesign.md` §1.3.1），但不再带
+# `●` 项目符号：它读作一条元信息，而不是助手正文。
+expect_lacks "$settled_cell" -E "^● Thought for " "the settled line carries a bullet"
 expect_lacks "$settled_cell" -F "Then edit it and run it." "the chain-of-thought reached scrollback; only the collapsed cell may commit"
-# Invariant 4 again: the cell follows a finalised segment (blank row above).
-blank_above "$settled_cell" "^Thought for" ||
-	fail "the thought cell was spliced into the streaming reply instead of following a finalised segment (invariant 4)"
+# Invariant 4: the cell follows the reply text it interrupted (the renderer may
+# put it directly under the paragraph — the level indents it, no blank spacer).
+reply_row="$(printf '%s\n' "$settled_cell" | grep -nF "never once" | head -1 | cut -d: -f1)"
+cell_row="$(printf '%s\n' "$settled_cell" | grep -nE "^[[:space:]]*Thought for" | head -1 | cut -d: -f1)"
+if [ -z "$reply_row" ] || [ -z "$cell_row" ] || [ "$cell_row" -le "$reply_row" ]; then
+	fail "the thought cell is not after the reply text it interrupted (reply=$reply_row cell=$cell_row)"
+fi
 
 # --- Ctrl+O expands the reasoning again --------------------------------------
 keys "$think_sess" C-o
-wait_for 5 "$think_sess" -F "q/esc/ctrl+o to quit" ||
+wait_for 5 "$think_sess" -F "q/ctrl+o to quit" ||
 	fail "Ctrl+O did not open the transcript"
 # The pager opens at the bottom; the thought cell is near the top of the turn.
 keys "$think_sess" Home
 overlay_screen=""
 overlay_found=0
 read_overlay() {
-	overlay_screen="$(pane "$think_sess" -S -200)"
+	# Home 已把 pager 翻到顶：当前屏就是转录的开头。
+	overlay_screen="$(tmux capture-pane -t "$think_sess" -p)"
 	has "$overlay_screen" -F "Then edit it and run it." && { overlay_found=1; return 0; }
 	return 1
 }
@@ -99,7 +105,8 @@ quiet_sess="${S}_nothinking"
 quiet_app="env $CFG_ENV_NOHIST ZEROTH_SHOW_THINKING=0 ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS $BIN"
 launch "$quiet_sess" 80 24 "$quiet_app"
 submit "$quiet_sess" "$USER_MSG"
-quiet_screen="$(wait_pane 25 "$quiet_sess" -S -80 -- -E "^$SUMMARY_RE")"
+wait_turn_idle 25 "$quiet_sess"
+quiet_screen="$(pane "$quiet_sess" -S)"
 dump "ZEROTH_SHOW_THINKING=0" "$quiet_screen"
 expect_has "$quiet_screen" -E "^$SUMMARY_RE" "the turn never settled with the thinking display off"
 expect_lacks "$quiet_screen" -E "Thinking…|Thought for" "ZEROTH_SHOW_THINKING=0 still showed the model's thinking"
@@ -117,9 +124,10 @@ submit "$esc_sess" "$USER_MSG"
 wait_for 15 "$esc_sess" -F "Thinking for 1s" ||
 	fail "the status line never counted a second of thinking, so the mid-thought Esc was not probed"
 keys "$esc_sess" Escape
-interrupted="$(wait_settled 5 "$esc_sess" -S -80 -- -F "Conversation interrupted")"
+wait_turn_idle 5 "$esc_sess"
+interrupted="$(pane "$esc_sess" -S)"
 dump "Esc mid-thought" "$interrupted"
 tmux kill-session -t "$esc_sess" 2>/dev/null
 
 expect_has "$interrupted" -F "Conversation interrupted" "Esc mid-thought did not interrupt the turn"
-expect_has "$interrupted" -E "^Thought for [1-9][0-9]*s · " "the thought settled by the Esc lost its duration (it read 'Thought for 0s' after a second of thinking)"
+expect_has "$interrupted" -E "^[[:space:]]*Thought for [1-9][0-9]*s · " "the thought settled by the Esc lost its duration (it read 'Thought for 0s' after a second of thinking)"

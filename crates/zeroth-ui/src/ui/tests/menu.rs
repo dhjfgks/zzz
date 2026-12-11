@@ -7,6 +7,7 @@ use crate::ui::theme::{
     MENU_MARKER, MENU_MAX_COMMANDS, MENU_MAX_ROWS, SHORTCUTS_MAX_GUTTER, SHORTCUTS_MIN_GUTTER,
     SHORTCUTS_MIN_ROWS, SKILL_MENU_MAX_ROWS, menu_dim_color, menu_selected_color, shortcuts,
     shortcuts_backtrack, shortcuts_interrupt, shortcuts_key_color, shortcuts_text_color,
+    workspace_shortcuts,
 };
 use crate::ui::wrap::cols;
 
@@ -936,13 +937,13 @@ fn shortcuts_rows_is_zero_closed_and_counts_the_band_open() {
     state.shortcuts_open = true;
     assert_eq!(
         usize::from(shortcuts_rows(&state, 80)),
-        shortcuts().len().div_ceil(3),
-        "three columns at 80 — six rows, where the two-column grid took more"
+        workspace_shortcuts().len().div_ceil(3),
+        "three columns at 80 — seven rows, where the two-column grid took more"
     );
     for width in BAND_WIDTHS {
         assert_eq!(
             usize::from(shortcuts_rows(&state, width)),
-            shortcut_band(false, false, width).len(),
+            crate::ui::menu::shortcuts_for_app(&state, width, u16::MAX).len(),
             "the reserved rows are the built rows at {width} columns"
         );
     }
@@ -1395,7 +1396,7 @@ fn render_live_cuts_the_band_to_the_rows_a_short_terminal_leaves() {
     let mut state = App::new();
     state.shortcuts_open = true;
     let ask = shortcuts_rows(&state, 40);
-    assert_eq!(usize::from(ask), shortcuts().len());
+    assert_eq!(usize::from(ask), workspace_shortcuts().len());
     let h = live_height(&state.editor.input, 40, 10, false, 0, 0, 0, 0, ask, 0, 0);
     assert_eq!(h, 10, "the region is clamped to the terminal");
     let mut buf = buffer(40, h);
@@ -1412,7 +1413,7 @@ fn render_live_cuts_the_band_to_the_rows_a_short_terminal_leaves() {
         all.contains("  ctrl+r to search history"),
         "the band's tail: {all:?}"
     );
-    assert!(all.contains("  … +12 more"), "the band's counter: {all:?}");
+    assert!(all.contains("  … +13 more"), "the band's counter: {all:?}");
 }
 
 #[test]
@@ -1424,7 +1425,7 @@ fn render_live_paints_the_stacked_band_on_a_narrow_terminal() {
     let band_rows = shortcuts_rows(&state, 40);
     assert_eq!(
         usize::from(band_rows),
-        shortcuts().len(),
+        workspace_shortcuts().len(),
         "stacked at 40 columns"
     );
     let h = live_height(

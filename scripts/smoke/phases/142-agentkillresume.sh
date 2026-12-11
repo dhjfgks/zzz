@@ -151,11 +151,11 @@ failed_pane="$(wait_pane 30 "$killresume_sess" -S -200 -- -E 'Failed')" ||
 dump "the lead read the failure and went on" "$failed_pane"
 
 # ---- the user restarts the failed agent from its own session ---------------
-# The roster opens on `● main`; one ↓ steps to the agent, Enter opens its
+# The bar opens on `● main`; → steps to the agent tab, Enter opens its
 # session view (the walk from Phase 96).
 keys "$killresume_sess" Down
 sleep 0.15
-keys "$killresume_sess" Down
+keys "$killresume_sess" Right
 sleep 0.15
 keys "$killresume_sess" Enter
 wait_for 10 "$killresume_sess" -E '^❯ Write the frontend\.' ||
