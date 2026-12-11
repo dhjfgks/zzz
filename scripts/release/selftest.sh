@@ -806,6 +806,41 @@ gate_checks "$T/checks-reported.json" "${gate_all_pass[@]}" "clipboard (X11)=fai
 expect_ok "a non-required job's failure is reported but does not gate" bash "$STEPS/gate.sh" --inspect "$T/checks-reported.json"
 expect_fail "the remote gate needs a token" env -u CNB_TOKEN -u CNB_TOKEN_FILE bash "$STEPS/gate.sh" example/zeroth 0123456789abcdef
 
+# CNB 模式：该 commit 在 main 上的 push 构建才是 CI 证据。CNB 没有 GitHub 那种
+# 具名检查；tag_push 自己的构建、或另一个 commit 的构建，都不能作证据。
+cnb_builds() {
+	local file="$1"
+	shift
+	{
+		printf '{"data":['
+		local sep="" row
+		for row in "$@"; do
+			printf '%s%s' "$sep" "$row"
+			sep=","
+		done
+		printf ']}\n'
+	} >"$file"
+}
+cnb_commit=abcdef0123456789
+cnb_push_success="{\"event\":\"push\",\"sha\":\"$cnb_commit\",\"status\":\"success\"}"
+cnb_push_pending="{\"event\":\"push\",\"sha\":\"$cnb_commit\",\"status\":\"pending\"}"
+cnb_push_other="{\"event\":\"push\",\"sha\":\"9999999999999999\",\"status\":\"success\"}"
+cnb_tag="{\"event\":\"tag_push\",\"sha\":\"$cnb_commit\",\"status\":\"success\"}"
+cnb_builds "$T/cnb-ok.json" "$cnb_tag" "$cnb_push_success"
+expect_ok "CNB: a successful push build for the commit passes" \
+	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-ok.json" "$cnb_commit"
+cnb_builds "$T/cnb-pending.json" "$cnb_push_pending"
+expect_fail "CNB: a still-running push build refuses the release" \
+	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-pending.json" "$cnb_commit"
+expect_contains "…saying still running" "$OUT" "still running"
+cnb_builds "$T/cnb-other.json" "$cnb_push_other" "$cnb_tag"
+expect_fail "CNB: a build for a different commit is no evidence" \
+	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-other.json" "$cnb_commit"
+expect_contains "…naming it missing" "$OUT" "no CI evidence"
+cnb_builds "$T/cnb-none.json"
+expect_fail "CNB: no build at all refuses the release" \
+	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-none.json" "$cnb_commit"
+
 # ---------------------------------------------------------------------------
 # Every case stops the stand-in it started; one left running would outlive
 # the selftest itself (they were, once: started inside $(…), their PIDs went
