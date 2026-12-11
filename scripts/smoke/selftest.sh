@@ -222,5 +222,38 @@ check "no braille cells in plain prose" "0" \
 check "braille cells can be read from stdin" "2" \
 	"$(printf '⠋ ⠙\n' | smoke_braille_cells)"
 
+# ---------------------------------------------------------------------------
+# 历史合并：相邻两帧是同一对话窗口的滑动视图，重叠行只能算一次。
+# ---------------------------------------------------------------------------
+banner "merging overlapping history frames"
+merge_acc=$'banner\nblank\n❯ ask\na\nb\nc\nd'
+merge_page=$'❯ ask\na\nb\nc\nd\ne\nf'
+check "a shifted-down frame appends only its new tail" \
+	$'banner\nblank\n❯ ask\na\nb\nc\nd\ne\nf' \
+	"$(merge_history_page "$merge_acc" "$merge_page")"
+merge_acc=$'❯ ask\na\nb\nc\nd'
+merge_page=$'❯ ask\na\nb\nc\nd\ne'
+check "a repeated pinned row is not appended twice" \
+	$'❯ ask\na\nb\nc\nd\ne' \
+	"$(merge_history_page "$merge_acc" "$merge_page")"
+# 回归用例：page 首行是真实的提问行，误删它会让重叠归零、整页重复。
+merge_acc=$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline38'
+merge_page=$'❯ smoke\nline1\nline2\nline38\nline39\nline40'
+check "a leading prompt that is real content keeps the overlap" \
+	$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline38\nline39\nline40' \
+	"$(merge_history_page "$merge_acc" "$merge_page")"
+# 滑动帧带来底部新行（两帧首尾不严格相接）时，只补新行，不重复整帧。
+merge_acc=$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline3\n  ~/minified'
+merge_page=$'❯ smoke\nline1\nline2\nline3\n  ~/minified\nnewreply'
+check "a sliding frame appends only its genuinely new tail" \
+	$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline3\n  ~/minified\nnewreply' \
+	"$(merge_history_page "$merge_acc" "$merge_page")"
+# 两条真实提交的相同提问不能被滑动帧合并当成重复删掉。
+merge_acc=$'❯ ask\nreply1\n❯ ask\nreply2'
+merge_page=$'❯ ask\nreply1\n❯ ask\nreply2'
+check "genuinely repeated prompts survive a frame merge" \
+	$'❯ ask\nreply1\n❯ ask\nreply2' \
+	"$(merge_history_page "$merge_acc" "$merge_page")"
+
 printf '\n%d passed, %d failed\n' "$N_OK" "$N_BAD"
 [ "$N_BAD" -eq 0 ]
