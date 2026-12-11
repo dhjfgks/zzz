@@ -32,7 +32,7 @@ $:
             - name: 确认本提交的 CI 已通过
               env:
                 CNB_TOKEN_FOR_GATE: ${CNB_TOKEN}
-              script: scripts/release.sh gate --sha "$CNB_COMMIT" --token-var CNB_TOKEN_FOR_GATE
+              script: scripts/release.sh gate --sha "$CNB_COMMIT" --cnb --token-var CNB_TOKEN_FOR_GATE
         - name: 为每个发布目标打包
           image: rust:1.100.1
           jobs:

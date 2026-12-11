@@ -4,6 +4,7 @@
 #
 #   scripts/release.sh gate [REPO] [COMMIT]           # COMMIT defaults to HEAD
 #   scripts/release.sh gate --sha COMMIT --token-var CNB_TOKEN_FILE
+#   scripts/release.sh gate --sha COMMIT --cnb         # 用 CNB 构建历史作证据
 #   scripts/release.sh gate --inspect CHECKS.json [RUNS.json]
 #
 # A push to main already runs CI (gate, smoke, macOS, the release tooling).
@@ -23,9 +24,11 @@
 # The `inspect` form reads a saved checks answer (a workflow-runs answer may
 # be given beside it, so a job still queued is `pending`, not `missing`) and
 # prints one `<name><TAB><state>` line per job. The remote form fetches those
-# answers with curl; `--token-var NAME` reads the token from the file NAME
-# holds (a workflow passes `CNB_TOKEN_FILE`, so the value never reaches a
-# command line). See docs/ops/release.md.
+# answers with curl；`--token-var NAME` 从变量 NAME 读令牌——可以是令牌本身
+# （CNB 把 CNB_TOKEN 作为值注入），也可以是存放令牌的文件路径（文件让值不出现在
+# 命令行上）。见 docs/ops/release.md。CNB 的检查接口没有 GitHub 那种任务名，所以
+# `--cnb` 读构建历史，要求该 commit 有一条成功的 `push` 构建——那条流水线就是
+# 仓库的 CI 闸门。
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -38,6 +41,8 @@ sha=""
 inspect=""
 runs=""
 token_var=""
+cnb=0
+inspect_cnb=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--inspect)
@@ -55,6 +60,20 @@ while [ $# -gt 0 ]; do
 	--token-var)
 		token_var="$2"
 		shift 2
+		;;
+	--cnb)
+		cnb=1
+		shift
+		;;
+	--inspect-cnb)
+		inspect_cnb="$2"
+		# 下一个位置参数（若有）就是要检查的 commit。
+		if [ -z "$sha" ] && [ -z "$ref" ] && [ -n "${3:-}" ]; then
+			sha="$3"
+			shift 3
+		else
+			shift 2
+		fi
 		;;
 	-h | --help)
 		sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -153,6 +172,38 @@ for name in REPORTED:
 PY
 }
 
+# 从 CNB 构建历史里取本 commit 的 push 构建状态，输出 `CI<TAB><state>`。
+# tag_push 触发发布时，同一 commit 在 main 上的 push 流水线就是 CI 闸门；
+# 没有构建、仍在跑、失败都拒绝发布。
+cnb_gate_check() {
+	python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as f:
+    data = json.load(f)
+sha = sys.argv[2]
+if isinstance(data, dict):
+    data = data.get('builds') or data.get('list') or data.get('data') or []
+RUNNING = {'running', 'queued', 'in_progress', 'pending', 'waiting'}
+SUCCESS = {'success', 'successful', 'passed'}
+def state(run):
+    status = str(run.get('status') or '').lower()
+    if status in RUNNING:
+        return 'pending'
+    if status in SUCCESS:
+        return 'success'
+    return 'failure'
+# 只有本 commit 的 push 构建算证据；PR 构建属于另一个 commit，
+# tag_push 构建是发布本身，都不是它的 CI 依据。
+builds = [r for r in data
+          if str(r.get('event') or '').lower() == 'push'
+          and str(r.get('sha') or '').lower() == sha.lower()]
+if not builds:
+    print('CI\tmissing')
+else:
+    print(f"CI\t{state(builds[-1])}")
+PY
+}
+
 # 把 CNB 的构建历史记录转成 inspect 能读的 <name><TAB><state> 行。
 # 状态映射在 python 里完成，和 inspect 一样：纯规则要能在没有 curl 的 fixture
 # 测试里单独验证。
@@ -208,6 +259,14 @@ decide() {
 	[ "$failed" -eq 0 ] || die "release gate: required checks did not pass"
 }
 
+if [ -n "$inspect_cnb" ]; then
+	[ -f "$inspect_cnb" ] || die "gate --inspect-cnb: no file at $inspect_cnb"
+	[ -n "$sha" ] || die "gate --inspect-cnb: give the commit sha"
+	rows="$(cnb_gate_check "$inspect_cnb" "$sha")" || die "gate: malformed build history"
+	decide "$rows"
+	ok "release gate passed"
+	exit
+fi
 if [ -n "$inspect" ]; then
 	[ -f "$inspect" ] || die "gate --inspect: no file at $inspect"
 	if [ -n "$runs" ] && [ ! -f "$runs" ]; then
@@ -229,11 +288,17 @@ if [ -z "$sha" ]; then
 fi
 
 if [ -n "$token_var" ]; then
-	token_file="${!token_var:-}"
-	if [ -z "$token_file" ] || [ ! -f "$token_file" ]; then
-		die "gate: \$$token_var does not name a file holding the token"
+	value="${!token_var:-}"
+	if [ -z "$value" ]; then
+		die "gate: \$$token_var is empty — set the token or a file path holding it"
 	fi
-	token="$(cat "$token_file")"
+	# 流水线可能把令牌作为值注入（CNB），也可能给出存放它的文件；两者都接受，
+	# 这样发布流水线就不必把令牌写到磁盘上。
+	if [ -f "$value" ]; then
+		token="$(cat "$value")"
+	else
+		token="$value"
+	fi
 fi
 [ -n "$token" ] || token="${CNB_TOKEN:-}"
 [ -n "$token" ] || die "gate: no CNB token — set CNB_TOKEN, or --token-var NAME naming the file that holds it"
@@ -247,9 +312,15 @@ curl -fsS --config "$work/curlrc" -H 'Accept: application/json' \
 	"$api/$repo/-/build/logs?sha=$sha&page=1&page_size=100" >"$work/builds" ||
 	die "gate: could not read CNB build history for $repo@$sha"
 
-cnb_checks "$work/builds" >"$work/checks" || die "gate: malformed build history"
 runs_file="$work/runs"
 printf '[]\n' >"$runs_file"
-rows="$(inspect "$work/checks" "$runs_file")"
+if [ "$cnb" -eq 1 ]; then
+	# CNB 没有 GitHub 那种具名检查；main 上的 `push` 流水线就是仓库的 CI 闸门，
+	# 这里要求该 commit 有一条成功的构建。
+	rows="$(cnb_gate_check "$work/builds" "$sha")" || die "gate: malformed build history"
+else
+	cnb_checks "$work/builds" >"$work/checks" || die "gate: malformed build history"
+	rows="$(inspect "$work/checks" "$runs_file")"
+fi
 decide "$rows"
 ok "release gate passed"
