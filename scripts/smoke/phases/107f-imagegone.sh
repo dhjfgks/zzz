@@ -69,7 +69,10 @@ rows_span() {
 read_to_reply_rows() { rows_span "$1" "Shown image (PNG, 100x60" "That is the desktop"; }
 # 全屏帧的 `show_image` 图片在回合末尾（答复之后）；数答复之后、回执之前的
 # 半块行。
-picture_rows_tail() { printf '%s\n' "$1" | awk '/That is the desktop/ { on = 1; next } on && /[▄▀]/ { n++ } END { print n + 0 }'; }
+# 不能用 `/[▄▀]/`：mawk 在 byte-wise C locale（CI 容器）下把多字节字符类拆成
+# 单字节集合，连普通文本行也会误匹配、整屏数出 9 行。半块是两个独立字符，
+# 用 index 逐字面量判断在任何 locale 下都准。
+picture_rows_tail() { printf '%s\n' "$1" | awk '/That is the desktop/ { on = 1; next } on && (index($0, "▄") || index($0, "▀")) { n++ } END { print n + 0 }'; }
 # The pasted picture's non-blank rows under its bubble.
 paste_rows() { rows_span "$1" "[Image #1] and this one" "A gradient" 1; }
 

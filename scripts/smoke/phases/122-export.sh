@@ -65,6 +65,9 @@ submit "$exp_sess" "hello there"
 # The dummy streams in 45 ms chunks; on a loaded Mac the scripted reply (text
 # plus Read/Edit/Bash) can take more than 15 s to reach its hand-off.
 exp_settled="$(wait_settled 30 "$exp_sess" -F "$SETTLED_REPLY")"
+# 画面稳定不等于回合结束：45 ms 一片的流可能在答复中途暂停、短暂不再变化。
+# 等回执出现，导出内容才会包含最后一段，而不是 wait_settled 采样时正在流的那一段。
+wait_turn_idle 15 "$exp_sess" || fail "the reply never settled before /export"
 dump "the reply settled" "$exp_settled"
 expect_has "$exp_settled" -F "$SETTLED_REPLY" "the dummy reply never settled"
 

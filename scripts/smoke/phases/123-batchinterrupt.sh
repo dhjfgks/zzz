@@ -124,7 +124,10 @@ dump "the batch's first permission prompt" "$asking"
 # 全屏下同一屏有两份批次：权限提示正文里一份（无缩进两格），会话窗口里一份
 # （缩进四格的 live cell）。只数会话窗口那份（`^    ● Bash(...)` 起的卡片），
 # 它应有两行 `⎿ Waiting…`；提示正文本身另算一份，不按总数 2 断言。
-window_waiting="$(printf '%s\n' "$asking" | awk '/^    [├╰]?─? ?● Bash\(/ {cell=1; next} /^[^ ]/ {cell=0} cell && /⎿  Waiting…/ {n++} END {print n+0}')"
+# 不能写 `[├╰]?─?` 这类多字节字符类：mawk 在 byte-wise C locale（CI 容器）
+# 下会把它当单字节，整条正则失配、数出 0。会话窗口的 live cell 一律以四个
+# 空格缩进，按缩进和 `● Bash(` 认卡片即可；无缩进的提示正文由下一行重置。
+window_waiting="$(printf '%s\n' "$asking" | awk '/^    .*● Bash\(/ {cell=1; next} /^[^ ]/ {cell=0} cell && /⎿  Waiting…/ {n++} END {print n+0}')"
 if [ "$window_waiting" -lt 2 ]; then
 	fail "while the first call asks, the session window's batch cells do not both read ⎿ Waiting… (got $window_waiting)"
 fi

@@ -734,7 +734,10 @@ history_page() {
 	printf '%s\n' "$second" |
 		sed 's/▐//g' |
 		awk '
-			/^─{20,}$/ { exit }
+			# 规则线整行都是 `─`。不能写 `/^─{20,}$/`：mawk 在 byte-wise
+			# C locale 下数不清多字节字符的量词（CI 容器正是这个环境），
+			# 规则线认不出来，composer 和 footer 就会混进 `-S` 的“历史”。
+			{ t = $0; if (gsub(/─/, "", t) >= 20 && t == "") exit }
 			{
 				if (sub(/[[:space:]]*(↓|↑) (Jump to latest message|[0-9]+ new) · Ctrl\+(End|Home)[[:space:]]*$/, "")) hinted = 1
 				sub(/[[:space:]]+$/, "")
