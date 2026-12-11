@@ -62,56 +62,41 @@ printf '%s\n' "$frame"
 expect_has "$frame" -F "Choose the status spinner style" "/spinner is missing from the slash-command palette"
 
 confirm_palette
-echo "==== Phase 110: the picker open (gravity — the default — highlighted, every row live) ===="
+echo "==== Phase 110: the picker open (pulse — the default — highlighted, every row live) ===="
 printf '%s\n' "$frame"
 expect_page "$frame" "Select spinner" "The status line's animation — saved for this directory" \
-	"→ gravity" "comet" "wave" "sparkle" "dots" "(2/9)" \
-	"Gravity" "Working…" "esc to interrupt" "A ball hopping along the track" \
+	"→ pulse" "blocks" "bars" "line" "dots" "(7/9)" \
+	"Pulse" "Working…" "esc to interrupt" "One dot breathing dim to bright, like a running tool" \
 	"↑/↓ to navigate · Type to search · Enter to choose · Esc to cancel"
-expect_lacks "$frame" -E "(^| )(blocks|pulse|bars|line) " "the five-row window shows the styles past it"
+expect_lacks "$frame" -E "(^| )(comet|gravity|wave|sparkle) " "the five-row window shows the styles past it"
 
-# A fresh config home has no spinner.json, so the catalog's default (gravity)
+# A fresh config home has no spinner.json, so the catalog's default (pulse)
 # holds the seat — and the ✓.
-row_of gravity "$frame" | grep -qF "✓" ||
-	fail "the default style (gravity) does not wear the ✓ on a fresh config home"
-# Beside the list, the preview's caption shares the list's first row.
-row_of comet "$frame" | grep -qF "Gravity" || fail "the preview is not laid beside the list on 90 columns"
-# The comet's own row shows its frame: `(` wall, `●` head, `)` wall.
-[ "$(grep -c '(.*●.*)' <<<"$frame")" -ge 1 ] || fail "expected the comet on its own row"
+row_of pulse "$frame" | grep -qF "✓" ||
+	fail "the default style (pulse) does not wear the ✓ on a fresh config home"
+# Beside the list, the preview's caption (`Pulse`) sits on the list's first row.
+row_of dots "$frame" | grep -qF "Pulse" ||
+	fail "the preview is not laid beside the list on 90 columns"
 
-# The two braille tracks are LIVE — the ball has already moved on by the time
-# the pane is captured — so the checks are structural. `smoke_braille_cells`
-# decodes the bytes (BSD and toybox grep reject a byte-range class): eight
-# cells, with the gravity track's bare floor `⣀` under at least six of them,
-# since the 2×2-dot ball covers at most two.
-gravity_row="$(row_of gravity "$frame")"
-wave_row="$(row_of wave "$frame")"
-[ "$(braille "$gravity_row")" -eq 8 ] || fail "the gravity row is not an eight-cell braille track: '$gravity_row'"
-[ "$(grep -oF "⣀" <<<"$gravity_row" | wc -l | tr -d ' ')" -ge 6 ] ||
-	fail "the gravity track's floor is missing under the ball: '$gravity_row'"
-[ "$(braille "$wave_row")" -eq 8 ] || fail "the wave row is not an eight-cell braille track: '$wave_row'"
+# The status line preview wears the highlighted default: one breathing `●`,
+# never the comet's `( … ● … )` walls.
+pulse_preview="$(preview "$frame")"
+grep -q '(.*●.*)' <<<"$pulse_preview" && fail "the preview wears the comet rather than the default pulse dot"
+[ "$(braille "$pulse_preview")" -eq 0 ] || fail "the preview is not a single dot: '$pulse_preview'"
 
-# At the open the preview wears the highlighted default: the braille track,
-# not the comet's wall.
-gravity_preview="$(preview "$frame")"
-grep -q '(.*●.*) Working' <<<"$gravity_preview" && fail "the preview wears the comet rather than the default gravity track"
-[ "$(braille "${gravity_preview%% Working*}")" -eq 8 ] ||
-	fail "the preview does not open with the eight-cell braille track: '$gravity_preview'"
-
-# ↑ to comet: marker, description and preview all follow the selection.
+# ↑ to blocks: marker, description and preview all follow the selection.
 keys "$S110" Up
 sleep 0.4
 frame="$(at)"
-echo "==== Phase 110: ↑ previews comet ===="
+echo "==== Phase 110: ↑ previews blocks ===="
 printf '%s\n' "$frame"
-expect_has "$frame" -F "→ comet" "the marker did not follow the selection"
-expect_has "$frame" -F "A comet sweeping between two dim walls" "the description did not follow the selection"
-preview "$frame" | grep -q '(.*●.*) Working' || fail "the preview does not wear the comet after ↑"
+expect_has "$frame" -F "→ blocks" "the marker did not follow the selection"
+expect_has "$frame" -F "The mascot's block glyphs, turning in its gradient" "the description did not follow the selection"
+preview "$frame" | grep -q 'Working' || fail "the preview lost its status line after ↑"
 
 # Live with no turn running: the preview must have moved between two captures
-# 0.3 s apart. Measured on the comet, whose ten frames step every 80 ms — 0.3 s
-# is never a whole 800 ms cycle, so the same frame cannot appear twice (the
-# braille tracks are continuous curves and can mirror at their ping-pong).
+# 0.3 s apart. 每帧都随帧时钟重绘（色带/字形推进），所以两次相隔 0.3 s 的
+# 采样不可能逐字相同。
 first="$(preview "$frame")"
 sleep 0.3
 second="$(preview "$(at)")"
@@ -119,13 +104,13 @@ echo "==== Phase 110: the preview line 0.3 s apart ===="
 printf '%s\n%s\n' "$first" "$second"
 [ "$first" = "$second" ] && fail "the preview did not animate with no turn running"
 
-# Type-to-search reads descriptions too: `braille` narrows to dots. Enter then
-# switches.
-type_text "$S110" "braille"
+# Type-to-search reads descriptions too: `circling` narrows to dots (its
+# description is "The classic braille dots, circling"). Enter then switches.
+type_text "$S110" "circling"
 sleep 0.3
 frame="$(at)"
-expect_has "$frame" -F "→ dots" "'braille' did not narrow the list to the dots style"
-expect_lacks "$frame" -E "(^| )(comet|gravity|wave|line) " "'braille' left other styles listed"
+expect_has "$frame" -F "→ dots" "'circling' did not narrow the list to the dots style"
+expect_lacks "$frame" -E "(^| )(comet|gravity|wave|sparkle|line) " "'circling' left other styles listed"
 
 keys "$S110" Enter
 sleep 0.6
@@ -149,7 +134,9 @@ printf '%s\n' "$strip"
 expect_has "$strip" -E '⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏' "the status line did not open with a braille glyph"
 expect_lacks "$strip" '(.*●.*)' "the status line still opens with the comet"
 
-wait_for 15 "$S110" -S -60 -- -F "$SETTLED_REPLY"
+# 回合结束用状态行形状（`turn_is_idle`）判定，而不是等 SETTLED_REPLY 出现在
+# 可见屏——长回复锚在首行，handoff 句可能在窗口下方。
+wait_turn_idle 20 "$S110" || fail "the turn after the spinner switch never finished"
 submit "$S110" "/quit"
 sleep 0.6
 tmux kill-session -t "$S110" 2>/dev/null

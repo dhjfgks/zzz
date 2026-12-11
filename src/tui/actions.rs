@@ -82,9 +82,7 @@ impl Session<'_> {
                 self.on_paste(&pasted);
                 Ok(Flow::Continue)
             }
-            // 鼠标属于面向屏幕所有权的模式（`docs/ui/full-screen.md`）：内联
-            // viewport 从不捕获它，因此这些事件只有在某个帧拥有屏幕时
-            // 才会到达。
+            // 鼠标事件属于拥有屏幕的界面：全屏帧会捕获并命中测试它们。
             Event::Mouse(mouse) => {
                 self.on_mouse(mouse)?;
                 Ok(Flow::Continue)
@@ -114,10 +112,9 @@ impl Session<'_> {
             Action::Quit => {
                 // 如果某个 overlay（Ctrl+O transcript 或 /resume picker）还开着，
                 // 在循环退出前先回到主屏幕，这样 restore() 会落在
-                // 聊天界面上。overlay 显示期间可能有回合已经结束——它的
-                // scrollback 提交已排队（invariant 4）——所以像普通 Ctrl+O
-                // 返回那样刷新它们并重绘内联视图；否则
-                // restore() 会落在过期的实时状态条
+                // 聊天界面上。overlay 显示期间可能有回合已经结束——
+                // 它们都已记进历史——所以像普通 Ctrl+O 返回那样
+                // 重绘对话；否则 restore() 会落在过期的实时状态条
                 // （"Working… (… tokens)"）上，而不是已提交的
                 // "Done for Ns" 摘要。
                 if self.conversation.app.nav.view != View::Conversation {
@@ -379,14 +376,13 @@ impl Session<'_> {
             Action::Notice(text) => {
                 // 一次性系统通知（空 `!` shell 的提示）。辅助方法
                 // 会先完成任何进行中的回复片段（与工具调用相同的
-                // 排序技巧），这样通知在 scrollback 和历史中
-                // 都排在其后。
+                // 排序技巧），这样通知在历史中排在其后。
                 self.commit_system_notice(&text);
             }
             Action::Toast(text) => {
                 // slash command 的临时信息 toast——一种软拒绝
                 // （回合中途运行 /resume、/compact），会在框体上方自行清除，
-                // 而不会落入 scrollback。见 docs/ui/toast.md。
+                // 而不进入历史。见 docs/ui/toast.md。
                 self.toast(text, ToastKind::Info);
             }
             Action::Copy(text) => self.copy_to_clipboard(&text),
@@ -410,7 +406,7 @@ impl Session<'_> {
     /// `/copy`：在边界处执行剪贴板 I/O（`run_selected_command`
     /// 保持纯净）。纯核心已经决定*复制什么*——而且，在
     /// 没有可复制内容时，用自己的信息 toast 回答，而不是走到
-    /// 这里。结果以临时 toast 呈现，而不是 scrollback 项目。
+    /// 这里。结果以临时 toast 呈现，而不是历史项目。
     /// 见 `docs/ui/copy.md` / `docs/ui/toast.md`。
     fn copy_to_clipboard(&mut self, text: &str) {
         match clipboard::copy_to_clipboard(text) {
@@ -424,9 +420,7 @@ impl Session<'_> {
         }
     }
 
-    /// 移动面向屏幕所有权的模式中的会话窗口。内联 viewport 中
-    /// 无事可做（它的历史就是终端 scrollback），在首帧测量
-    /// 已绘制尾部之前也无事可做。
+    /// 移动会话窗口。首帧测量出已绘制尾部之前无事可做。
     fn scroll_full(&mut self, scroll: Scroll) {
         if !self.screen.accepts_pointer() || self.view.full_len == 0 {
             return;
@@ -502,26 +496,22 @@ impl Session<'_> {
         // 打开的 read/search 组会以其持有的内容关闭——包括
         // 刚落定的 thinking——位于中断残留之上
         // （docs/ui/tool-groups.md）。
-        let committing = self.commits_allowed();
-        self.close_tool_group(committing, self.screen.screen().width);
+        self.close_tool_group();
         self.conversation.abandon_inflight();
         // 中断会连带关闭实时前台 agent 组，而
         // 其中一个成员可能正是屏幕上的对话——`Error` 分支的规则
         // （`docs/agents/agent-view-streaming.md`）。没有打开 agent 视图时为 no-op，
         // 这是常见情况：在 agent 视图内按 Esc 会改为离开该视图。
-        let width = self.screen.screen().width;
-        let owed = self.begin_turn_agent_settle(width);
+        self.begin_turn_agent_settle();
         // 中断只会在会话视图中出现（overlay 中的 Esc 会改为返回），
         // 所以这里不会触及备用屏幕。
         let interrupted = self.conversation.app.interrupt_turn(elapsed);
-        self.finish_turn_agent_settle(owed, width);
         match interrupted {
             Some(zeroth::app::InterruptedTurn::Undone) => {
                 // 没有流式输出，也没有排队内容：提交被
                 // 撤销——interrupt_turn 把消息放回 composer，
-                // 并从历史中删除它。重绘不含它的 scrollback（从
-                // 截断后的历史执行 purge 重建，类似 /clear——它
-                // 会重置 `render` 自身）。没有通知，也没有队列刷新——
+                // 并从历史中删除它。下一帧从截断后的历史重画
+                // 整个对话。没有通知，也没有队列刷新——
                 // 空队列是撤销的前提——但回合期间暂存的 background
                 // 完成项仍会落定
                 // （docs/tools/background.md）。
@@ -552,8 +542,8 @@ impl Session<'_> {
                         self.conversation.agent_clocks.remove(&entry.id);
                     }
                 }
-                self.commit_turn_failure(partial, &tools, agents, notice);
-                self.view.render.reset();
+                // 中断保留的正文、工具与通知已经由 App 记录，整帧绘制直接读取它们。
+                let _ = (partial, tools, notice);
                 // 回执在通知下方关闭回合：没有回合读取的 background
                 // 完成项会先在其上方落定——`StreamDone` 顺序——
                 // 随后下面的 `dispatch_after_turn` 自身的落定
@@ -572,7 +562,7 @@ impl Session<'_> {
                     self.dispatch_after_turn();
                 }
             }
-            None => self.view.render.reset(),
+            None => {}
         }
         Ok(())
     }
@@ -589,7 +579,6 @@ impl Session<'_> {
         // 已丢弃的 receiver 上，因此无法重新填充已清空的状态。见
         // docs/input/interrupt.md。
         self.conversation.abandon_inflight();
-        self.view.render.reset();
         // ……以及被清除的对话为请求保留编码的图像
         // （`docs/architecture/memory.md`）：现在没有任何东西会重发它们。
         zeroth::images::clear_attachments();
@@ -655,9 +644,8 @@ impl Session<'_> {
                 .recorder
                 .record_checkpoint(checkpoint::Checkpoint { after: 0, commit });
         }
-        // 首先清除 scrollback 并清屏，而不只是空白化
-        // 可见屏幕——旧对话也必须从 scrollback 中消失，
-        // 这样向上滚动时什么也看不到。
+        // 旧对话必须从屏幕上彻底消失，而不只是被新内容覆盖：
+        // 作废帧缓存，下一帧从空白历史重画。
         self.repaint_conversation()
     }
 
@@ -734,12 +722,6 @@ impl Session<'_> {
         self.conversation
             .app
             .set_path_display(zeroth::app::PathDisplay::new(resolved.clone(), home));
-        self.view
-            .render
-            .set_paths(Some(self.conversation.app.path_display().clone()));
-        self.view
-            .agent_render
-            .set_paths(Some(self.conversation.app.path_display().clone()));
         self.view.full_tail = None;
         self.view.full_tail_dirty = true;
         // prompt cache 按进程而非按目录为键，所以
@@ -778,37 +760,14 @@ impl Session<'_> {
         }
     }
 
-    /// 终端 resize。任何尺寸变化都从历史重绘（
-    /// 每次 resize 都从源头重绘）：宽度变化会让折行过期，
-    /// 而高度变化会让屏幕内容离开被跟踪的
-    /// viewport 行——在过期的行上重绘会留下幻影输入框。
-    /// 先清除 scrollback 并清屏，
-    /// 从历史重建整个对话——否则原地覆盖会把模拟器自身
-    /// 重排后的旧内容副本留在
-    /// 屏幕上，重复 TUI 文本。只有内联视图会重排；overlay
-    /// 只按新尺寸重绘（重排会写入备用屏幕）。
+    /// 相同尺寸的重报不作废屏幕；真实变化按新的几何重画当前页面。
     fn on_resize(&mut self, width: u16, height: u16) -> std::io::Result<()> {
-        let size_changed = self.screen.resized(width, height);
-        // 只有宽度改变才需要重排。换行只由宽度决定，所以高度变化（切到一个
-        // 行数不同的标签页、拖动窗口底边、tab 栏出现又消失都会发生）不需要
-        // 清屏重排：把 scrollback 里已提交的行留在原处，就地重绘 live region
-        // 即可。内联模式下清屏重排是 `3J` + 整段重印，读的人会丢位置——这
-        // 正是"切回终端时屏幕一跳"的来源。
-        let reflow_needed = self.screen.width_changed() || self.screen.is_full();
-        if size_changed && reflow_needed && self.conversation.app.nav.view == View::Conversation {
+        if self.screen.resized(width, height) {
             self.view.full_tab_press = None;
-            // 打开的权限提示下方发生 resize 时，会随这次
-            // purge 重新安置；重排自身会记录它（`term.take_modal_scrolled`），
-            // 因此提示关闭时也会 purge 重建，而不是让框体搁浅
-            // （docs/state/permissions.md）。
-            self.repaint_active_view()?;
-        } else if size_changed && reflow_needed {
-            // 在 overlay 下内联视图无法重排（那会写入
-            // 备用屏幕）——记住在返回时执行 purge 重建，而不是
-            // 通常的原地覆盖。overlay 下方打开的提示会由
-            // 返回时的重排重新安置，届时会记录它
-            // （`term.take_modal_scrolled`）。
-            self.overlay_resized = true;
+            self.view.full_tail_dirty = true;
+            if self.conversation.app.nav.view == View::Conversation {
+                self.repaint_active_view()?;
+            }
         }
         self.burst.reset();
         self.frame.schedule_frame();
@@ -873,7 +832,7 @@ impl Session<'_> {
     }
 
     /// Esc-Esc backtrack 已确认：历史已经截断到选中的
-    /// 消息，composer 也已预填。在返回内联视图之前，把代码重置到
+    /// 消息，composer 也已预填。在返回对话之前，把代码重置到
     /// 该时间点的 checkpoint（`docs/state/checkpoint.md`）。
     ///
     /// 恢复目标是新历史长度处或之前的最新 checkpoint；当前树会先
@@ -893,18 +852,13 @@ impl Session<'_> {
         // 切割处的快照；共享 registry 随后跟进
         // （docs/tools/task-tools.md）。
         self.conversation.sync_task_registry();
-        // 消费 overlay-resized 标志（overlay 下的 resize 不得
-        // 泄漏到下一次返回）；反正下面我们会无条件 purge。
-        self.overlay_resized = false;
         self.screen.exit_overlay()?;
         // （transcript cache 无需显式清除：截断增加了
         // history generation，因此循环底部的 warm 会重建
         // 保留的前缀。）
-        // Backtrack 会截断历史，所以已经显示在屏幕上或排队
-        // 进入 scrollback 的行可能属于被丢弃的交互。像 /resume 和 resize 一样
-        // purge 重建（重排会丢弃队列）：截断后的
-        // 对话会干净地替换屏幕和 scrollback
-        // （invariant 3）。
+        // Backtrack 会截断历史，所以屏幕上或帧缓存里的行可能
+        // 属于被丢弃的交互。像 /resume 和 resize 一样作废缓存：
+        // 截断后的对话会干净地替换整屏（invariant 3）。
         self.repaint_conversation()?;
         Ok(())
     }

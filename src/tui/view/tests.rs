@@ -1,13 +1,12 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use zeroth::app::App;
-use zeroth::ui;
-
 use super::{
     ConversationView, FULL_TAIL_MAX_LINES, Session, frame_history, live_region_height,
     trim_full_tail_to_cap,
 };
+use zeroth::app::App;
+use zeroth::ui;
 
 #[test]
 fn a_purge_rebuild_drops_the_surface_caches() {
@@ -59,7 +58,6 @@ fn an_expanded_cell_never_pushes_its_own_header_off_the_top() {
 /// 一个全屏 app，带一个已打开的 thinking 阶段。
 fn thinking_app() -> App {
     let mut app = App::new();
-    app.set_fullscreen(true);
     app.begin_stream();
     app.begin_reasoning();
     app.push_thinking(
@@ -99,7 +97,6 @@ fn a_fresh_view_rebuilds_the_same_frame_rows_from_the_app_and_a_width() {
     // 而 cache 命中也是同样的行。
     use zeroth::app::{HistoryItem, Message, Role};
     let mut app = App::new();
-    app.set_fullscreen(true);
     for (role, text) in [
         (Role::User, "what does the parser do here?"),
         (
@@ -194,7 +191,6 @@ fn capped_session(kept: usize) -> App {
     use zeroth::app::{HistoryItem, Message, Role};
 
     let mut app = App::new();
-    app.set_fullscreen(true);
     let body = (0..FULL_TAIL_MAX_LINES + kept)
         .map(|i| format!("row {i}"))
         .collect::<Vec<_>>()
@@ -287,7 +283,6 @@ fn a_held_read_group_is_not_drawn_as_settled_history() {
     //（`docs/ui/full-screen.md` *A held group is one cell*）。
     use zeroth::app::ToolPlacement;
     let mut app = App::new();
-    app.set_fullscreen(true);
     app.begin_stream();
     app.start_tool(
         "Read",
@@ -463,7 +458,7 @@ fn the_auto_anchor_is_recomputed_from_the_replys_content_position() {
     // 锚点跟着内容走（`docs/ui/redesign.md` §1.8）：同一回合里尾部变长，
     // 视口仍停在本回合回复的首行，而不是记住的旧行号。
     let mut view = super::ConversationView::default();
-    view.full_prompts.push(crate::ui::UserPrompt {
+    view.full_prompts.push(ui::UserPrompt {
         start: 10,
         end: 14,
         text: std::sync::Arc::from("go"),
@@ -484,7 +479,7 @@ fn the_auto_anchor_lands_on_the_answer_not_on_the_prompts_first_tool() {
     // 最终答复只在屏幕最底下露出一截。读者要读的是答复，所以自动锚定落在
     // 本帧答复的首行——工具段已经在它上面收成一行。
     let mut view = super::ConversationView::default();
-    view.full_prompts.push(crate::ui::UserPrompt {
+    view.full_prompts.push(ui::UserPrompt {
         start: 10,
         end: 11,
         text: std::sync::Arc::from("go"),
@@ -506,7 +501,7 @@ fn the_anchor_releases_when_the_turn_moves_on_to_tools() {
     // 长答复把它锚在答复首行是设计；答复之后又开始调工具时，过程要占屏，
     // 视图回到跟随尾部。
     let mut view = super::ConversationView::default();
-    view.full_prompts.push(crate::ui::UserPrompt {
+    view.full_prompts.push(ui::UserPrompt {
         start: 10,
         end: 11,
         text: std::sync::Arc::from("go"),

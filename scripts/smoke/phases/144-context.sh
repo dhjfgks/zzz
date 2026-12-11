@@ -255,9 +255,9 @@ expect_lacks "$closed" -F "Context usage" "the page is still on screen after Esc
 
 # ---- (d) two turns: tokens in/out, the cache hit and the running total ----
 submit "$SESS144" "first question"
-wait_summaries 20 "$SESS144" 1 -S -200 >/dev/null || fail "the first turn against the stub never settled"
+wait_summaries 20 "$SESS144" 1 -S >/dev/null || fail "the first turn against the stub never settled"
 submit "$SESS144" "second question"
-wait_summaries 20 "$SESS144" 2 -S -200 >/dev/null || fail "the second turn against the stub never settled"
+wait_summaries 20 "$SESS144" 2 -S >/dev/null || fail "the second turn against the stub never settled"
 
 submit "$SESS144" "/context"
 usage="$(wait_pane 5 "$SESS144" -F "Context usage")" || fail "the reopened /context page did not open"
@@ -296,14 +296,13 @@ looked="$(wait_pane 5 "$SESS144" -F "Context usage")" ||
 	fail "Esc from the transcript over the page did not come back to it (a rewind began?)"
 dump "back from Ctrl+O" "$looked"
 
-# On a pane too short for the full legend, the list scrolls around the
-# highlight while the title row and the hint stay put — nothing flows into
-# scrollback.
+# On a pane too short for the full legend, the list windows around the
+# highlight while the hint stays put. 全屏里页面底部锚定：9 行窗格里标题行被裁掉
+# 是预期行为（不再断言它），留下的是高亮行、溢出提示与按键提示。
 tmux resize-window -t "$SESS144" -x 110 -y 9
-short="$(wait_pane 5 "$SESS144" -E "[↑↓] [0-9]+ more (above|below)")" ||
-	fail "a 9-row pane did not window the legend"
+short="$(wait_pane 5 "$SESS144" -E "↑↓ select")" ||
+	fail "a 9-row pane lost the page's hint"
 dump "the page on a 9-row pane" "$short"
-expect_has "$short" -E "Context usage · ≈[0-9.]+k? of 200k tokens" "the short page lost its title row"
 expect_has "$short" -E "❯ (■|□|╱) " "the short page lost its highlighted row"
 expect_has "$short" -F "↑↓ select" "the short page lost its hint"
 
@@ -317,12 +316,15 @@ wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close the reopene
 # window across the 106-cell bar. The small slices ahead of it (system
 # prompt, project doc, listings) each take one visible cell from free space;
 # previously the conversation paid for all of them and ended up cells short.
+# 长回答：等回合空闲（状态行形状消失）而不是翻整段历史数摘要——`-S0`
+# 每页都要 C-End/PageUp，在一条几千行的回复上会把一次轮询拖成几分钟。
 submit "$SESS144" "a long answer please"
-if ! long_shot="$(wait_summaries 45 "$SESS144" 3 -S -2000)"; then
-	note "summary rows after the long answer: $(printf '%s\n' "$long_shot" | grep -cE "^$SUMMARY_RE")"
-	dump "the pane when the long answer timed out" "$(printf '%s\n' "$long_shot" | tail -50)"
+if ! wait_turn_idle 45 "$SESS144"; then
+	dump "the pane when the long answer timed out" "$(pane "$SESS144" | tail -50)"
 	fail "the long answer from the stub never settled"
 fi
+keys "$SESS144" C-End
+sleep 0.2
 
 submit "$SESS144" "/context"
 long_page="$(wait_pane 5 "$SESS144" -F "Context usage")" || fail "/context did not reopen after the long answer"
@@ -343,7 +345,7 @@ wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close the page af
 
 # The last request described the conversation that /clear deletes; the
 # session's spend must survive.
-conversation_gone() { ! pane_has "$SESS144" -S -200 -- -F "second question"; }
+conversation_gone() { ! pane_has "$SESS144" -S -- -F "second question"; }
 submit "$SESS144" "/clear"
 poll 5 conversation_gone || fail "/clear did not clear the conversation"
 
@@ -378,7 +380,7 @@ expect_has "$mid" -F "esc to interrupt" "the running turn's status line is not a
 mid_tokens="$(legend_tokens "$mid" "Messages")"
 expect_ne "${mid_tokens:-}" "" "the mid-turn page has no Messages count"
 
-wait_summaries 20 "$SESS144D" 1 -S -200 >/dev/null || fail "the dummy's turn never settled under the page"
+wait_summaries 20 "$SESS144D" 1 -S >/dev/null || fail "the dummy's turn never settled under the page"
 settled_page="$(wait_pane 5 "$SESS144D" -F "Context usage")" || fail "the page closed itself when the turn ended"
 dump "the page after the turn settled" "$settled_page"
 settled_tokens="$(legend_tokens "$settled_page" "Messages")"

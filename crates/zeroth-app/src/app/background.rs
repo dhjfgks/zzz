@@ -435,16 +435,10 @@ impl App {
             return Some(Action::None);
         }
         match key.code {
-            // 第二次 ↓ 会越过后台指示器，落到 agent 花名册的选择上（若有——
-            // `docs/agents/agent-tool.md`）：有上次选中的 agent 就落它那行，
-            // 否则落 `● main`；没有花名册则保持高亮（反正只有一个指示器）。
-            KeyCode::Down => {
-                if self.agent_selectable() {
-                    self.background_focus = false;
-                    self.agent_selection = Some(self.agent_selection_start());
-                }
-                Some(Action::None)
-            }
+            // 第二次 ↓ 仍停在这个指示上：全屏界面里它只在没有可切换会话时出现，
+            // 条上只有一个无处可去的 `● main`，让它抢走按键不如留在管理器入口
+            // （`docs/tools/background.md`）。
+            KeyCode::Down => Some(Action::None),
             KeyCode::Esc | KeyCode::Up => {
                 self.background_focus = false;
                 Some(Action::None)

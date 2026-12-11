@@ -10,7 +10,7 @@
 `supports_keyboard_enhancement()` 探测——它会在从不回应的终端上阻塞长达 2 秒
 （`src/term.rs`）。
 
-`InlineViewport` 记录是否真的推送过这个标志，让 `restore` 和 panic hook 只在确实
+`Screen` 记录是否真的推送过这个标志，让 `restore` 和 panic hook 只在确实
 推过时才弹栈。逃生开关 `ZEROTH_DISABLE_KEYBOARD_ENHANCEMENT`（真值）在 kitty 协议
 行为异常的终端上保持增强关闭。
 

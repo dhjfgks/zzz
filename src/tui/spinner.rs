@@ -18,10 +18,10 @@ impl Session<'_> {
     /// `config::save_look`: this directory's entry, and the last one made
     /// anywhere.
     ///
-    /// There is deliberately **no purge rebuild** here, unlike a `/mascot`
+    /// There is deliberately **no frame rebuild** here, unlike a `/mascot`
     /// switch. The status line lives only in the live region — its per-frame
-    /// spinner and shimmer colours are never committed to scrollback
-    /// (`docs/ui/status-indicator.md`) — so no committed row needs repainting.
+    /// spinner and shimmer colours never enter history
+    /// (`docs/ui/status-indicator.md`) — so no historical row needs repainting.
     /// The very next frame already wears the new style, whether a turn is
     /// running or not, and `after_key` schedules that frame.
     pub(crate) fn select_spinner(&mut self, spinner: Spinner) {

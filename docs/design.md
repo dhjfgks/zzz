@@ -6,9 +6,9 @@
 
 ## 一句话
 
-一个 Rust 二进制（edition 2024），自写的 viewport over crossterm，tokio `select!` 循环，
-agentic tool loop 跑在多种 wire 上；交互或 `-p` 无屏运行。程序只有**全屏一种界面**
-（AGENTS.md §0.2）：`-p` 是无屏，不是第二种界面。wire 注册表见
+一个 Rust 二进制（edition 2024），在 crossterm 上自写整帧绘制与差分、tokio
+`select!` 循环，agentic tool loop 跑在多种 wire 上；交互或 `-p` 无屏运行。程序
+只有**全屏一种界面**（AGENTS.md §0.2）：`-p` 是无屏，不是第二种界面。wire 注册表见
 `crates/zeroth-providers/src/wires.rs`，wire 各自的页见 `docs/providers/`。
 
 ## 分层是硬约束
@@ -28,6 +28,9 @@ agentic tool loop 跑在多种 wire 上；交互或 `-p` 无屏运行。程序�
   （`docs/ops/performance.md`）。
 - **一条提醒，不是一个消息**：项目文档、skills、代理类型合成一个 `<system-reminder>`
   （`docs/state/project-doc.md`）。
+- **协议按模型选择，私有状态按路由回放**：模型行可覆盖供应商的默认 wire；
+  Responses 的阶段标记跟随原条目，默认思考也请求加密状态，不把未知能力猜成
+  已知档位。状态仅在同路由的回合内使用（`docs/providers/opencode.md`）。
 - **README 是门面，不是手册**：机制写进 `docs/`，变化写进 `CHANGELOG.md`。
 - **agent 的名字是一个常量** `zeroth::APP_NAME`；品牌标记是一张纯表
   （`docs/brand-icons.md`）。

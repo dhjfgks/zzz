@@ -786,12 +786,7 @@ pub const AGENT_BODY_INDENT: &str = "       ";
 
 pub const AGENT_NESTED_INDENT: &str = "     ";
 
-/// The footer roster (the persistent agent list under the footer): the
-/// selection marker, the main row's bullet, and an agent row's circle.
-pub const AGENT_LIST_MARKER: &str = "❯ ";
-
-pub const AGENT_LIST_INDENT: &str = "  ";
-
+/// The session bar's bullets: the main row and an agent row.
 pub const AGENT_MAIN_BULLET: &str = "● ";
 
 pub const AGENT_ROW_BULLET: &str = "◯ ";

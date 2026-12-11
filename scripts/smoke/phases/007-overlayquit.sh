@@ -30,10 +30,15 @@ dump "turn finished inside the Ctrl+O overlay" "$at_overlay_end"
 
 # Ctrl+C from inside the overlay: the app exits, the shell prompt returns.
 keys "$view_sess" C-c
-composer_gone() { lacks "$(pane "$view_sess" -S -40)" -E '^❯[[:space:]]*$'; }
+composer_gone() { lacks "$(pane "$view_sess" -S)" -E '^❯[[:space:]]*$'; }
 poll 5 composer_gone
 
-restored="$(pane "$view_sess" -S -40)"
+# 全屏契约：整个会话都在 alternate screen 上，退出时才切回普通屏，所以这里
+# 不再有“恢复 inline 屏上的回执行”可读——终端回到 shell，应用在普通屏上留下
+# 退出提示（resume 指引）。断言退出确实离开了 alternate screen，且退出提示
+# 出现在普通屏，而不是旧 inline 的“恢复已提交摘要”。
+alt_after="$(tmux display-message -p -t "$view_sess" '#{alternate_on}')"
+restored="$(pane "$view_sess" -S)"
 dump "restored terminal after quitting from the overlay" "$restored"
 tmux kill-session -t "$view_sess" 2>/dev/null
 
@@ -41,10 +46,8 @@ tmux kill-session -t "$view_sess" 2>/dev/null
 if ! has "$at_overlay_end" -E "$SUMMARY_RE"; then
 	fail "the turn never finished inside the Ctrl+O overlay (Phase 7 precondition not met — retune the timing)"
 else
-	# On the restored screen the committed summary must be there, and the live
-	# strip must not. The strip is identified by its 'esc to interrupt' hint:
-	# 'tokens' alone can appear in a legitimate committed 'Thought for … tokens'
-	# cell, so it cannot stand in for the strip.
-	expect_has "$restored" -E "$SUMMARY_RE" "after quitting (Ctrl+C) from the overlay, the committed 'Worked for Ns' summary was not restored to the screen — the quit path left the stale live status strip behind"
-	expect_lacks "$restored" -F "esc to interrupt" "after quitting (Ctrl+C) from the overlay, the stale live status line ('… esc to interrupt') was still on screen instead of the settled conversation"
+	# On the normal screen the app's exit hint is what remains; the alternate
+	# screen (and the stale live status strip on it) is gone with the switch.
+	expect_eq "$alt_after" "0" "quitting (Ctrl+C) from the overlay left the terminal on the alternate screen"
+	expect_has "$restored" -F "Resume this session with" "after quitting (Ctrl+C) from the overlay, the exit hint was not left on the normal screen"
 fi

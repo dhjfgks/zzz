@@ -1,14 +1,9 @@
-//! End-to-end check of the retained wire prefix (see `docs/providers/prompt-caching.md`,
-//! the section on keeping the conversation prefix stable).
+//! 端到端验证线上前缀与私有回放状态（见 `docs/providers/prompt-caching.md`）。
 //!
-//! Each case runs a real [`LlmBackend`] against a loopback stand-in, feeds the
-//! resulting events into [`App`] the same way the boundary does, then inspects
-//! the request the following turn actually put on the wire. The provider has to
-//! recognise its own tool-call id and the exact text of the round — not the
-//! `call_0` placeholder nor the trimmed segment reconstructed from display
-//! history. The two wires differ at one point: Chat Completions strips leading
-//! whitespace from a reply before anyone sees it, while Responses passes the
-//! text through untouched.
+//! 真正的 [`LlmBackend`] 请求本地假服务器，事件像终端边界一样写入 [`App`]，
+//! 再检查下一轮实际发出的内容。工具编号与正文必须保留提供方的原值，不能被展示
+//! 历史重建的占位编号或裁过的文字替换。Chat Completions 会去掉开头空白，
+//! Responses 原样保留；有阶段标记的条目还要保留位置与加密状态。
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -395,6 +390,52 @@ fn responses_resends_the_prefix_the_provider_emitted() {
     );
     assert_eq!(replay[4]["content"][0]["text"], "done");
     assert_eq!(replay[5]["content"][0]["text"], "and now?");
+}
+
+#[test]
+fn responses_tool_chain_replays_phases_and_encrypted_state_without_duplicate_calls() {
+    let phased = sse(&[
+        r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"rs","type":"reasoning","summary":[],"encrypted_content":"opaque-fixture"}}"#,
+        r#"{"type":"response.output_text.delta","delta":"Looking."}"#,
+        r#"{"type":"response.output_item.done","output_index":1,"item":{"id":"m","type":"message","phase":"commentary","content":[{"type":"output_text","text":"Looking."}]}}"#,
+        r#"{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"call_phase","name":"read","arguments":"{\"path\":\"/nonexistent/zeroth-wire-history\"}"}}"#,
+        r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+    ]);
+    let (base, log) = mock_provider(vec![phased, responses_tool_round(), responses_text_round()]);
+    let mut cfg = ModelConfig::fallback();
+    cfg.api_base = base;
+    cfg.api_key = Some("stand-in".into());
+    cfg.wire_api = WireApi::Responses;
+    cfg.thinks = true;
+    let backend = LlmBackend::configure(cfg, Some("be terse".into()), true).with_max_retries(0);
+    let events = run_turn(&backend, "inspect", Vec::new());
+    assert!(
+        matches!(events.last(), Some(StreamEvent::StreamDone)),
+        "{events:?}"
+    );
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 3);
+    for request in log.iter() {
+        assert_eq!(
+            request["include"],
+            serde_json::json!(["reasoning.encrypted_content"])
+        );
+        assert!(request.get("reasoning").is_none(), "no effort was selected");
+    }
+    let input = log[1]["input"].as_array().unwrap();
+    assert_eq!(input[1]["encrypted_content"], "opaque-fixture");
+    assert_eq!(input[2]["phase"], "commentary");
+    assert_eq!(input[2]["content"][0]["text"], "Looking.");
+    assert_eq!(input[3]["call_id"], "call_phase");
+    assert_eq!(input[4]["type"], "function_call_output");
+    assert_eq!(
+        input
+            .iter()
+            .filter(|item| item["type"] == "function_call")
+            .count(),
+        1
+    );
+    assert_eq!(&log[2]["input"].as_array().unwrap()[..input.len()], input);
 }
 
 /// Pick the continuation note a turn carried, identified by its label.

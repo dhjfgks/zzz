@@ -446,8 +446,7 @@ fn manager_list_signs_rows_like_any_menu() {
     );
 }
 
-/// 一次正在流式输出 `bash` 调用的回合——用户在矮终端上报告丢失的条带内容
-///（`docs/ui/strip-flow.md`）。
+/// 一次正在流式输出 `bash` 调用的回合（用于验证装得下时不产生 flow）。
 fn streaming_bash_turn() -> App {
     let mut app = App::new();
     app.begin_stream();
@@ -461,74 +460,9 @@ fn streaming_bash_turn() -> App {
 }
 
 #[test]
-fn squeezed_strip_flows_unpainted_rows() {
-    // 报告的 bug：终端缩小时，`preview_lines` 从**末尾**裁掉运行中的
-    // 单元——先是 `+N lines` 页脚与 ctrl+b 提示，然后输出行，最后页头
-    //——统统裁进不存在的缓冲。现在它们流进真正的 scrollback，于是单元能
-    // **滚动**：顶部冻结在区域上方，最新的行留在屏幕上。
-    let app = streaming_bash_turn();
-    let (width, height) = (60u16, 11u16);
-    let want = crate::ui::preview_rows(&app, width);
-    let painted = crate::ui::fitted_preview_rows(&app, width, height);
-    assert!(
-        painted < want,
-        "the fixture must squeeze the preview ({painted} of {want} rows)"
-    );
-    let flow = view_flow(&app, width, height, UNCAPPED).expect("the strip overflows");
-    let flowed: Vec<String> = flow.lines.iter().map(plain).collect();
-    assert_eq!(
-        flowed.len(),
-        usize::from(want - painted),
-        "exactly the rows the paint cannot show: {flowed:?}"
-    );
-    assert!(
-        flowed[0].contains("Bash(ping google.com -c 100 -4)"),
-        "the cell's header is what freezes above the region: {flowed:?}"
-    );
-}
-
-#[test]
-fn strip_flow_freezes_during_streaming() {
-    // 条带按回合的 32ms 动画节拍跳动——输出尾巴、耗时、呼吸圆点。给它的行
-    // 签名会每秒 purge 重建屏幕三十次，所以改为给条带**属于什么**签名，
-    // 流走的行因此冻结（↓ 管理器的规则，`docs/ui/view-flow.md`）。
-    let mut app = streaming_bash_turn();
-    let (width, height) = (60u16, 11u16);
-    let before = view_flow_signature(&app, width, height, UNCAPPED).expect("overflows");
-    app.push_tool_output("64 bytes from 1e100.net: icmp_seq=21\n");
-    app.set_status_times(std::time::Duration::from_secs(65), None);
-    let after = view_flow_signature(&app, width, height, UNCAPPED).expect("still overflows");
-    assert_eq!(before, after, "a streamed line must not churn a rebuild");
-}
-
-#[test]
-fn new_call_and_resize_re_sign_strip_flow() {
-    let (width, height) = (60u16, 11u16);
-    let app = streaming_bash_turn();
-    let first = view_flow_signature(&app, width, height, UNCAPPED).expect("overflows");
-
-    let mut next = streaming_bash_turn();
-    next.end_tool("done", true);
-    next.start_tool("Bash", "ping example.com -c 100 -4", None);
-    for i in 1..=20 {
-        next.push_tool_output(&format!("64 bytes from example: icmp_seq={i}\n"));
-    }
-    assert_ne!(
-        Some(first),
-        view_flow_signature(&next, width, height, UNCAPPED),
-        "a different call is a different flow"
-    );
-    assert_ne!(
-        Some(first),
-        view_flow_signature(&app, width, height - 2, UNCAPPED),
-        "a resize re-signs: two more rows flow"
-    );
-}
-
-#[test]
 fn fitting_strip_flows_nothing() {
     // 最常见的情况不受影响：装得下整个单元的终端整块绘制，区域上方什么也
-    // 不提交。
+    // 不提交。唯一界面里实时单元格长在对话尾部，条带本身不再溢出。
     let app = streaming_bash_turn();
     assert!(
         view_flow(&app, 60, 40, UNCAPPED).is_none(),
@@ -536,25 +470,6 @@ fn fitting_strip_flows_nothing() {
     );
     // ……完全没有条带的空闲会话也一样。
     assert!(view_flow(&App::new(), 60, 6, UNCAPPED).is_none());
-}
-
-#[test]
-fn starved_strip_also_flows_status_line() {
-    // 越过预览之后，`live_layout` 会饿死条带本身——这么矮的终端连状态行
-    // 也一并丢掉。它冻结在区域上方而不是消失（“状态指示器在活动窗口里
-    // 看不见时就冻结它”）。
-    let app = streaming_bash_turn();
-    let (width, height) = (60u16, 4u16);
-    let flow = view_flow(&app, width, height, UNCAPPED).expect("the strip overflows");
-    let flowed: Vec<String> = flow.lines.iter().map(plain).collect();
-    assert!(
-        flowed.iter().any(|r| r.contains("esc to interrupt")),
-        "the status line rides the flow: {flowed:?}"
-    );
-    assert!(
-        flowed[0].contains("Bash(ping google.com -c 100 -4)"),
-        "the flow still opens at the strip's own top: {flowed:?}"
-    );
 }
 
 #[test]
@@ -572,57 +487,5 @@ fn reply_frontier_never_flows() {
     assert!(
         view_flow(&app, 60, 10, UNCAPPED).is_none(),
         "the frontier is already committed row by row — nothing to freeze"
-    );
-}
-
-/// 一次正在生成 30 行 `write` 的回合，内容还开着。
-fn streaming_write_turn(lines: usize, closed: bool) -> App {
-    let content: String = (1..=lines).map(|i| format!("row {i}\n")).collect();
-    let encoded = serde_json::to_string(&content).expect("a string encodes");
-    let content = if closed {
-        format!("{encoded}}}")
-    } else {
-        encoded[..encoded.len() - 1].to_string()
-    };
-    let mut app = App::new();
-    app.begin_stream();
-    app.push_tool_call_fragment(&zeroth_model::events::ToolCallFragment {
-        name: "write".to_string(),
-        arguments: format!(r#"{{"path":"a.py","content":{content}"#),
-        index: 0,
-    });
-    app
-}
-
-#[test]
-fn streaming_write_is_live_cell_flowed_not_trimmed() {
-    let app = streaming_write_turn(30, false);
-    let (width, height) = (60u16, 8u16);
-    assert_eq!(
-        crate::ui::live::strip_content_preview_rows(&app, width, height),
-        crate::ui::preview_rows(&app, width),
-        "the content is built at its full ask"
-    );
-    let flow = view_flow(&app, width, height, UNCAPPED).expect("the strip overflows");
-    assert!(
-        plain(&flow.lines[0]).contains("Write(a.py)"),
-        "the header freezes above the region: {:?}",
-        flow.lines.iter().map(plain).collect::<Vec<_>>()
-    );
-}
-
-#[test]
-fn write_flow_holds_until_completion() {
-    let (width, height) = (60u16, 8u16);
-    let before = view_flow_signature(&streaming_write_turn(30, false), width, height, UNCAPPED)
-        .expect("overflows");
-    let after = view_flow_signature(&streaming_write_turn(31, false), width, height, UNCAPPED)
-        .expect("still overflows");
-    assert_eq!(before, after, "a streamed line must not churn a rebuild");
-    let finished = view_flow_signature(&streaming_write_turn(31, true), width, height, UNCAPPED)
-        .expect("still overflows");
-    assert_ne!(
-        after, finished,
-        "the flip from tail to head replaces every row, so it re-signs"
     );
 }

@@ -778,17 +778,12 @@ pub fn shortcuts_lines(
 }
 
 pub(super) fn shortcuts_for_app(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
-    let entries = if app.fullscreen() {
-        workspace_shortcuts()
-    } else {
-        shortcuts()
-    };
     build_shortcuts(
         app.turn_active(),
         app.has_backtrack_target(),
         width,
         height,
-        entries,
+        workspace_shortcuts(),
     )
 }
 

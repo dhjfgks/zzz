@@ -27,7 +27,7 @@ STORE_FILE="$SMOKE_CFG/secrets.json"
 
 assert_no_leak() { # LABEL → screen capture with -400 scrollback must lack the value
 	local screen
-	screen="$(pane "$vault_sess" -S -400)"
+	screen="$(pane "$vault_sess" -S0)"
 	if printf '%s\n' "$screen" | grep -qF "$SECRET_VALUE"; then
 		dump "value leaked: $1" "$screen"
 		fail "the secret value is visible on screen ($1)"
@@ -40,7 +40,7 @@ all_context_pages() { # SESSION
 	keys "$sess" Home
 	sleep 0.5
 	pages="$(pane "$sess")"
-	for _ in 1 2 3 4; do
+	for _ in $(seq 1 12); do
 		keys "$sess" NPage
 		sleep 0.4
 		pages+=$'\n'"$(pane "$sess")"
@@ -159,7 +159,7 @@ toast_expired() { ! pane_has "$vault_sess" -F "$HIDE_NOTICE"; }
 poll 6 toast_expired || fail "the ! command's toast never went away"
 submit "$vault_sess" "keep this one safe: $SECRET_VALUE"
 wait_for 3 "$vault_sess" -F "$HIDE_NOTICE" || fail "no toast reported that a value typed into a message was hidden"
-sent_turn="$(wait_summaries 30 "$vault_sess" 1 -S -400)" || fail "the turn after a literal-value message never settled"
+sent_turn="$(wait_summaries 30 "$vault_sess" 1 -S0)" || fail "the turn after a literal-value message never settled"
 dump "message typed with the literal value" "$sent_turn"
 expect_has "$sent_turn" -F "❯ keep this one safe: <secret:DEMO_TOKEN>" \
 	"the typed message did not reach the bubble as its placeholder"
@@ -186,7 +186,7 @@ prompt_sess="${vault_sess}_prompt"
 launch -n "$prompt_sess" 90 40 "$APP 'keep the prompt safe: $SECRET_VALUE'"
 prompt_toast="$(wait_pane 6 "$prompt_sess" -F "$HIDE_NOTICE")" || fail "no toast reported that a [PROMPT] value was hidden"
 dump "toast for a [PROMPT] typed with the value" "$prompt_toast"
-prompt_turn="$(wait_summaries 30 "$prompt_sess" 1 -S -200)" || fail "the [PROMPT] turn never settled"
+prompt_turn="$(wait_summaries 30 "$prompt_sess" 1 -S)" || fail "the [PROMPT] turn never settled"
 dump "the turn started by a [PROMPT] containing the value" "$prompt_turn"
 expect_has "$prompt_turn" -F "❯ keep the prompt safe: <secret:DEMO_TOKEN>" \
 	"the [PROMPT] did not reach the bubble as its placeholder"
@@ -346,7 +346,7 @@ if grep -qF "$SECRET_VALUE" "$stub_log"; then
 fi
 
 # Nowhere: transcript, scrollback, or rollout.
-scrollback="$(pane "$live_sess" -S -500)"
+scrollback="$(pane "$live_sess" -S)"
 expect_lacks "$scrollback" -F "$SECRET_VALUE" "the scrollback holds the literal value"
 keys "$live_sess" C-o
 transcript_view="$(wait_pane 5 "$live_sess" -F "Transcript")" || fail "Ctrl+O did not open the transcript"

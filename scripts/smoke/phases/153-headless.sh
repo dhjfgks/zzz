@@ -30,7 +30,7 @@ tmux new-session -d -s "$S153" -c "$hl_work" -x 100 -y 40 \
 # The half-second above gives pipe-pane time to attach before the first byte.
 tmux pipe-pane -t "$S153" -o "cat > $hl_raw"
 
-hl_pane="$(wait_pane 30 "$S153" -S -80 -- -F "HL_EXIT=")" || fail "the headless run never exited"
+hl_pane="$(wait_pane 30 "$S153" -S -- -F "HL_EXIT=")" || fail "the headless run never exited"
 tmux pipe-pane -t "$S153"
 dump "zeroth -p --verbose \"$USER_MSG\" on a tty" "$hl_pane"
 tmux kill-session -t "$S153" 2>/dev/null
@@ -58,7 +58,10 @@ tmux kill-session -t "$S153N" 2>/dev/null
 dump "zeroth \"$USER_MSG\" with stdout away from the pane (stderr)" "$(cat "$hl_nt_err")"
 
 # --- the checks -------------------------------------------------------------
-expect_has "$hl_tui" -E "~/headless +master" "the footer does not show -C's directory beside --permission-mode's mode"
+# 全屏页脚现在是两行：`-C` 的目录在上一行，权限模式在下一行右缘。不再断言
+# 它们同行，分别检查可见屏里各有其值。
+expect_has "$hl_tui" -F "~/headless" "the footer does not show -C's directory"
+expect_has "$hl_tui" -F "master" "the footer does not show --permission-mode's mode"
 
 expect_has "$hl_pane" -F "HL_EXIT=0" "the headless run did not exit 0"
 expect_has "$hl_pane" -F "HL_TTY_KEPT" "the headless run left the terminal's modes changed"

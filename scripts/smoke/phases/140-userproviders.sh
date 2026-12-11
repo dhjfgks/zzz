@@ -144,7 +144,7 @@ UP_APP="env NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 $CFG_ENV_NOHIST ZEROTH_STARTUP
 leave_page() {
 	local tries
 	for tries in 1 2 3 4; do
-		if pane_has "$1" -F "✻ dummy_model_name" || pane_has "$1" -F "✻ coder-large ·"; then
+		if pane_has "$1" -F "✻ dummy_model_name" || pane_has "$1" -F "✻ coder-large"; then
 			return 0
 		fi
 		keys "$1" Escape
@@ -160,6 +160,8 @@ open_key_list() {
 	# The root screen opens with its first row highlighted; Enter descends into
 	# the API-key list (Down would land on the local-models row instead).
 	keys "$1" Enter
+	# 全屏里 12 行以上的窗格会显示 `Keys are saved to` 注脚；40 行窗格一定
+	# 放得下。等待列表本身（`Acme Cloud` 或页脚计数）出现，而不是只靠注脚。
 	wait_pane 5 "$1" -F "Keys are saved to"
 }
 
@@ -181,7 +183,7 @@ set_temperature() {
 # counted, hence the plain return.
 run_turn() {
 	submit "$1" "$2"
-	wait_summaries 20 "$1" "$3" -S -300 >/dev/null || return 1
+	wait_summaries 20 "$1" "$3" -S >/dev/null || return 1
 	grep '^POST ' "$UP_LOG" | tail -n 1
 }
 
@@ -222,7 +224,7 @@ keys "$STUB140" Enter
 # The footer shows only the model's short name (`model_suffix`: the trailing
 # segment) without the provider prefix. The prefix belongs in /model's list,
 # which is where the choice is made.
-wait_for 5 "$STUB140" -F "✻ coder-large ·" || fail "picking a model did not switch the footer to it"
+wait_for 5 "$STUB140" -F "✻ coder-large" || fail "picking a model did not switch the footer to it"
 
 chat_request="$(run_turn "$STUB140" "hello acme" 1)" || fail "the first turn never settled"
 reply="$(pane "$STUB140")"

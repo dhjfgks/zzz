@@ -53,12 +53,20 @@ type_text "$project_sess" "/init"
 wait_for 3 "$project_sess" -F "/init"
 keys "$project_sess" Enter
 # The prompt is committed as the user message immediately, inside the pause.
-submitted="$(wait_pane 1 "$project_sess" -S -60 -- -F 'Write an `AGENTS.md` for this repository')"
+# 回合还在跑时 `-S` 只返回当前屏；长提示的首行可能已滚出窗口。C-Home 把
+# 会话窗口翻到顶（banner 下面就是这条用户消息），从可见屏读它——不必等回合
+# 结束，后面的第二个 /init 还要落在暂停里。
+sleep 0.4
+keys "$project_sess" C-Home
+sleep 0.4
+submitted="$(pane "$project_sess")"
+keys "$project_sess" C-End
 dump "/init submitted the bundled prompt" "$submitted"
 
 # --- a second /init, still inside the pause ---------------------------------
+# toast 是瞬时行，画在 composer 上方的可见屏里，不在历史窗口。
 submit "$project_sess" "/init"
-busy="$(wait_pane 1.5 "$project_sess" -S -20 -- -F "/init is disabled")"
+busy="$(wait_pane 1.5 "$project_sess" -F "/init is disabled")"
 dump "mid-turn /init busy toast" "$busy"
 
 tmux kill-session -t "$project_sess" 2>/dev/null

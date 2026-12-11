@@ -45,6 +45,7 @@ fn ollama_config(model: &str, thinking: Option<ThinkingMode>, context: Option<u6
         api_base: std::env::var("OLLAMA_HOST").ok(),
         cache_key: None,
         service_tier: None,
+        wire_api: None,
     };
     ProvidersFile::builtin()
         .model_config(&selection)

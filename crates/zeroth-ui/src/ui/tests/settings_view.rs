@@ -4,8 +4,8 @@ use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::ui::theme::{
-    GAP_ROWS, SETTINGS_HINT, SETTINGS_MENU_MAX_ROWS, STATUS_GAP_ROWS, STATUS_ROWS,
-    model_selected_color, settings_value_color, settings_value_off_color,
+    SETTINGS_HINT, SETTINGS_MENU_MAX_ROWS, STATUS_GAP_ROWS, STATUS_ROWS, model_selected_color,
+    settings_value_color, settings_value_off_color,
 };
 use zeroth_app::settings::{SettingAvailability, SettingKey};
 use zeroth_model::permission::PermissionMode;
@@ -174,17 +174,16 @@ fn the_height_is_the_chrome_plus_the_listed_rows() {
 }
 
 #[test]
-fn the_menu_reserves_the_running_turn_strip_above_it() {
+fn the_menu_keeps_the_status_strip_above_it() {
     // `/settings` 像 `/model`、`/login` 一样可在回合中途打开，且只替换
-    // 输入区：流式条（这里是一个运行中工具的活单元格压在 spinner 状态行
-    // 上）仍保留在菜单外框之上——与 ↓ 管理条同一规则
+    // 输入区：状态行仍保留在菜单外框之上；运行中的工具格属于对话尾部
     // （docs/tools/background.md、docs/state/settings.md）。
     let mut subject = settings_fixture();
     subject.begin_stream();
     subject.start_tool("Bash", "cargo test", None);
     let sample = preview_rows(&subject, WIDE);
-    assert!(sample > 0, "the running tool previews mid-turn");
-    let strip = sample + GAP_ROWS + STATUS_ROWS + STATUS_GAP_ROWS;
+    assert_eq!(sample, 0, "the live cell lives in the conversation");
+    let strip = STATUS_ROWS + STATUS_GAP_ROWS;
     assert_eq!(
         settings_height(&subject, WIDE, 200),
         Some(strip + SETTINGS_CHROME_ROWS + shown_rows())

@@ -759,7 +759,6 @@ impl Session<'_> {
         // agent session view closes: the user picked a conversation, so the
         // main screen is what they land on (the roster keeps its agents). A
         // resize that landed under the picker is consumed by the purge.
-        self.overlay_resized = false;
         self.conversation.app.close_agent_view();
         self.repaint_conversation()?;
         // 交互式 /resume 解析完长会话并绘出首帧后，把瞬时释放的大块堆内存归还操作系统。

@@ -1,13 +1,10 @@
-//! 绘制：内联 live region、alternate screen 上的 overlay，以及从源重建会话的重绘。
+//! 全屏视图：把应用历史、进行中的回复、实时区域与覆盖层合成为整帧。
 //!
-//! `ui` 的两个纯决策驱动这里的一切，而本模块只是它们的边界部分：
+//! 历史缓存和流式尾部共同构成应用自己的滚动窗口；绘制只读它们，不再向终端
+//! scrollback 提交行。尺寸变化、会话切换与回退作废缓存，下一帧从源重建。
+//! 图片在重建时核对文件是否仍存在，光标和宽字符由唯一终端发送路径处理。
 //!
-//! - **区域有多高。** [`Session::live_region_height`] 询问与下一次绘制相同的问题，这就是为什么流式结束后的提交可以在刷新*之前*重新安置 viewport（不变量 3——否则盒子会从底部升起，并在其下方留下空白行）。
-//! - **屏幕何时重建。** 完整重建（`InlineViewport::reflow`）会清除终端的 scrollback，并从历史重绘整个会话——每次 resize、`/clear` 和历史回退都会触发它。普通的 overlay 返回**不会**：overlay 覆盖屏幕期间提交的一切都待在 viewport 的待处理队列中，因此一次普通绘制就会把它们刷新到 live region 上方，终端自己的 scrollback 原样保留（[`Session::overlay_return_repaint`]）。只有在 overlay 下方发生的 resize 才会强制清除（模拟器在其下方重排了主屏幕，并且排队的行是按过时宽度渲染的）。
-//!
-//! 重绘绝不能丢失进行中的部分回复——它存在于流式 buffer 中，而不是 `history` 中——因此重建会在 reflow 之后立即通过正常的 `insert_before` 管道重新提交它（`docs/ui/flicker.md`）。它也不能为一张再也无法绘制的图片保留行：清除会随 scrollback 一起丢弃每张已编码的图片，因此每次重建都会先重新查找图片文件（[`recheck_pictures`]）。
-//!
-//! 时钟注入也住在这里（[`super::conversation::Conversation::update_status_times`]）：时间是不纯的，因此纯 `App`/`ui` 只会看到已经计算好的时长。
+//! 时钟经边界注入，纯应用和渲染层只接收已经计算的时长。
 
 use std::io;
 
@@ -60,10 +57,6 @@ pub(crate) struct FullTail {
 /// 每个字段都能从 `App` + 终端尺寸重建；没有一个是产品所需内容的唯一副本。这就是让第二个会话以后能拥有自己视图的原因，也是 `a_fresh_view_rebuilds_the_same_frame` 测试所固定的内容。
 #[derive(Default)]
 pub(crate) struct ConversationView {
-    /// 流式回复的增量渲染器（内联模式的提交和条带的廉价预览）。
-    pub(crate) render: ui::StreamRender,
-    /// 相同的东西，用于打开的 agent 会话视图自己的 transcript。
-    pub(crate) agent_render: ui::StreamRender,
     /// Ctrl+O overlay 增量构建的 transcript。
     pub(crate) transcript: ui::TranscriptCache,
     /// Ctrl+D overlay 构建的上下文窗口。
@@ -114,6 +107,9 @@ pub(crate) struct ConversationView {
     pub(crate) full_pin_press: bool,
     pub(crate) full_live_reasoning_expanded: bool,
     pub(crate) full_live_reasoning_range: Option<(usize, usize)>,
+    /// 本次启动的升级提示：`(latest, current, command)`。它不进入会话历史，
+    /// 由视图记住并在每次整帧重绘时画在 banner 下方。
+    pub(crate) full_notice: Option<(String, String, String)>,
 }
 
 /// F10 的计数：视口不在底部（`anchored`）时，尾部相对上一帧增长多少行就记多少；
@@ -141,8 +137,7 @@ impl ConversationView {
 /// 欢迎页是固定表面，图片分支在绘制作用域之外构建；它全是静态的，
 /// 不为空屏排动画帧（`docs/ui/redesign.md`）。
 fn welcome_visible(app: &App) -> bool {
-    app.fullscreen()
-        && app.viewed_agent().is_none()
+    app.viewed_agent().is_none()
         && app.conversation.history.is_empty()
         && app.streaming_text().is_none()
         && !app.turn_active()
@@ -343,6 +338,18 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
             return;
         }
     }
+    // 主会话每次整帧重建都重新核对图片文件：整帧持有图片预留行，文件在会话
+    // 中途被删时，登记表里的尺寸会让帧继续占着空白块（`docs/ui/images.md`，
+    // *A picture whose file is gone*）。旧的 inline 重建也是这么做的；增量
+    // 追加的路径不查，那里没有整屏重排。
+    if app.viewed_agent().is_none() {
+        let held = app.tool_group_range().map(|range| range.start);
+        recheck_pictures(ui::committed_history(
+            &app.conversation.history,
+            app.tool_queue(),
+            held,
+        ));
+    }
     let mut answer: Option<usize> = None;
     let (mut lines, mut prompts, mut items, answer) = match app.viewed_agent() {
         Some(run) => {
@@ -352,7 +359,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
             let mut prompts = Vec::new();
             let mut items = Vec::new();
             let expanded = &view.full_expanded;
-            let lines = ui::conversation_lines_carded_fullscreen(
+            let mut lines = ui::conversation_lines_carded_fullscreen(
                 &history,
                 width,
                 app.path_display(),
@@ -386,10 +393,15 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                     }
                 },
             );
+            // 失败通知不进入 agent 的历史（`AgentRun` 只保留 `error` 字段），
+            // 因此从字段补在已解析单元格与部分回复之后——旧提交路径的顺序。
+            if let Some(error) = &run.error {
+                lines.extend(ui::message_lines(Role::Error, error, width));
+            }
             (lines, prompts, items, answer)
         }
         None => {
-            // 保持中的 read/search 组已经作为 live 单元格渲染（`conversation_live_lines`，由 `tailed_with_stream` 追加），因此已稳定的历史必须在它之前停止。内联重建正是这样做的；在这里直接使用 `&app.conversation.history` 会把同一组绘制两次——一次作为过去式行，一次作为运行中的单元格（`docs/ui/full-screen.md` *A held group is one cell*）。
+            // 保持中的 read/search 组已经作为 live 单元格渲染（`conversation_live_lines`，由 `tailed_with_stream` 追加），因此已稳定的历史必须在它之前停止；直接使用 `&app.conversation.history` 会把同一组绘制两次——一次作为过去式行，一次作为运行中的单元格（`docs/ui/full-screen.md` *A held group is one cell*）。
             let held = app.tool_group_range().map(|range| range.start);
             let history = ui::committed_history(&app.conversation.history, app.tool_queue(), held);
             let mut prompts = Vec::new();
@@ -433,15 +445,26 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
             (lines, prompts, items, answer)
         }
     };
-    // banner 是 inline 模式的品牌块。全屏模式里：空会话用上面在滚动作用域外
-    // 构建的 welcome；其余情况用纯文本 banner。纯文本是因为整帧会在图片下面
-    // 滚动重绘，图形 mascot 会在它待过的位置留下鬼影（`ui::header_lines_plain`）。
+    // banner 是帧顶部的品牌块：空会话用上面在滚动作用域外构建的 welcome；
+    // 其余情况用纯文本 banner。纯文本是因为整帧会在图片下面滚动重绘，
+    // 图形 mascot 会在它待过的位置留下鬼影（`ui::header_lines_plain`）。
     let banner = if let Some(welcome) = welcome {
         welcome
     } else {
         ui::header_lines_plain(app, width)
     };
     // `banner_tail` 会把 banner 和一个空白行放到会话上方；用户消息和项的偏移量紧随其后。
+    // 全屏的升级卡片也属于 banner 块：它不在历史里，由视图状态记住并每帧重画。
+    let mut banner = banner;
+    if let Some((latest, current, command)) = &view.full_notice {
+        banner.extend(ui::update_notice_lines(
+            width,
+            current,
+            latest,
+            &super::config::update_repo_url(),
+            command,
+        ));
+    }
     let offset = banner.len() + usize::from(!banner.is_empty());
     for prompt in &mut prompts {
         prompt.start += offset;
@@ -488,11 +511,11 @@ pub(crate) const STATUS_FRAME_INTERVAL: std::time::Duration = std::time::Duratio
 pub(crate) const SCHEDULE_FRAME_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(500);
 
-/// 清除重建（`/clear`、resize、历史回退）重新渲染到 scrollback 的行数上限。清除会丢弃终端自己的 scrollback，因此整个会话都从历史重建——这里设上限，使病态长的会话不会让一次 resize 变成无界写入。以相同方式限制其 resize reflow（每终端 1k–10k 行）；对于任何真实会话，10k 实际上就是“全部”。
+/// resize / `/clear` / 历史回退后重新渲染的历史行数上限。整帧从 `App` 历史重建，这里设上限，使病态长的会话不会让一次重绘变成无界分配；对任何真实会话，10k 实际上就是“全部”。
 pub(crate) const RESIZE_REFLOW_MAX_ROWS: usize = 10_000;
 
 impl Session<'_> {
-    /// 当前状态和屏幕尺寸下 live region 的高度——正是下一次 [`Session::draw_conversation`] 将使用的值。共享它，以便流式结束后的提交在刷新最后几行之前预留相同的空闲高度（见 `InlineViewport::set_view_height`）。
+    /// 当前状态与尺寸下实时区域的高度；绘制和鼠标命中共用同一个布局。
     pub(crate) fn live_region_height(&self) -> u16 {
         live_region_height(&self.conversation.app, self.screen.screen())
     }
@@ -513,97 +536,50 @@ impl Session<'_> {
         }
     }
 
-    /// 当前状态下必须**流入** scrollback 的 framed-view 行——例如屏幕高的 `/hooks` 页面顶部——或者没有任何内容流入时为 `None`（`ui::view_flow`，`docs/ui/view-flow.md`）。像每次清除重建写入一样设有上限。
+    /// 当前状态下必须接入应用尾部的 framed-view 行——例如屏幕高的 `/hooks` 页面顶部——或者没有任何内容接入时为 `None`（`ui::view_flow`，`docs/ui/view-flow.md`）。像每次整帧重建一样设有上限。
     pub(crate) fn current_view_flow(&self) -> Option<ui::ViewFlow> {
         let screen = self.screen.screen();
-        ui::view_flow(
+        ui::view_flow_squeezed(
             &self.conversation.app,
             screen.width,
             screen.height,
+            self.full_live_height(),
             RESIZE_REFLOW_MAX_ROWS,
         )
     }
 
-    /// 已提交到 scrollback 的 flow 是否不再匹配当前状态——页面导航了、搜索范围缩小了、菜单关闭了、modal 覆盖了它——因此本次绘制 tick 必须执行清除重建，而不是原地绘制：重建会重新建立当前 flow，或者清除它并返回 composer（`docs/ui/view-flow.md`）。当没有打开 framed view 且没有内容流入时（两侧都是 `None`）成本很低。
-    pub(crate) fn view_flow_stale(&self) -> bool {
+    /// 拥有屏幕模式下实时区域实际的高度：让出一行给会话窗口（与绘制时
+    /// 的 clamp 相同）。流式条的流动判定必须用这个值，而不是整屏。
+    fn full_live_height(&self) -> u16 {
         let screen = self.screen.screen();
-        ui::view_flow_signature(
-            &self.conversation.app,
-            screen.width,
-            screen.height,
-            RESIZE_REFLOW_MAX_ROWS,
-        ) != self.flowed_view
-    }
-
-    /// 本次绘制 tick 是否必须清除重建会话，而不是原地绘制 live region——这是纯 `ui::modal_needs_rebuild` 背后的边界读取：刚关闭的提示所记录的单项移动，或仍打开的提示即将比它紧贴绘制时的屏幕底部更短地落脚（批量操作中高度不同的连续提示——见绘制 tick 的重建分支和 `docs/state/permissions.md`）。
-    pub(crate) fn modal_rebuild_due(&self) -> bool {
-        ui::modal_needs_rebuild(
-            ui::region_is_modal(&self.conversation.app),
-            self.screen.modal_scrolled(),
-            self.screen.painted_bottom(),
-            self.screen.view_top(),
-            self.screen.pending_rows(),
-            self.live_region_height(),
-            self.screen.screen().height,
-        )
-    }
-
-    /// 条带的流式预览：**scrollback 尚未持有的行**——渲染中未提交的尾部，即已稳定散文的回复最后一行、一条被扣留源行的每个换行行、整张正在成形的表格——行数绝不少于前一个 token 时的数量减去此后提交的数量，并用空白填充以让盒子保持静止，`docs/ui/slow-stream.md`（上限为 `ui::stream_preview_max_rows`，使高尾部在小屏幕上仍跟随尾部）——由 `ui::StreamRender::preview` 廉价计算；空闲时或工具运行期间为 `None`（工具自己的头部会代替预览）。
-    /// 在每次会话视图绘制之前调用，使状态动画永远不必付出重新渲染整个回复的代价，并把**行数注入 `App`**（`App::set_stream_preview_rows`），这样 `ui::preview_rows`——以及随之而来的 [`Session::live_region_height`]、条带布局和光标位置——会精确预留条带所绘制的行。见 `docs/ui/markdown.md`、`docs/ui/table-streaming.md`。
-    ///
-    /// **是谁的回复**是视图的问题，而不是循环的问题：打开 agent 会话视图时，屏幕显示该 agent 的会话，因此前沿来自它的 buffer，经由 `agent_render`——正是 `Session::commit_agent_view_event` 提交时使用的那个渲染，这也使 `committed ++ preview` 在那里同样是回复。改为预览主 buffer（或者像以前那样完全不预览）会让子 agent 正在成形的表格在屏幕上无处可寻：被提交扣留，条带中只显示一行（`docs/agents/agent-view-streaming.md`）。
-    fn stream_preview_lines(&mut self) -> Option<Vec<Line<'static>>> {
-        let screen = self.screen.screen();
-        let max_rows =
-            ui::stream_preview_max_rows(&self.conversation.app, screen.width, screen.height);
-        let preview = match self.conversation.app.viewed_agent() {
-            Some(run) => run
-                .streaming
-                .clone()
-                .filter(|text| !text.is_empty() && run.tool_queue.is_empty())
-                .map(|text| {
-                    self.view
-                        .agent_render
-                        .preview(&text, screen.width, max_rows)
-                }),
-            None => match self.conversation.app.streaming_text() {
-                Some(text)
-                    if !text.is_empty() && self.conversation.app.current_tool().is_none() =>
-                {
-                    Some(self.view.render.preview(text, screen.width, max_rows))
-                }
-                _ => None,
-            },
-        };
-        self.conversation.app.set_stream_preview_rows(
-            preview
-                .as_ref()
-                .map_or(1, |p| u16::try_from(p.len()).unwrap_or(u16::MAX)),
-        );
-        preview
+        self.live_region_height()
+            .min(screen.height.saturating_sub(1))
     }
 
     /// 以当前增长后的高度渲染 live region 并放置光标。即使回复正在流式传输，composer 也保留其光标；只有 overlay 会隐藏它（`enter_overlay`）。
     ///
-    /// 权限提示不需要自己的分支：其高度是 `ui::permission_height`，`render_live` 会在 composer 的位置绘制它，因此区域就像任何其他视图一样增长到提示——它上方的聊天内容滚入真正的 scrollback（`InlineViewport` 会为关闭时的清除重建记录这次单向移动；`docs/state/permissions.md`）。
+    /// 权限提示占用底部实时区域；关闭后同一整帧路径自然恢复对话窗口。
     pub(crate) fn draw_conversation(&mut self) -> io::Result<()> {
         // 每帧廉价地计算一次条带预览（O(一行)；正在成形的表格只重新渲染自己的块），使状态动画永远不必重新渲染整个回复——并注入其行数，以便布局预留它。见 `docs/ui/markdown.md`、`docs/ui/table-streaming.md`。
         //
         // 拥有屏幕的模式已经把流式回复作为会话的一部分绘制（`full_tail_lines`），因此其条带不预览任何内容：空预览加零行预算，而不是 `None` 回退（后者会再次渲染最后一行）。
-        let full = self.screen.is_full();
-        let preview = if full {
-            self.conversation.app.set_stream_preview_rows(0);
-            Some(Vec::new())
-        } else {
-            self.stream_preview_lines()
-        };
+        if self.screen.is_headless() {
+            return Ok(());
+        }
+        self.conversation.app.set_stream_preview_rows(0);
+        let preview: Option<Vec<Line<'static>>> = Some(Vec::new());
         let height = self.live_region_height();
-        // 拥有屏幕的模式把会话和 live region 绘制到一帧中（`docs/ui/full-screen.md`）；内联模式保留其底部锚定区域和 scrollback 提交。
-        if full {
+        // 对话、实时区域和光标只经过这一条整帧绘制路径。这个块是借用作用域：
+        // 渲染闭包借走 `view.live_cache`，结束后块外才能写回命中图。
+        {
             let tail_len = self.prepare_full_tail();
             let screen = self.screen.screen();
-            let live_h = usize::from(height.min(screen.height));
-            let conv_area = usize::from(screen.height).saturating_sub(live_h);
+            // 让出至少一行给会话窗口：溢出（工具单元格、状态行）在拥有屏幕的
+            // 模式里没有终端 scrollback 可去，只能冻结在会话窗口里
+            // （`docs/ui/strip-flow.md`）。区域吃掉整屏时，这一行就会被无声丢弃——
+            // 例如 4 行终端里 `esc to interrupt` 直接消失（smoke 106b）。
+            let live_h = height.min(screen.height.saturating_sub(1));
+            let conv_area = usize::from(screen.height.saturating_sub(live_h));
             let streaming = self
                 .conversation
                 .app
@@ -697,7 +673,7 @@ impl Session<'_> {
             let mut hits = ui::SessionBarHits::default();
             self.screen.draw_frame(
                 &painted,
-                height,
+                live_h,
                 &bar,
                 |area, buf| {
                     hits = ui::render_workspace_live_cached(
@@ -715,41 +691,8 @@ impl Session<'_> {
                 },
             )?;
             self.view.full_tab_hits = hits;
-            return Ok(());
         }
-        let app = &self.conversation.app;
-        // `term` 通过 `ui::cursor_position` 从最终（以内容为锚）的 viewport 放置光标，该函数精确镜像 render_live 的布局。
-        self.screen.draw_region(
-            height,
-            |area, buf| {
-                ui::render_workspace_live_cached(
-                    area,
-                    buf,
-                    app,
-                    preview.as_deref(),
-                    &mut self.view.live_cache,
-                );
-            },
-            app,
-        )
-    }
-
-    /// purge rebuild 时重建 startup banner：inline 模式用带图形的 mascot
-    /// （它的行只提交进终端 scrollback 一次，放置图片是安全的）；全屏模式
-    /// 用纯文本徽章，因为整帧会在图片下面滚动并重绘，留下鬼影
-    /// （`ui::header_lines_plain`）。
-    fn banner_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let app = &self.conversation.app;
-        if self.screen.is_full() {
-            if welcome_visible(app) {
-                // /clear、resize 这类 purge rebuild 也要把空屏字标重新长回来。
-                ui::welcome_lines(app, width)
-            } else {
-                ui::header_lines_plain(app, width)
-            }
-        } else {
-            ui::header_lines(app, width)
-        }
+        Ok(())
     }
 
     /// 拥有屏幕的会话可以绘制到的列：屏幕减去滚动条列，用满宽度。
@@ -877,16 +820,12 @@ impl Session<'_> {
         };
         let mut stream = Vec::new();
         if let Some(text) = streaming {
-            stream.extend(if self.conversation.app.viewed_agent().is_some() {
-                self.view.agent_render.committed_rows(&text, width)
-            } else {
-                ui::message_lines_with_paths(
-                    Role::Assistant,
-                    &text,
-                    width,
-                    Some(self.conversation.app.path_display()),
-                )
-            });
+            stream.extend(ui::message_lines_with_paths(
+                Role::Assistant,
+                &text,
+                width,
+                Some(self.conversation.app.path_display()),
+            ));
         }
         let history_len = self
             .view
@@ -926,7 +865,6 @@ impl Session<'_> {
         };
         stream.extend(live);
         let flow = self.current_view_flow();
-        self.flowed_view = flow.as_ref().map(|flow| flow.signature);
         if let Some(flow) = flow {
             stream.extend(flow.lines);
         }
@@ -1080,12 +1018,6 @@ impl Session<'_> {
     /// 绘制当前视图——绘制 tick 的整个主体。
     pub(crate) fn draw_active_view(&mut self) -> io::Result<()> {
         match self.conversation.app.nav.view {
-            // modal（权限提示）区域需要清除重建，而不是原地绘制——两种情况，一个纯决策（`ui::modal_needs_rebuild`，`docs/state/permissions.md`）。提示刚在屏幕于其下方单向移动后**关闭**——它自身的增长把聊天滚入 scrollback（普通情况）、其下的一次提交导致滚动，或一次重建重新安置了它（提示期间 resize 的清除，或 overlay 返回时其下方打开的提示）：普通收回无法填充已移动的内容。或者提示仍然**打开**，而本帧会**收缩**位于屏幕底部的区域——批量操作中高度不同的连续提示（高的正文受限提示已回答，短的提示在已解决的单元格提交出 live region 时打开），这过去会让打开的提示搁浅在一片空白行上方，直到它被回答。改为清除重建：区域贴在底部，scrollback 从历史重建，不丢失也不重复——而在仍打开的提示下重建会重新布置该标记（`InlineViewport::reflow`），因此它最终的关闭仍会清除。（打开的 agent 会话视图会重建自己——`repaint_active_view` 路由到那里。）见 `InlineViewport::take_modal_scrolled` 和 `docs/state/permissions.md`。
-            // ……或者 framed view 的 FLOW 过时了——其页面导航了、其菜单关闭了、modal 覆盖了它，或者必须流入的页面尚未提交 flow：同样的清除重建会重新建立当前 flow，或清除它并返回 composer（`docs/ui/view-flow.md`；flow 检查先运行，因此提示在已流入菜单上打开时，会在安置该提示的同一次重建中清理 flow）。
-            View::Conversation if self.view_flow_stale() || self.modal_rebuild_due() => {
-                let _ = self.screen.take_modal_scrolled();
-                self.repaint_active_view()
-            }
             View::Conversation => self.draw_conversation(),
             View::ToolOutput => self.draw_tool_view(),
             View::ResumePicker => self.draw_resume_picker(),
@@ -1094,7 +1026,7 @@ impl Session<'_> {
         }
     }
 
-    /// 重建内联屏幕当前显示的任何内容——打开时为 **agent 会话视图**（agent transcript 的清除重建），否则为主会话。这是共享的 resize / 回退重绘（`docs/agents/agent-tool.md`）。
+    /// 重画当前视图——打开时为 **agent 会话视图**，否则为主会话。这是共享的 resize / 回退重绘（`docs/agents/agent-tool.md`）。
     pub(crate) fn repaint_active_view(&mut self) -> io::Result<()> {
         if self.conversation.app.overlays.agent_view.is_some() {
             self.repaint_agent_view()
@@ -1103,148 +1035,21 @@ impl Session<'_> {
         }
     }
 
-    /// 当 alternate screen overlay 关闭时，让内联屏幕补上进度。
-    ///
-    /// overlay 打开期间提交的一切——流式行、工具单元格、思考单元格、排队的用户气泡、回合摘要——都待在 viewport 的待处理队列中（`InlineViewport::insert_before` 只会排队，没有任何内容会刷新到 alternate screen），因此普通的 [`Session::draw_conversation`] 会把它刷新到 live region 上方并重绘盒子，就像 overlay 从未打开过一样：终端自己的 scrollback 保留，不丢失也不重复。已退役的历史窗口重建最多只能重新发出一个屏幕，会从终端中静默丢弃被 overlay 覆盖回合的其余内容——即 scrollback 空洞 bug。
-    ///
-    /// 两种情况仍需要完整清除重建：**overlay 下方发生了 resize**（模拟器重排了主屏幕，并且排队的行按过时宽度渲染——`overlay_resized`，在这里消费，因此只有这次返回会清除），以及打开的 **agent 会话视图**，它总是从自己的 transcript 重建（`docs/agents/agent-tool.md`；其清除会丢弃队列，其历史会重新生成队列中的行）。
+    /// 覆盖层返回就是重画对话；覆盖期间的事件一直进入应用历史，无需补提交。
     pub(crate) fn overlay_return_repaint(&mut self) -> io::Result<()> {
-        if std::mem::take(&mut self.overlay_resized)
-            || self.conversation.app.overlays.agent_view.is_some()
-        {
-            self.repaint_active_view()
-        } else {
-            self.draw_conversation()
-        }
+        self.draw_conversation()
     }
 
-    /// 从 `App` 保留的历史重建内联会话，并按当前宽度重新换行——scrollback 清除、尾部和 live region 在一个同步帧中完成（`InlineViewport::reflow`）。用于 resize 之后、`/clear` 时，以及每次历史回退（backtrack、`/resume` 加载、中断撤销）；普通的 overlay 返回则只是刷新其排队的提交（[`Session::overlay_return_repaint`]）。
-    ///
-    /// 清除会丢弃终端的 scrollback，因此**整个**历史都会被重绘（受 [`RESIZE_REFLOW_MAX_ROWS`] 限制）——否则较旧的回合会从被清除的 scrollback 中丢失。
-    ///
-    /// 流式中途的重建绝不能丢失进行中的部分回复——它存在于 `App` 的流式 buffer 中，而不是 `history` 中。清除已随其他内容一起丢弃了它的已提交行，因此渲染器重置，整个部分内容随后通过 `ui::StreamRender::commit` 重新提交——标准的 `insert_before` 管道，落在下一次绘制的同步更新中。（`reflow` 先清空了待处理队列，因此重新提交绝不会与重建前的遗留内容重复。）
+    /// 尺寸、历史或主题变化后使缓存失效；下一帧同时重画历史和仍在增长的回复。
     pub(crate) fn repaint_conversation(&mut self) -> io::Result<()> {
-        if self.screen.is_full() {
-            self.view.full_tail_dirty = true;
-            return self.draw_conversation();
-        }
-        let screen = self.screen.screen();
-        // 清除会带走已编码的图片，因此一张自绘制以来（或自会话录制以来）文件已消失的图片绝不能再次保留其行（`docs/ui/images.md`）。
-        let held = self
-            .conversation
-            .app
-            .tool_group_range()
-            .map(|range| range.start);
-        recheck_pictures(ui::committed_history(
-            &self.conversation.app.conversation.history,
-            self.conversation.app.tool_queue(),
-            held,
-        ));
-        // 清除会丢弃每个已提交行（屏幕和 scrollback 都一样），因此不再有任何内容“已经提交”：重置，并让下面的补绘按当前宽度重新提交整个部分内容。
-        self.view.render.reset();
-        // 预览最先处理：它注入条带的预览行数（`set_stream_preview_rows`——正在成形的表格会预览多行），下面的 `live_region_height` 必须预留该行数（docs/ui/table-streaming.md）。
-        let preview = self.stream_preview_lines();
-        let height = self.live_region_height();
-        let tail = ui::repaint_tail(
-            // 只包含真正到达 scrollback 的内容：打开的 read/search 组已有记录但被扣留的单元格，条带正在显示它们（`docs/ui/tool-groups.md`）。
-            ui::committed_history(
-                &self.conversation.app.conversation.history,
-                self.conversation.app.tool_queue(),
-                held,
-            ),
-            self.conversation.app.streaming_text(),
-            &mut self.view.render,
-            screen.width,
-            RESIZE_REFLOW_MAX_ROWS,
-            self.conversation.app.path_display(),
-            self.conversation.app.settings().verbose,
-        );
-        // 在重建后的尾部顶部重新发出头部 banner——它存在于 `history` 之外，否则会丢失（docs/ui/header.md）。
-        let mut tail = ui::banner_tail(self.banner_lines(screen.width), tail);
-        // 屏幕高的 framed view 会把其页面顶部流入 scrollback：这些行附着在尾部的最后，因此直接落在 live region 上方——页面跨过接缝仍可完整阅读。在这里重新计算，这是每次清除重建都会经过的唯一位置，因此打开菜单下的 resize 或回退会免费按新状态重新流入；存储的签名就是绘制 tick 比较的对象（`docs/ui/view-flow.md`）。
-        let flow = self.current_view_flow();
-        self.flowed_view = flow.as_ref().map(|flow| flow.signature);
-        if let Some(flow) = flow {
-            tail.extend(flow.lines);
-        }
+        self.view.full_tail_dirty = true;
         self.view.purge_surface_caches();
-        let app = &self.conversation.app;
-        let cache = &mut self.view.live_cache;
-        self.screen.reflow(
-            tail,
-            height,
-            |area, buf| {
-                ui::render_workspace_live_cached(area, buf, app, preview.as_deref(), cache);
-            },
-            app,
-        )?;
-        // 让 scrollback 补上清除所丢弃的进行中部分内容：正是实时流式传输本应提交的那些行，排队等待下一次绘制。当 flow 处于活动状态时会抑制——排队的行会在已流入页面和区域之间刷新，撕裂它（flow 下提交会暂停，`Session::commits_allowed`）；部分内容留在流式 buffer 中，第一次无 flow 的重建会完整重新提交它。
-        if self.flowed_view.is_none()
-            && let Some(text) = self
-                .conversation
-                .app
-                .streaming_text()
-                .filter(|text| !text.is_empty())
-        {
-            let lines = self.view.render.commit(text, screen.width);
-            self.screen.insert_before(lines);
-        }
-        Ok(())
+        self.draw_conversation()
     }
 
-    /// 把屏幕重建为 **agent 会话视图**（`docs/agents/agent-tool.md`）：清除 scrollback + 屏幕（与 `/clear` 的形状相同——主会话也以同样方式返回），然后在 agent 自己的 transcript 上方绘制 banner，并在同一同步帧中于下方绘制 live region（agent 的条带 + 带标签的 composer + footer + roster）。进行中的部分内容通过 `agent_render` 提交，使后续 chunk 无缝追加。
+    /// 主会话与代理会话共用同一绘制入口；历史缓存以当前会话为键。
     pub(crate) fn repaint_agent_view(&mut self) -> io::Result<()> {
-        if self.screen.is_full() {
-            return self.draw_conversation();
-        }
-        let screen = self.screen.screen();
-        self.view.agent_render.reset();
-        let Some(run) = self.conversation.app.viewed_agent() else {
-            return Ok(());
-        };
-        // 只包含 agent 已提交的单元格，这是主视图的规则（`ui::committed_history`）——并再次查找其图片，这是主重建的规则。
-        let history = ui::committed_history(&run.history, &run.tool_queue, None).to_vec();
-        recheck_pictures(&history);
-        let streaming = run.streaming.clone().filter(|text| !text.is_empty());
-        // 预览最先处理，如同 `repaint_conversation`：它注入条带的行数（`set_stream_preview_rows`），下面的 `live_region_height` 必须预留该行数——跳过它的重建会在该帧把多行前沿挤回一行（`docs/agents/agent-view-streaming.md`）。
-        let preview = self.stream_preview_lines();
-        let height = self.live_region_height();
-        // agent 的会话视图每次调用保留一个单元格：其提交以它自己运行所产生的记录为键（docs/ui/tool-groups.md）。
-        let mut tail = ui::conversation_lines(
-            &history,
-            screen.width,
-            self.conversation.app.path_display(),
-            true,
-        );
-        if let Some(text) = &streaming {
-            tail.extend(self.view.agent_render.committed_rows(text, screen.width));
-        }
-        let mut tail = ui::banner_tail(self.banner_lines(screen.width), tail);
-        // 从 agent 视图自己的 palette 打开的 framed view 会渲染在其上，并以相同方式流入（`docs/ui/view-flow.md`）——重建属于此视图，因此 flow 搭载此尾部。
-        let flow = self.current_view_flow();
-        self.flowed_view = flow.as_ref().map(|flow| flow.signature);
-        if let Some(flow) = flow {
-            tail.extend(flow.lines);
-        }
-        self.view.purge_surface_caches();
-        let app = &self.conversation.app;
-        let cache = &mut self.view.live_cache;
-        self.screen.reflow(
-            tail,
-            height,
-            |area, buf| {
-                ui::render_workspace_live_cached(area, buf, app, preview.as_deref(), cache);
-            },
-            app,
-        )?;
-        // 让 scrollback 补上清除所丢弃的 agent 进行中部分内容——即 `repaint_conversation` 在 `agent_render` 上的补绘，因此回复中途的重建在这里留下的行与主视图相同（出于同样的原因，在 flow 下会被抑制）。
-        if self.flowed_view.is_none()
-            && let Some(text) = streaming.as_deref()
-        {
-            let lines = self.view.agent_render.commit(text, screen.width);
-            self.screen.insert_before(lines);
-        }
-        Ok(())
+        self.repaint_conversation()
     }
 
     /// **最后绘制**的会话窗口某单元格下的链接目标——即点击打开、悬停加下划线的内容。对于没有链接的单元格或已绘制行之外的位置，返回 `None`。
@@ -1303,11 +1108,11 @@ pub(crate) fn recheck_pictures(history: &[HistoryItem]) {
 
 /// 当前屏幕尺寸下 `app` 的 live region 高度——正是下一次绘制将使用的值。
 ///
-/// 这是一个自由函数（不是 [`Session`] 方法），因为提交路径调用它时 `app` 已经从 `self` 中借出。
+/// 这是一个自由函数（不是 [`Session`] 方法），因为绘制路径调用它时 `app` 已经从 `self` 中借出。
 ///
-/// 每个计数都在 [`ui::live_text_width`] 下取值——即区域实际**绘制**时的宽度，在拥有屏幕模式下是屏幕减去侧栏，而不是整个屏幕。按更宽的数值预留会为比绘制实际占用的更少的换行行付费，因此打开的思考阶段条带多溢出一行，其底部锚定的 flow 吃掉了 `● Thinking…` 头部（已报告的 bug，`docs/ui/full-screen.md` *The live region's width*）。
+/// 每个计数都在 [`ui::live_text_width`] 下取值——即区域实际**绘制**时的宽度。按更宽的数值预留会为比绘制实际占用的更少的换行行付费，因此打开的思考阶段条带多溢出一行，其底部锚定的 flow 吃掉了 `● Thinking…` 头部（已报告的 bug，`docs/ui/full-screen.md` *The live region's width*）。
 fn live_region_height(app: &App, screen: ratatui::layout::Rect) -> u16 {
-    // 区域**绘制**时的宽度——拥有屏幕模式下是屏幕减去侧栏，内联模式下就是屏幕本身。下面的每个高度都是换行计数，因此都属于这个宽度（`ui::live_text_width`）。
+    // 区域**绘制**时的宽度；下面的每个高度都是换行计数，因此都属于这个宽度（`ui::live_text_width`）。
     let width = ui::live_text_width(app, screen.width);
     // composer-replacing 页面（picker / 只读页 / modal）和 composer 一样停在
     // 104 列；它们的高度必须按这个窄宽度算，否则渲染与预留会相差一行。
@@ -1386,7 +1191,7 @@ impl Session<'_> {
             self.draw_tool_view()
         } else {
             self.screen.exit_overlay()?;
-            // 让内联视图补上 overlay 显示期间提交（或从队列派发）的任何内容：它们都在待处理队列中，本次绘制会把它刷新到 live region 上方，保留终端自己的 scrollback（不变量 4 / Phase 7）。overlay 下的 resize 会强制执行每次 resize 都有的清除重建，而打开的 agent 会话视图会重建自己（docs/agents/agent-tool.md）。
+            // overlay 显示期间的一切都已记进历史；丢弃 diff 基线，下一次绘制整屏重画对话（docs/agents/agent-tool.md）。
             self.overlay_return_repaint()
         }
     }

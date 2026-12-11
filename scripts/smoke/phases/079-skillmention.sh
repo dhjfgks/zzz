@@ -96,7 +96,7 @@ expect_has "$band_done" -F "dummy_model_name" "the footer did not come back afte
 # with the cell (never the body), just like a live model calling `skill`.
 submit "$S79" "load it please"
 wait_for 24 "$S79" -S -80 -- -E "$SUMMARY_RE"
-mention_turn="$(tmux capture-pane -t "$S79" -p -S -80)"
+mention_turn="$(pane "$S79" -S)"
 dump "the submitted mention's turn" "$mention_turn"
 expect_has "$mention_turn" -E "Skill\(dataviz\)" "the submitted mention played no skill load"
 expect_has "$mention_turn" -F "Successfully loaded skill" "the skill cell is missing its loaded row"

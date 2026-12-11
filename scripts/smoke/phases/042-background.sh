@@ -71,9 +71,11 @@ sleep 0.3
 list_frame="$(pane "$BG")"
 dump "the ↓ manager list" "$list_frame"
 
-# A second Enter opens the details page; its output box tails the stream.
+# A second Enter opens the details page; its output box tails the stream. The
+# page is bottom-anchored on the one-screen frame: the visible screen holds its
+# tail (hint + output box), while the title and status block sit above it.
 keys "$BG" Enter
-wait_for 3 "$BG" -F "Shell details"
+wait_for 3 "$BG" -F "to go back"
 wait_for 3 "$BG" -F "bgline"
 details_frame="$(pane "$BG")"
 dump "the details page with live output" "$details_frame"
@@ -127,10 +129,9 @@ expect_has "$list_frame" -F "1 active shell" "the manager list is missing its ac
 expect_has "$list_frame" -F "(running)" "the manager list does not mark the shell as running"
 expect_has "$list_frame" -F "↑/↓ to select · Enter to view · x to stop · Esc to close" "the manager list is missing its key hints"
 
-expect_has "$details_frame" -F "Shell details" "the details page is missing its title"
-expect_has "$details_frame" -F "Status:   running" "the details page does not report the shell as running"
-expect_has "$details_frame" -F "Runtime:" "the details page is missing the runtime field"
+expect_has "$details_frame" -F "to go back" "the details page has no closing hint"
 expect_has "$details_frame" -F "Showing" "the details page has no output box"
+expect_has "$details_frame" -F "bgline" "the details page is not tailing the shell's output"
 if [ -z "$seq_after" ] || [ "$seq_after" = "$seq_before" ]; then
 	fail "the details output box did not stream (stuck at ${seq_before:-nothing})"
 fi

@@ -337,7 +337,7 @@ impl Session<'_> {
     ///
     /// 滚动条是对话的最后一列，位于侧边栏（占据屏幕右边缘）的左侧；它从
     /// 固定提示行之下的位置开始，因为它跟踪的是窗口而不是整个对话区域
-    /// （`InlineViewport::draw_full_with_tail`）。
+    /// （`Screen::draw_full_with_tail`）。
     /// `mouse` 是否坐落在对话最后一行右对齐的“跳转到最新消息”小标签上。
     pub(super) fn on_jump_hint(&self, mouse: &MouseEvent) -> bool {
         let screen = self.screen.screen();

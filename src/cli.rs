@@ -41,10 +41,8 @@ pub enum Cli {
     Update(Option<UpdateChannel>),
 }
 
-/// Everything a session run needs (`docs/cli/cli.md`): which conversation,
-/// its optional opening message, the working directory, the permission
-/// posture, whether to print instead of drawing a screen, and which viewport
-/// was requested.
+/// 一次会话运行需要的全部输入（`docs/cli/cli.md`）：打开哪个会话、可选的
+/// 开场消息、工作目录、权限姿态，以及是否用打印代替绘制屏幕。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionArgs {
     /// The conversation this run opens.
@@ -64,12 +62,6 @@ pub struct SessionArgs {
     /// `-p` / `--print`: print-mode options; `None` means the terminal UI
     /// (`docs/cli/headless.md`).
     pub print: Option<PrintOptions>,
-    /// The viewport request, three-valued: `Some(true)` for
-    /// `--fullscreen`, `Some(false)` for `--inline`, and `None` when the flag
-    /// was absent so `ZEROTH_TUI` and then the default decide
-    /// (`docs/ui/full-screen.md`). A bool would conflate "no request" with
-    /// "inline".
-    pub fullscreen: Option<bool>,
 }
 
 /// Flags that only make sense for a print run (`docs/cli/headless.md`);
@@ -254,19 +246,6 @@ const MAIN_PAGE_DATA: PageData = PageData {
                     word: "    --permission-mode",
                     tail: " <MODE>",
                     note: "manual, edit, auto or master, for this run only",
-                },
-                Entry {
-                    word: "    --fullscreen",
-                    tail: "",
-                    note: "Run the terminal UI on the alternate screen\n\
-                                  (conversation laid out inside the window;\n\
-                                  the default; ZEROTH_TUI=full)",
-                },
-                Entry {
-                    word: "    --inline",
-                    tail: "",
-                    note: "Keep the conversation in the terminal's own\n\
-                                  scrollback instead (ZEROTH_TUI=inline)",
                 },
                 Entry {
                     word: "-h, --help",
@@ -482,8 +461,6 @@ where
     let mut log_dir: Option<PathBuf> = None;
     let mut posture: Option<PermissionMode> = None;
     let mut directory: Option<PathBuf> = None;
-    let mut screen_flag: Option<()> = None;
-    let mut inline_flag: Option<()> = None;
 
     let mut args = args.into_iter().peekable();
     // `update` is a subcommand only in first position (`docs/ops/update.md`).
@@ -542,23 +519,6 @@ where
                     return Err(format!("{flag} takes no value"));
                 }
                 single_use(&mut log_steps, (), "--verbose")?;
-                continue;
-            }
-            "--fullscreen" => {
-                if attached.is_some() {
-                    return Err(format!("{flag} takes no value"));
-                }
-                single_use(&mut screen_flag, (), "--fullscreen")?;
-                continue;
-            }
-            // `--inline` spells out the non-default viewport; accepting it
-            // lets a script pin the mode that will one day become the default
-            // (`docs/ui/full-screen.md`).
-            "--inline" => {
-                if attached.is_some() {
-                    return Err(format!("{flag} takes no value"));
-                }
-                single_use(&mut inline_flag, (), "--inline")?;
                 continue;
             }
             "--output-format" => {
@@ -696,14 +656,6 @@ where
             "--resume needs a session id to send a prompt into (or use --continue)".to_string(),
         );
     }
-    // Screen ownership is a UI mode; it cannot combine with print.
-    if screen_flag.is_some() && print.is_some() {
-        return Err("--fullscreen needs the terminal UI (not --print)".to_string());
-    }
-    // Two different viewport requests cannot both be honoured.
-    if screen_flag.is_some() && inline_flag.is_some() {
-        return Err("--fullscreen and --inline name two different viewports".to_string());
-    }
 
     Ok(Cli::Session(SessionArgs {
         start: begin,
@@ -711,11 +663,6 @@ where
         cwd: directory,
         permission_mode: posture,
         print,
-        fullscreen: if screen_flag.is_some() {
-            Some(true)
-        } else {
-            inline_flag.is_some().then_some(false)
-        },
     }))
 }
 
@@ -1069,54 +1016,26 @@ mod tests {
     }
 
     #[test]
-    fn inline_opts_out_and_viewports_are_exclusive() {
-        // No flag means no viewport request at all; the default lives in
-        // `term::DEFAULT_VIEWPORT`, resolved by main.
-        let Ok(Cli::Session(args)) = cli(&["x"]) else {
-            panic!("a session run parses");
-        };
-        assert_eq!(args.fullscreen, None, "a bare run asks for no viewport");
-
-        let Ok(Cli::Session(args)) = cli(&["--inline", "x"]) else {
-            panic!("--inline parses: {:?}", cli(&["--inline", "x"]).err());
-        };
-        assert_eq!(args.fullscreen, Some(false), "inline is not screen mode");
-
-        let err = cli(&["--fullscreen", "--inline", "x"]).expect_err("contradictory");
-        assert!(
-            err.contains("--fullscreen") && err.contains("--inline"),
-            "{err}"
-        );
-        assert!(cli(&["--inline=1", "x"]).is_err());
-        assert!(cli(&["--inline", "--inline", "x"]).is_err());
-    }
-
-    #[test]
-    fn fullscreen_belongs_to_the_tui_and_refuses_print() {
-        let Ok(Cli::Session(args)) = cli(&["--fullscreen", "x"]) else {
-            panic!("--fullscreen parses as a session run");
-        };
-        assert_eq!(args.fullscreen, Some(true));
-        assert_eq!(args.prompt.as_deref(), Some("x"));
-        assert!(matches!(
-            cli(&["--fullscreen"]),
-            Ok(Cli::Session(SessionArgs {
-                fullscreen: Some(true),
-                ..
-            }))
-        ));
-        let err = cli(&["-p", "--fullscreen", "x"]).expect_err("headless has no screen");
-        assert!(
-            err.contains("--fullscreen") && err.contains("--print"),
-            "{err}"
-        );
-        let err = cli(&["--fullscreen=1"]).expect_err("a value on --fullscreen");
-        assert!(
-            err.contains("--fullscreen") && err.contains("no value"),
-            "{err}"
-        );
-        let err = cli(&["--fullscreen", "--fullscreen"]).expect_err("twice");
-        assert!(err.contains("more than once"), "{err}");
+    fn retired_viewport_flags_are_unknown_arguments() {
+        // 交互界面只有全屏一种（AGENTS.md §0.2）：旧的 viewport 开关不再
+        // 接受，也不会被静默忽略。
+        for args in [
+            &["--inline", "x"][..],
+            &["--fullscreen", "x"],
+            &["--inline=1", "x"],
+            &["--fullscreen=1", "x"],
+            &["-p", "--inline", "x"],
+            &["-p", "--fullscreen", "x"],
+        ] {
+            let err = cli(args).expect_err("retired viewport flag");
+            assert!(
+                err.starts_with("unrecognized argument: "),
+                "{args:?}: {err}"
+            );
+        }
+        // 裸交互运行不携带任何 viewport 选择：`SessionArgs` 已经没有那个
+        // 字段，全屏由主入口无条件初始化。
+        assert_eq!(cli(&["x"]), tui(SessionStart::Fresh, Some("x")));
     }
 
     #[test]
@@ -1434,11 +1353,6 @@ Options:
                                  prints — or pick it from a list, given no ID
   -C, --cwd <DIR>                Run in DIR instead of the current directory
       --permission-mode <MODE>   manual, edit, auto or master, for this run only
-      --fullscreen               Run the terminal UI on the alternate screen
-                                 (conversation laid out inside the window;
-                                 the default; ZEROTH_TUI=full)
-      --inline                   Keep the conversation in the terminal's own
-                                 scrollback instead (ZEROTH_TUI=inline)
   -h, --help                     Print help
   -V, --version                  Print version
 

@@ -1,7 +1,7 @@
 //! Pure rendering helpers.
 //!
 //! These functions never touch the terminal directly — they either compute
-//! plain data ([`wrap_text`], [`live_height`], [`repin`], [`cursor_position`]),
+//! plain data ([`wrap_text`], [`live_height`], [`cursor_position`]),
 //! build ratatui [`Line`]s ([`message_lines`]), or render into a [`Buffer`]
 //! ([`render_live`]). That keeps them unit-testable with a plain `Buffer` or
 //! ratatui's `TestBackend`, with no real terminal involved.
@@ -97,8 +97,8 @@ mod web_fetch;
 mod wrap;
 
 pub use self::agent::{
-    agent_group_lines, agent_hint_line, agent_list_lines, agent_list_rows, agent_notice_lines,
-    agent_view_status, live_agent_group_lines,
+    agent_group_lines, agent_list_rows, agent_notice_lines, agent_view_status,
+    live_agent_group_lines,
 };
 pub use self::ask_view::{ask_height, ask_lines, render_ask};
 pub use self::background_view::{background_view_lines, render_background_view};
@@ -192,7 +192,9 @@ pub use self::transcript::{
     tool_view_max_scroll_for, transcript_lines, transcript_selection,
 };
 pub use self::usage_view::{render_usage_page, usage_page_height, usage_view_lines};
-pub use self::view_flow::{ViewFlow, view_body_skip, view_flow, view_flow_signature};
+pub use self::view_flow::{
+    ViewFlow, view_body_skip, view_flow, view_flow_signature, view_flow_squeezed,
+};
 pub use self::wrap::wrap_text;
 
 #[cfg(test)]

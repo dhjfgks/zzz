@@ -1,71 +1,35 @@
-//! Putting something in front of the user: committed to scrollback, or shown
-//! as a transient toast.
+//! 把会话进展写进 `App`：通知、钩子单元格、回合回执，以及 toast。
 //!
-//! **Invariant 4 lives here.** [`Session::commits_allowed`] is the single
-//! predicate every commit site consults, and exactly one inline view holds
-//! finished lines back: an open **agent session view**, whose screen shows a
-//! different conversation (`App` records the item regardless, and the view's
-//! purge-rebuild returns regenerate everything from that history). The
-//! alternate-screen overlays (Ctrl+O / `/resume` / Ctrl+D) are deliberately
-//! *not* gated any more: `InlineViewport::insert_before` only **queues**, and
-//! nothing flushes the queue onto the alternate screen — so a commit made
-//! under an overlay simply waits there, and the overlay's return flushes it
-//! above the live region through the ordinary draw. Gating them instead (and
-//! regenerating from history on return) could re-emit at most one screenful,
-//! which silently dropped everything an overlay-covered turn produced beyond
-//! it from the terminal — the scrollback hole. An open **permission prompt**
-//! is not on the list either: its region sits at the bottom like any other,
-//! so a cell resolving beneath it simply scrolls in above the question —
-//! visible at once, builtin style (`docs/state/permissions.md`).
+//! 全屏只有一个界面，整帧从历史绘制，所以这里不再有 scrollback 提交。
+//! 事件处理器只负责**按顺序写入 `App`**：
 //!
-//! Everything that commits mid-turn flushes the in-flight streamed segment
-//! first ([`App::flush_streaming_segment`]), which is what makes a notice slot
-//! *after* the text it interrupted in both scrollback and history — the same
-//! ordering trick a tool call uses (invariant 4).
+//! - 插进来的项先收束前面的流式文本（`App::flush_streaming_segment`），
+//!   让那段文本成为独立的历史消息，新项排在它之后。
+//! - 打开的 read/search 组先被 [`App::close_tool_group`] 释放，组里的记录
+//!   才能按发生顺序落在后续项之前（docs/ui/tool-groups.md）。
+//! - 回合回执只记录，绘制交给下一帧的整帧重绘。
 //!
-//! The alternative to committing is [`Session::toast`]: a one-row,
-//! self-clearing line above the box for confirmations and soft rejections the
-//! user should see but never keep (`docs/ui/toast.md`). It never enters history.
-//!
-//! [`App::flush_streaming_segment`]: zeroth::app::App::flush_streaming_segment
+//! 另一种“呈现”是 [`Session::toast`]：一行自动消失的提示，只进 `App`，
+//! 永不进入历史。headless 运行没有屏幕，提示改写成 stderr 或步骤日志
+//! （docs/cli/headless.md）。
 
 use std::time::{Duration, Instant};
 
-use ratatui::text::Line;
-
-use zeroth::app::{AgentGroup, App, Role, ToastKind, ToolCall, ToolPlacement, TurnSummary};
+use zeroth::app::{App, ToastKind, TurnSummary};
 use zeroth::hooks::HookReport;
-use zeroth::ui;
 
 use super::Session;
 
-/// How long a transient toast stays above the box before it self-clears. See
-/// `docs/ui/toast.md`.
+/// 临时 toast 在屏幕上停留的时长，到期后由绘制 tick 自行清除。见 docs/ui/toast.md。
 const TOAST_TTL: Duration = Duration::from_secs(4);
 
 impl Session<'_> {
-    /// Whether finished lines may be committed (queued for the terminal's
-    /// scrollback) right now (invariant 4 — see the module doc). Under an
-    /// alternate-screen overlay the queued lines merely wait for the return's
-    /// flush; an open agent session view defers to a history rebuild, and so
-    /// does an active **view flow** — a screen-tall `/hooks`
-    /// page whose top sits in scrollback directly above the region: a commit
-    /// flushed now would land *between* the flowed page and its painted tail,
-    /// tearing it, so it waits in history for the flow-exit rebuild
-    /// (`docs/ui/view-flow.md`).
-    pub(crate) fn commits_allowed(&self) -> bool {
-        self.conversation.app.overlays.agent_view.is_none() && self.flowed_view.is_none()
-    }
-
-    /// Raise a transient toast and arm its expiry: set the text, stamp the
-    /// deadline `TOAST_TTL` out, and ask the frame scheduler for a draw then —
-    /// so it shows now (the caller schedules that frame) and self-clears later
-    /// even with no turn active. The draw tick clears it when due and re-arms
-    /// while it lingers. See `docs/ui/toast.md`.
+    /// 升起一条临时 toast 并设置过期时间：写入文本、记下 `TOAST_TTL` 后的
+    /// 截止时刻，并请求一帧把它画出来——调用方随后正常调度帧即可。
+    /// 绘制 tick 到期时清除它，未到期则继续为最终清除保留一帧。见 docs/ui/toast.md。
     pub(crate) fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
-        // A headless run shows nothing: what an error toast would have said
-        // is a warning on stderr instead, and an info toast is the step
-        // log's (`--verbose`, docs/cli/headless.md).
+        // headless 什么都不显示：错误 toast 变成 stderr 上的警告，信息 toast
+        // 只在 `--verbose` 的步骤日志里（docs/cli/headless.md）。
         if self.screen.is_headless() {
             let error = kind == ToastKind::Error;
             let line = zeroth::headless::toast_line(&text.into(), error, self.headless_verbose);
@@ -77,240 +41,50 @@ impl Session<'_> {
         self.frame.schedule_frame_in(TOAST_TTL);
     }
 
-    /// Commit the cell of the tool call that just resolved — the one commit
-    /// site every resolution (`ToolEnd`, a rejection, an answer, a background
-    /// launch, an interrupt) goes through.
-    ///
-    /// A read, a search or a listing joins the **open collapsed group** and
-    /// commits nothing — the strip shows the group until something that is
-    /// not part of it arrives (`docs/ui/tool-groups.md`); any other call closes
-    /// the group first, so the group's one line lands above the call's cell.
-    /// What the call itself writes comes from [`ui::tool_commit_lines`],
-    /// which reads the same history the resize repaint does: usually the
-    /// resolved call's collapsed cell.
-    ///
-    /// The viewport is reseated first, like `StreamDone` does: a `!` shell
-    /// turn's strip collapses the moment the call leaves the queue, and a
-    /// draw tick racing in ahead of the back-to-back `StreamDone` would
-    /// otherwise flush against the stale strip-inflated height and scroll the
-    /// box off the bottom (invariant 3).
-    pub(crate) fn present_tool_cell(
-        &mut self,
-        placement: ToolPlacement,
-        committing: bool,
-        width: u16,
-    ) {
-        match placement {
-            ToolPlacement::Held => return,
-            ToolPlacement::Commit { closed } => {
-                if let Some(range) = closed {
-                    self.commit_tool_group(range, committing, width);
-                }
-            }
-        }
-        let Some(lines) = ui::tool_commit_lines(
-            &self.conversation.app.conversation.history,
-            self.conversation.app.tool_queue(),
-            width,
-            self.conversation.app.path_display(),
-        ) else {
-            return;
-        };
-        if committing && !lines.is_empty() {
-            let height = self.live_region_height();
-            self.screen.set_view_height(height);
-            self.screen.insert_before(lines);
-            self.screen.insert_before(vec![Line::default()]);
-        }
+    /// 释放打开的折叠 read/search 组。组本身已经作为运行中的单元格绘制，
+    /// 释放之后，组里的记录才会出现在其余历史中；`App` 返回的历史范围
+    /// 只用于旧的内联提交，这里丢弃。
+    pub(crate) fn close_tool_group(&mut self) {
+        let _ = self.conversation.app.close_tool_group();
     }
 
-    /// Close the open collapsed read/search group, committing its one settled
-    /// line — `Read 2 files, listed 1 directory (ctrl+o to expand)` — before
-    /// whatever is not part of it reaches scrollback: a reply, a call of
-    /// another kind, a steered message, a notice, the turn's end
-    /// (`docs/ui/tool-groups.md`). A no-op with no group open, so every site
-    /// that records something calls it unconditionally.
-    pub(crate) fn close_tool_group(&mut self, committing: bool, width: u16) {
-        if let Some(range) = self.conversation.app.close_tool_group() {
-            self.commit_tool_group(range, committing, width);
-        }
-    }
-
-    /// Commit the closed group over `range` of history. The App has already
-    /// let the group go, so a commit the view defers (an agent session view,
-    /// a flowed page) is regenerated by the rebuild from history.
-    fn commit_tool_group(&mut self, range: std::ops::Range<usize>, committing: bool, width: u16) {
-        if !committing {
-            return;
-        }
-        let lines = ui::tool_group_lines(
-            &self.conversation.app.conversation.history[range],
-            width,
-            self.conversation.app.path_display(),
-        );
-        // The group's live cell leaves the strip as its line commits, so the
-        // viewport is reseated first (invariant 3).
-        let height = self.live_region_height();
-        self.screen.set_view_height(height);
-        self.screen.insert_before(lines);
-        self.screen.insert_before(vec![Line::default()]);
-    }
-
-    /// Record a hook note and commit its cell — the `● Ran 1 Stop hook`
-    /// the report draws (`docs/tools/hooks.md` *The hook-run cell*); a note with no
-    /// report records cell-less, as it always has. The caller has finalised
-    /// the streamed text before it (invariant 4). A cell is no part of an
-    /// open read/search group, so the group's line commits above it, and the
-    /// viewport is reseated first, the tool cell's dance (invariant 3).
-    pub(crate) fn commit_hook_note(
-        &mut self,
-        label: &str,
-        text: &str,
-        report: Option<HookReport>,
-        committing: bool,
-        width: u16,
-    ) {
-        let cell = report
-            .as_ref()
-            .map(|report| ui::hook_report_lines(report, width));
-        if cell.is_some() {
-            self.close_tool_group(committing, width);
+    /// 记录一条钩子注记（`● Ran 1 Stop hook` 单元格及其后文），有报告时
+    /// 先释放打开的 read/search 组，使组的那一行排在它上面。调用方已经
+    /// 收束了它前面的流式文本（docs/tools/hooks.md）。
+    pub(crate) fn commit_hook_note(&mut self, label: &str, text: &str, report: Option<HookReport>) {
+        if report.is_some() {
+            self.close_tool_group();
         }
         self.conversation.app.record_hook_note(label, text, report);
-        if committing && let Some(lines) = cell {
-            let height = self.live_region_height();
-            self.screen.set_view_height(height);
-            self.screen.insert_before(lines);
-            self.screen.insert_before(vec![Line::default()]);
-        }
     }
 
-    /// Commit a one-off notice to scrollback + history, finalising any in-flight
-    /// streamed segment first so the notice slots in order — the same flush
-    /// trick a tool call uses. The shared body of [`Session::commit_error_notice`]
-    /// and [`Session::commit_system_notice`] (they differ only in role and
-    /// recorder). Only reached in the conversation view, so it never writes the
-    /// alternate screen.
-    fn commit_notice(&mut self, role: Role, record: fn(&mut App, &str), text: &str) {
-        let width = self.screen.screen().width;
-        let committing = self.commits_allowed();
-        // A notice is no part of an open read/search group (docs/ui/tool-groups.md).
-        self.close_tool_group(committing, width);
-        if let Some(segment) = self.conversation.app.flush_streaming_segment()
-            && committing
-        {
-            self.screen
-                .insert_before(self.view.render.finish(&segment, width));
-            self.screen.insert_before(vec![Line::default()]);
-            self.view.render.reset();
-        }
+    /// 记录一条一次性通知（错误或系统消息）：先释放组、收束进行中的流式
+    /// 片段，再追加记录，因此通知在历史中排在它打断的文本之后。
+    /// [`Session::commit_error_notice`] 与 [`Session::commit_system_notice`]
+    /// 的公共体，二者只差记录函数。
+    fn commit_notice(&mut self, record: fn(&mut App, &str), text: &str) {
+        // 通知不属于任何打开的 read/search 组（docs/ui/tool-groups.md）。
+        self.close_tool_group();
+        let _ = self.conversation.app.flush_streaming_segment();
         record(&mut self.conversation.app, text);
-        if committing {
-            self.screen
-                .insert_before(ui::message_lines(role, text, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
     }
 
-    /// Commit a red error notice (a Ctrl+V clipboard failure, a failed
-    /// `/resume` load) — [`Session::commit_notice`] as [`Role::Error`]. See
-    /// `docs/input/image-paste.md`.
+    /// 记录一条红色错误通知（Ctrl+V 剪贴板失败、`/resume` 载入失败）。
+    /// 见 docs/input/image-paste.md。
     pub(crate) fn commit_error_notice(&mut self, text: &str) {
-        self.commit_notice(Role::Error, App::record_error_message, text);
+        self.commit_notice(App::record_error_message, text);
     }
 
-    /// Commit a cyan system notice — the empty `!` shell's hint —
-    /// [`Session::commit_notice`] as [`Role::System`].
+    /// 记录一条青色系统通知——空 `!` shell 的提示。
     pub(crate) fn commit_system_notice(&mut self, text: &str) {
-        self.commit_notice(Role::System, App::record_system_message, text);
+        self.commit_notice(App::record_system_message, text);
     }
 
-    /// Commit a dead turn's remains to scrollback — the kept partial reply,
-    /// every tool call the death resolved as failed (the running one and each
-    /// `⎿ Waiting…` sibling of its batch), the agent group it interrupted, then
-    /// the red notice, each with a trailing blank spacer — after reseating the
-    /// viewport to its idle height (the `StreamDone` dance, so the box stays
-    /// flush at the bottom as the streaming strip clears). The shape shared by
-    /// the Esc interrupt ([`App::interrupt_turn`]) and a backend
-    /// `StreamEvent::Error` ([`App::fail_stream`]); the caller guarantees the
-    /// conversation view.
-    ///
-    /// `notice` is `None` for a `!` shell interrupt, whose `⎿ Interrupted by
-    /// user` cell (its one `tools` entry) already says it — committing a second
-    /// `Conversation interrupted` line would be redundant (`docs/input/interrupt.md`,
-    /// req 2). A backend error always passes `Some` (the error text is its
-    /// terminal notice).
-    ///
-    /// [`App::interrupt_turn`]: zeroth::app::App::interrupt_turn
-    /// [`App::fail_stream`]: zeroth::app::App::fail_stream
-    pub(crate) fn commit_turn_failure(
-        &mut self,
-        partial: Option<String>,
-        tools: &[ToolCall],
-        agents: Option<AgentGroup>,
-        notice: Option<&str>,
-    ) {
-        // The caller guarantees the conversation view, but a backend error can
-        // still land while a framed view's flow covers the screen — the
-        // remains are recorded in history either way, and the flow-exit
-        // rebuild regenerates them (`docs/ui/view-flow.md`).
-        if !self.commits_allowed() {
-            return;
-        }
-        let width = self.screen.screen().width;
-        let height = self.live_region_height();
-        self.screen.set_view_height(height);
-        if let Some(partial) = partial {
-            self.screen
-                .insert_before(self.view.render.finish(&partial, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
-        // Every call the death resolved — the running one and each `⎿
-        // Waiting…` sibling behind it — in the batch's order
-        // (`docs/input/interrupt.md`). Read
-        // back off the history by count: the notice is already recorded
-        // behind them, so the history no longer ends at a cell. The viewport
-        // was reseated just above.
-        let lines = ui::resolved_tools_commit_lines(
-            &self.conversation.app.conversation.history,
-            tools.len(),
-            width,
-            self.conversation.app.path_display(),
-        );
-        if !lines.is_empty() {
-            self.screen.insert_before(lines);
-            self.screen.insert_before(vec![Line::default()]);
-        }
-        // The agent group the death resolved (its members marked interrupted) —
-        // the red tree cell, before the notice (docs/agents/agent-tool.md).
-        if let Some(group) = agents {
-            self.screen
-                .insert_before(ui::agent_group_lines(&group, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
-        if let Some(notice) = notice {
-            self.screen
-                .insert_before(ui::message_lines(Role::Error, notice, width));
-            self.screen.insert_before(vec![Line::default()]);
-        }
-    }
-
-    /// Record a turn's receipt — the dim `Worked for 12s · …` summary — and
-    /// commit it under a blank spacer: the last thing a turn adds, whether it
-    /// finished (`StreamDone`) or was interrupted under its notice
-    /// (`docs/input/interrupt.md`). The caller settles the turn's held background
-    /// completions first, so they land above it (`docs/tools/background.md`).
+    /// 记录回合回执（`Worked for 12s · …`）：回合的最后一笔，无论正常结束
+    /// （`StreamDone`）还是在中断通知之下结束（docs/input/interrupt.md）。
+    /// 调用方先落定回合暂存的 background 完成项，它们会排在回执上面
+    /// （docs/tools/background.md）。
     pub(crate) fn commit_turn_summary(&mut self, summary: TurnSummary) {
         self.conversation.app.record_turn_summary(summary);
-        if self.commits_allowed() {
-            let width = self.screen.screen().width;
-            self.screen.insert_before(ui::review_turn_summary_lines(
-                &self.conversation.app.conversation.history,
-                self.conversation.app.conversation.history.len() - 1,
-                width,
-                self.conversation.app.path_display(),
-            ));
-            self.screen.insert_before(vec![Line::default()]);
-        }
     }
 }

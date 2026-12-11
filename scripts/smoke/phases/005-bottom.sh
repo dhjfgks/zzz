@@ -14,10 +14,16 @@ SESS5="${S}_bottom"
 launch "$SESS5" 40 12
 submit "$SESS5" "hello there"
 
-# Settle: wait for the closing paragraph to be committed, and for two
-# consecutive captures to agree, so the bottom rows are measured in the final
-# layout rather than mid-stream.
-pane5="$(wait_settled 12 "$SESS5" -F "$SETTLED_REPLY")"
+# 全屏契约：回合结束时状态行消失即“结束”，摘要行落在会话历史里（可能在可见
+# 窗口上方），所以先等回合真正开始、再等它空闲，然后 C-End 回尾读可见屏的
+# 底部布局。不要用 wait_settled 等 SETTLED_REPLY 出现在可见屏——长回复锚在
+# 首行，收尾的 handoff 句会在窗口下方。
+wait_for 15 "$SESS5" -E "^● [A-Z][a-z]+… \\(|^$SUMMARY_RE" || fail "the turn never started on the short terminal"
+wait_turn_idle 25 "$SESS5" || fail "the reply never finished on the short terminal (Phase 5 could not settle)"
+keys "$SESS5" C-End
+sleep 0.3
+pane5="$(pane "$SESS5")"
+hist5="$(pane "$SESS5" -S)"
 echo "==== captured pane (box settled at the bottom after the reply) ===="
 printf '%s\n' "$pane5"
 
@@ -38,12 +44,12 @@ blanks5="$(printf '%s\n' "$pane5" | awk '
 	}')"
 tmux kill-session -t "$SESS5" 2>/dev/null
 
-if ! has "$pane5" -F "$SETTLED_REPLY"; then
+if ! has "$hist5" -F "$SETTLED_REPLY"; then
 	fail "the reply never finished on the short terminal (Phase 5 could not settle)"
 else
 	# A finished turn swaps the live status line for its committed summary,
-	# so the past-tense receipt has to be present.
-	expect_has "$pane5" -E "^$SUMMARY_RE" "the committed turn summary ('Worked for Ns') was not shown after the reply finished"
+	# so the past-tense receipt has to be present in the history window.
+	expect_has "$hist5" -E "^$SUMMARY_RE" "the committed turn summary ('Worked for Ns') was not shown after the reply finished"
 	if [ "${blanks5:-99}" -ne 0 ]; then
 		fail "$blanks5 blank row(s) left below the input box after the reply settled — the box should stay flush at the bottom"
 	fi

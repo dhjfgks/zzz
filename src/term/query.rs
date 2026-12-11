@@ -1,4 +1,4 @@
-//! 启动时的那次读取：[`InlineViewport::init`] 在第一帧之前向终端问的话，
+//! 启动时的那次读取：[`Screen::init`] 在第一帧之前向终端问的话，
 //! 以及把回答归类的纯扫描器。
 //!
 //! 不变量 1 只允许一个 stdin 读者，而循环的 `EventStream` 还不存在时，光标
@@ -14,7 +14,7 @@
 //! 循环在第一次 `select!` 之前先重放。光标报告之后的内容这里一个字节都
 //! 不读。
 //!
-//! [`InlineViewport::init`]: super::InlineViewport::init
+//! [`Screen::init`]: super::Screen::init
 
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Position;

@@ -1,17 +1,14 @@
-# Overlay 重绘：diff 基线、静默帧与离开时的补绘
+# Overlay 重绘：diff 基线、静默帧与页面切换
 
-这一页记 alternate screen 上 overlay 的重绘规则，被 `term.rs`、`src/tui/view.rs`、
+这一页记 alternate screen 上帧与 overlay 的重绘规则，被 `term.rs`、`src/tui/view.rs`、
 `docs/research/tui-rendering.md`、`docs/slash-commands/diff.md` 引用。
 
-## 两张基线，不能混
+## 一张基线
 
-- `baseline`：**内联** live region 的上次 buffer，让几何相同的后续 `draw` 只发变化的单元格
-  （一次单字符编辑只传几个）。任何把它下面的屏幕内容移走的事都会让它失效：`insert_before`、
-  `reflow`、overlay、resize。
-- `overlay_prev`：**alternate screen** 上上次画的帧，`draw_overlay` 的 diff 基线。每次进入、
-  退出、写入失败都会丢弃它——这些操作让 alt screen 处于旧基线不再描述的状态。
-
-overlay 的进入/退出会有意清掉 `baseline`（两者在不同屏幕、不同区域）。
+`overlay_prev` 是整个屏幕上次画出的帧，也是对话帧与 overlay 帧共同的 diff 基线。
+每一帧只在几何相同（同尺寸）时与它比较，只发变化的单元格；一次单字符编辑通常
+只传几个单元格。resize、进入/退出 overlay、写入失败都会丢弃它——这些操作让屏幕
+处于旧基线不再描述的状态。
 
 ## `Unchanged`：静止的页面在传输线上静默
 
@@ -27,12 +24,12 @@ Ctrl+O / Ctrl+D 在回合结束前根本无法选中复制文本。`Unchanged` �
 diff 来自 `Buffer::diff`，`visible_cells` 的宽字形与 VS16 处理也取自那里，所以部分重绘不会
 撕裂完整绘制能正确处理的表格。
 
-## 离开的原子性
+## 页面切换的原子性
 
-`exit_overlay` 的离开等待返回重绘：下一次 `draw` / `reflow` 在同步更新**内部**发出
-`LeaveAlternateScreen`，于是切回与内联补绘构成一个呈现状态，而不是先闪出一个过时的主屏幕
-（`overlay_pending_leave`）。主屏幕仍持有 overlay 离开时的内联会话——overlay 延迟提交且从不
-移动 viewport——所以返回不需要重新上传图片（`docs/ui/images.md`）。
+overlay 只是同一屏幕上的另一帧：`enter_overlay` / `exit_overlay` 丢弃旧的 diff 基线，
+由下一次绘制整屏重画。对话与 overlay 共用 `overlay_prev`，因此从 Ctrl+O / Ctrl+D /
+`/resume` 返回时不会先闪出一个过时的页面，也不会重传图片——整个会话期间屏幕缓冲
+和图片传输都没有变（`docs/ui/images.md`）。
 
 ## 测试对应
 

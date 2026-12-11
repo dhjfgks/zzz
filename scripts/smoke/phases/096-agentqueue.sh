@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 96 — the agent session view has the SAME mid-turn queue the main one has
+# Phase 96 — 子 agent 会话的轮中排队与主会话一致
 
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
@@ -17,21 +17,23 @@ sleep 0.7
 tmux send-keys -t "$SESSION" -l "launch a subagent that streams a table"
 sleep 0.3
 tmux send-keys -t "$SESSION" Enter
-wait_for 20 "$SESSION" -F "Stream a comparison table" # 后台启动把它的行放到花名册
-# ↓ 打开花名册并停在 `● main`，再按 ↓ 移到该 agent，Enter 打开它的会话
+wait_for 20 "$SESSION" -F "Stream a comparison table" # 后台启动把它的标签放到会话条
+# ↓ 聚焦会话条并停在 `● main`，再按 → 移到该 agent，Enter 打开它的会话
 # 视图（演示的预滚时间为这一步留好了时间）。
 tmux send-keys -t "$SESSION" Down
 sleep 0.15
-tmux send-keys -t "$SESSION" Down
+tmux send-keys -t "$SESSION" Right
 sleep 0.15
 tmux send-keys -t "$SESSION" Enter
-sleep 0.3
+# 先认它自己的启动提示，再发送消息；只认任务名会误中主会话的启动单元格。
+wait_for 5 "$SESSION" -E '^❯ Compare four languages' ||
+	fail "the agent's session view did not open on its own task"
 submit "$SESSION" "also add Elixir"
 
 # 等消息以缩进行等待在输入框上方，而不是被提交。
 PENDING_FRAME=""
 for _ in $(seq 1 40); do
-	frame="$(tmux capture-pane -t "$SESSION" -p)"
+	frame="$(pane "$SESSION")"
 	if printf '%s' "$frame" | grep -qF "  ❯ also add Elixir"; then
 		PENDING_FRAME="$frame"
 		break
@@ -47,12 +49,13 @@ else
 	printf '%s\n' "$PENDING_FRAME" | grep -F "❯ also add Elixir"
 fi
 
-# 等它的循环在轮次边界读走消息，此时仍在运行。
+# 轮次边界读走消息时仍在运行：状态与排队区只在可见屏上，不能用 -S 翻历史。
+# 启动提示可能已经滚出当前屏，先用会话条的实心标签确认归属；落定后再查完整历史。
 DELIVERED_FRAME=""
 for _ in $(seq 1 300); do
-	frame="$(tmux capture-pane -t "$SESSION" -p -S -200)"
-	if printf '%s' "$frame" | grep -qE '^❯ also add Elixir$' &&
-		printf '%s' "$frame" | grep -qF "esc to interrupt"; then
+	frame="$(pane "$SESSION")"
+	if has "$frame" -E '^❯ also add Elixir$' &&
+		has "$frame" -F "esc to interrupt"; then
 		DELIVERED_FRAME="$frame"
 		break
 	fi
@@ -60,23 +63,42 @@ for _ in $(seq 1 300); do
 done
 if [ -z "$DELIVERED_FRAME" ]; then
 	fail "the agent never took the queued message into its running turn ('❯ also add Elixir' at column 0 while its status line was still up)"
-	echo "---- the last frame seen ----" >&2
-	tmux capture-pane -t "$SESSION" -p -S -200 >&2
+	dump "the last frame seen" "$(pane "$SESSION")"
 else
-	echo "==== Phase 96: taken into the agent's own turn, after its write batch ===="
-	printf '%s\n' "$DELIVERED_FRAME" | grep -E "Wrote 3 lines to notes/sources.md|^❯ also add Elixir$"
-	# 它落在 AGENT 的转录上——在启动提示词之下、结束本轮的批次之后——
-	# 而不是主会话上。
-	expect_has "$DELIVERED_FRAME" -F "Compare four languages" "the delivered message is not on the agent's own transcript (its launch prompt is gone from the view)"
+	dump "taken into the agent's own running turn" "$DELIVERED_FRAME"
+	expect_has "$DELIVERED_FRAME" -E '^◯ main  ● Stream a comparison table$' \
+		"the delivered message is not in the viewed agent's session"
 fi
+wait_turn_idle 30 "$SESSION" || fail "the agent's running turn never settled"
+# 回到尾部再读整段历史：窗口顶部的 pin 摘要行会在拼接结果里复制一份
+# 已投递气泡（`❯ also add Elixir`），跟随状态下没有这一行。
+keys "$SESSION" PageUp
+sleep 0.2
+keys "$SESSION" C-End
+sleep 0.3
+AGENT_HISTORY="$(pane "$SESSION" -S)"
+dump "the agent's whole history" "$AGENT_HISTORY"
+expect_has "$AGENT_HISTORY" -F "Compare four languages" \
+	"the delivered message is not on the agent's own transcript"
+expect_eq "$(grep -cE '^❯ also add Elixir$' <<<"$DELIVERED_FRAME")" "1" \
+	"the queued message should become exactly one agent user bubble"
+write_at="$(grep -nF 'Wrote 3 lines to notes/sources.md' <<<"$AGENT_HISTORY" | head -1 | cut -d: -f1)"
+delivered_at="$(grep -nE '^❯ also add Elixir$' <<<"$AGENT_HISTORY" | head -1 | cut -d: -f1)"
+[ -n "$write_at" ] && [ -n "$delivered_at" ] && [ "$write_at" -lt "$delivered_at" ] ||
+	fail "the queued message was not delivered after the agent's write batch"
 
-# Esc 回主会话：它的 purge-rebuild 不能留下任何属于 agent 会话的消息。
-tmux send-keys -t "$SESSION" Escape
-sleep 0.6
-MAIN_AFTER="$(tmux capture-pane -t "$SESSION" -p -S -200)"
-if printf '%s' "$MAIN_AFTER" | grep -qF "also add Elixir"; then
-	fail "the agent's message leaked into the MAIN conversation on return"
-	printf '%s\n' "$MAIN_AFTER" >&2
-fi
+# 用会话条明确切回 main，避免 Esc 只把焦点从条交回 composer、视图仍未切换。
+keys "$SESSION" Down
+keys "$SESSION" Left
+keys "$SESSION" Enter
+# 主会话的条以 `● main` 开头；agent 视图里 main 会降为 `◯ main`。
+wait_for 5 "$SESSION" -E '^● main' ||
+	fail "the session bar did not return to the main conversation"
+wait_turn_idle 30 "$SESSION" || fail "the main conversation never settled after the agent returned"
+MAIN_AFTER="$(pane "$SESSION" -S)"
+expect_has "$MAIN_AFTER" -E '^❯ launch a subagent that streams a table$' \
+	"the main conversation lost its launch message on return"
+expect_lacks "$MAIN_AFTER" -F "also add Elixir" \
+	"the agent's message leaked into the MAIN conversation on return"
 tmux kill-session -t "$SESSION" 2>/dev/null
 echo "==== Phase 96: the subagent session's mid-turn queue matches the main one ===="

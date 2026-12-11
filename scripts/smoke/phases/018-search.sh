@@ -12,7 +12,9 @@ smoke_begin
 # "no match" 并恢复草稿；Esc 只关闭搜索，不退出程序。
 SESSION="${S}_search"
 visible_screen() { tmux capture-pane -t "$SESSION" -p; }
-recent_screen() { tmux capture-pane -t "$SESSION" -p -S -60; }
+# 搜索行和预览都在当前帧的 footer；翻历史会把 C-Home/PageDown 送进搜索框，
+# 把搜索本身弄坏。搜索期间只读可见屏。
+recent_screen() { visible_screen; }
 
 launch "$SESSION" 80 24
 submit "$SESSION" "alpha bravo"

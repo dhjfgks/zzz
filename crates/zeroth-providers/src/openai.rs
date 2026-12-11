@@ -65,6 +65,8 @@ pub struct StreamOutcome {
     pub anthropic_thinking: Option<Vec<crate::wire::AnthropicThinkingBlock>>,
     /// Responses API reasoning items, encrypted content included.
     pub responses_reasoning: Option<Vec<serde_json::Value>>,
+    /// 带阶段标记的响应条目，按原顺序回放正文、调用和加密推理。
+    pub responses_output: Option<Vec<serde_json::Value>>,
 }
 
 /// Why a stream ended, in the crate's own vocabulary. Every wire's spelling
@@ -196,6 +198,7 @@ impl OpenAiClient {
         self.cfg.service_tier = None;
         self.cfg.vision = None;
         self.cfg.thinking = None;
+        self.cfg.thinks = false;
         self
     }
 

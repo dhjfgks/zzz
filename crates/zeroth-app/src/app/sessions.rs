@@ -52,8 +52,7 @@ impl App {
     /// Whether workspace tab controls may act on the current frame.
     #[must_use]
     pub fn session_tabs_available(&self) -> bool {
-        self.fullscreen
-            && self.nav.view == View::Conversation
+        self.nav.view == View::Conversation
             && !self.modal_open()
             && self.menus.config_review.is_none()
             && self.overlays.history_search.is_none()
@@ -106,6 +105,15 @@ impl App {
                     .checked_sub(1)
                     .and_then(|i| self.sessions().get(i).map(|run| run.id.clone()));
                 return Some(self.select_session_tab(id.as_deref()));
+            }
+            // `x` stops the agent whose tab is focused — the old footer roster's
+            // stop key, now on the session bar. On `● main` there is nothing to
+            // stop; consume it so it does not type into the composer.
+            (KeyCode::Char('x'), KeyModifiers::NONE) => {
+                let id = index
+                    .checked_sub(1)
+                    .and_then(|i| self.sessions().get(i).map(|run| run.id.clone()));
+                return Some(id.map_or(Action::None, Action::StopAgent));
             }
             (KeyCode::Up | KeyCode::Esc, KeyModifiers::NONE)
             | (KeyCode::Char('c'), KeyModifiers::CONTROL) => self.focus_workspace_composer(),

@@ -14,20 +14,19 @@ smoke_begin
 # tail-follows into whatever is left, so box, band and status line coexist.
 # This phase drives the reported size, once with each of the three bands.
 sid="${S}_bandpreview"
+# 全屏契约：表格不再是输入框上方的“预览槽”，而是对话里的流式单元格，因此
+# band 只需在**回合仍在进行**时打开即可覆盖“band + 状态条 + composer 共存”。
+# 用 ZEROTH_CHUNK_DELAY_MS=120 让表格慢流，等待时间足够打开 band。
 for band_key in "/" "?" "@s"; do
 	tmux kill-session -t "$sid" 2>/dev/null
-	launch "$sid" 51 24
+	launch "$sid" 51 24 "env $CFG_ENV_NOHIST ZEROTH_CHUNK_DELAY_MS=120 $BIN"
 	submit "$sid" "response again but now with table"
 
-	# The block must be genuinely taller than the region's slack: at 51
-	# columns each record renders as four stacked lines, and the preview slot
-	# is capped at `PREVIEW_MAX_ROWS` (10) so the whole terminal stays
-	# scrollable — the fifth record fills it. Wait for that record by name:
-	# an early one (`Shell Command`, record four) drops out of the tail as
-	# later records stream, and a late one (`Regex`) lands too close to the
-	# turn's end for the band to open mid-stream.
-	if ! wait_for 25 "$sid" -F "Name: JavaScript"; then
-		fail "the table demo never streamed past the region's slack"
+	# 全屏的主会话没有独立的预览槽：流式回复就在会话窗口里，窗口自动锚在
+	# 答复首行。等表格的引导句出现（它在锚点上，一定可见），band 才有“正在
+	# 流式的长内容”可叠。
+	if ! wait_for 25 "$sid" -F "Here's a table"; then
+		fail "the table demo never started streaming"
 	fi
 
 	type_text "$sid" "$band_key"
@@ -56,9 +55,9 @@ for band_key in "/" "?" "@s"; do
 	esac
 	expect_has "$band_pane" -E "$band_probe" "the '$band_key' band did not open"
 
-	# The preview yielded, not the composer: the forming block is still
-	# there, tail-following into the rows that remain.
-	expect_has "$band_pane" -E "(Code Snippet|│)" "the forming table vanished from the strip entirely"
+	# The live turn still owns the conversation: the forming table is still
+	# there above the band, tail-following into the rows that remain.
+	expect_has "$band_pane" -E "(Here's a table|Code Snippet|ID: [0-9])" "the streaming conversation vanished under the band"
 done
 tmux kill-session -t "$sid" 2>/dev/null
 note "a band opened under a tall streaming preview keeps the composer"

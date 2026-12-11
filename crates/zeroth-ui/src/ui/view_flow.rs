@@ -112,7 +112,7 @@ pub struct ViewFlow {
 ///
 /// 每个分支都返回页面**连同**其流动签名的依据，这样视图不可能在没说明
 /// 哪些变化重要的前提下获得流动资格。
-fn visible_page(app: &App, width: u16, term_height: u16) -> Option<FlowPage> {
+fn visible_page(app: &App, width: u16, term_height: u16, live_height: u16) -> Option<FlowPage> {
     if app.ask().is_some() {
         // `AskUserQuestion` 模态（`docs/tools/ask.md`）：旧实现从顶部裁剪，
         // 在矮终端上会把 chip 条、问题与首批选项一起丢进任何缓冲区都没有。
@@ -263,8 +263,11 @@ fn visible_page(app: &App, width: u16, term_height: u16) -> Option<FlowPage> {
     // 冻结（`docs/ui/strip-flow.md`）。放在最后，因为上面的每个分支都替代
     // 了编辑器 —— `view_split` 为它们挤压流式条，那里流动的是视图自己的
     // 页面。
-    let painted = super::layout::strip_paint_rows(app, width, term_height);
-    let preview_n = super::live::strip_content_preview_rows(app, width, term_height);
+    // `live_height` 是实时区域**实际**分到的高度（拥有屏幕的模式会让至少
+    // 一行给会话窗口）；只有流式条这个分支在乎它，上面的框架视图替代了
+    // 编辑器、按整个终端绘制。
+    let painted = super::layout::strip_paint_rows(app, width, live_height);
+    let preview_n = super::live::strip_content_preview_rows(app, width, live_height);
     // 先看行数 —— 这个检查每个绘制 tick 都跑，放得下的流式条不能付出整次
     // 构建的代价（`strip_content_rows`）。
     if super::live::strip_content_rows(app, width, preview_n) <= painted {
@@ -289,11 +292,36 @@ fn visible_page(app: &App, width: u16, term_height: u16) -> Option<FlowPage> {
 /// `RESIZE_REFLOW_MAX_ROWS`），这样病态的页面也无法让一次导航变成无界写入。
 #[must_use]
 pub fn view_flow(app: &App, width: u16, term_height: u16, max_rows: usize) -> Option<ViewFlow> {
+    view_flow_in(app, width, term_height, term_height, max_rows)
+}
+
+/// [`view_flow`]，带实时区域**实际**分到的高度 `live_height`。拥有屏幕的
+/// 模式会让至少一行给会话窗口，所以流式条那段切片比整个终端矮一行——用
+/// `term_height` 判定会以为行都画得下，那行冻结内容便无声消失
+/// （`docs/ui/strip-flow.md`）。
+#[must_use]
+pub fn view_flow_squeezed(
+    app: &App,
+    width: u16,
+    term_height: u16,
+    live_height: u16,
+    max_rows: usize,
+) -> Option<ViewFlow> {
+    view_flow_in(app, width, term_height, live_height, max_rows)
+}
+
+fn view_flow_in(
+    app: &App,
+    width: u16,
+    term_height: u16,
+    live_height: u16,
+    max_rows: usize,
+) -> Option<ViewFlow> {
     let FlowPage {
         mut lines,
         basis,
         painted,
-    } = visible_page(app, width, term_height)?;
+    } = visible_page(app, width, term_height, live_height)?;
     // 绘制尾部就是页面最后 `painted` 行 —— 框架视图是整个终端，流式条是它
     // 自己那段切片。它们上方的所有内容都会流动。
     let hidden = view_body_skip(lines.len(), painted);

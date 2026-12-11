@@ -39,7 +39,7 @@ done
 REST_FULL=""
 REST_VISIBLE=""
 for _ in $(seq 1 300); do # 最多 ~30s
-	full="$(tmux capture-pane -t "$SESSION" -p -S -120)"
+	full="$(pane "$SESSION" -S)"
 	visible="$(tmux capture-pane -t "$SESSION" -p)"
 	if printf '%s' "$full" | grep -qF "$SETTLED_REPLY" &&
 		! printf '%s' "$visible" | grep -qF "esc to interrupt"; then
@@ -56,7 +56,7 @@ done
 # Ctrl+O 转录保留会话中隐藏的记录。
 tmux send-keys -t "$SESSION" C-o
 sleep 0.5
-OVERLAY_FRAME="$(tmux capture-pane -t "$SESSION" -p -S -120)"
+OVERLAY_FRAME="$(pane "$SESSION" -S)"
 tmux send-keys -t "$SESSION" C-o
 sleep 0.3
 echo "==== Phase 69: captured pane (mid-turn checklist) ===="

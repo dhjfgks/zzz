@@ -8,8 +8,8 @@ use super::*;
 const LOGIN_KEY_ROWS: u16 = 7;
 use crate::ui::layout::{PREVIEW_MAX_ROWS, live_layout};
 use crate::ui::theme::{
-    GAP_ROWS, HOOKS_DETAIL_HINT, HOOKS_HINT, INPUT_CHROME_ROWS, LIVE_MIN_HEIGHT, MENU_MAX_ROWS,
-    MODEL_INDENT, STATUS_GAP_ROWS, STATUS_ROWS,
+    HOOKS_DETAIL_HINT, HOOKS_HINT, INPUT_CHROME_ROWS, LIVE_MIN_HEIGHT, MENU_MAX_ROWS, MODEL_INDENT,
+    STATUS_GAP_ROWS, STATUS_ROWS,
 };
 use crate::ui::wrap::cols;
 use zeroth_model::hooks::{HooksFile, HooksOverview};
@@ -112,32 +112,22 @@ fn overlay_seat(
 }
 
 #[test]
-fn preview_rows_reports_the_injected_stream_preview_height() {
-    // 只有边界的 StreamRender 知道多行预览的高度，所以由它注入行数
-    // （`set_stream_preview_rows`，沿用 set_status_times 的模式），
-    // `preview_rows` 据此预留——绘制注入之前按 1 行（单行预览）计，
-    // 空闲时为 0。
+fn preview_rows_reserves_nothing_for_the_main_conversation() {
+    // 唯一的界面把对话画成尾部，实时单元格被并入其中：输入框上方的条带
+    // 没有预览槽，注入的预览高度也改变不了这一点。
     let mut state = App::new();
     state.begin_stream();
     state.push_chunk("| a | b |\n|---|---|\n| 1 | 2 |");
-    assert_eq!(
-        preview_rows(&state, 40),
-        1,
-        "default: the single-row preview"
-    );
+    assert_eq!(preview_rows(&state, 40), 0, "no preview slot");
     state.set_stream_preview_rows(5);
     assert_eq!(
         preview_rows(&state, 40),
-        5,
-        "the injected height is reserved"
+        0,
+        "the injected height cannot open a slot that does not exist"
     );
     state.finish_stream();
     state.end_turn(1);
-    assert_eq!(
-        preview_rows(&state, 40),
-        0,
-        "idle reserves nothing, however stale the injected count"
-    );
+    assert_eq!(preview_rows(&state, 40), 0, "still nothing when idle");
 }
 
 #[test]
@@ -535,11 +525,11 @@ fn key_onboarding_height_covers_both_steps() {
 }
 
 #[test]
-fn the_model_picker_reserves_the_running_tool_strip_above_it() {
-    // 用户报告：回合中打开 `/model` 会让 spinner 状态行和运行中工具的活动
-    // 单元格消失——选择器占用了 *整个* 区域，而它本应只替换输入区。现在
-    // 它遵循 ↓ 管理带的规则（`docs/tools/background.md`）：流式条在选择器
-    // 自身边框之上保留自己的行。
+fn the_model_picker_keeps_the_status_strip_above_it() {
+    // 用户报告：回合中打开 `/model` 会让 spinner 状态行消失——选择器占用了
+    // *整个* 区域，而它本应只替换输入区。现在它遵循 ↓ 管理带的规则
+    // （`docs/tools/background.md`）：流式条在选择器自身边框之上保留状态行。
+    // 运行中的工具格属于对话尾部，不在输入区上方（`docs/ui/full-screen.md`）。
     let mut state = App::new();
     state.begin_stream();
     state.start_tool(
@@ -550,13 +540,16 @@ fn the_model_picker_reserves_the_running_tool_strip_above_it() {
     state.open_model_picker("a");
     state.set_models(three_models());
     let preview = preview_rows(&state, 74);
-    assert!(preview > 0, "the running tool previews mid-turn");
-    let strip = preview + GAP_ROWS + STATUS_ROWS + STATUS_GAP_ROWS;
+    assert_eq!(
+        preview, 0,
+        "the live cell lives in the conversation, not the strip"
+    );
+    let strip = STATUS_ROWS + STATUS_GAP_ROWS;
     // 10 行外框 + 3 行列表，叠在流式条之上。
     assert_eq!(
         model_picker_height(&state, 74, 40),
         Some(strip + 13),
-        "the picker keeps the streaming strip above its own frame"
+        "the picker keeps the status strip above its own frame"
     );
     // 排队的后续消息和提示条也搭在流式条上——与输入区路径预留的是同一
     // 批行。
@@ -581,15 +574,18 @@ fn the_model_picker_reserves_the_running_tool_strip_above_it() {
 }
 
 #[test]
-fn the_login_flow_reserves_the_strip_above_it() {
+fn the_login_flow_reserves_the_status_strip_above_it() {
     // `/login` 因与 `/model` 相同的原因可在回合中打开，所以它上方同样保留
-    // 流式条——这里是一行流式回复预览。
+    // 状态行；流式回复属于对话尾部，不占条带预览槽。
     let mut state = login_app_provider();
     state.begin_stream();
     state.push_chunk("let me look that up");
     let preview = preview_rows(&state, 74);
-    assert_eq!(preview, 1, "a streaming reply previews its last row");
-    let strip = preview + GAP_ROWS + STATUS_ROWS + STATUS_GAP_ROWS;
+    assert_eq!(
+        preview, 0,
+        "the streaming reply lives in the conversation tail"
+    );
+    let strip = STATUS_ROWS + STATUS_GAP_ROWS;
     // Provider 步骤：8 行外框 + 2 行 provider，叠在流式条之上。
     assert_eq!(key_onboarding_height(&state, 74, 40), Some(strip + 10));
     // 密钥步骤高度固定——同样叠在这条流式条之上。
@@ -647,33 +643,24 @@ fn a_squeezed_region_keeps_the_picker_whole_and_drops_strip_rows() {
 }
 
 #[test]
-fn a_squeezed_pickers_strip_drops_preview_rows_not_the_status_line() {
-    // 压缩的另一半：流式条如何处理剩下的行。一个很高的成形表格会索要
-    // 全部行数，画在预览槽下方的状态行于是掉出了自己流式条的底部。
-    // `render_strip_above` 会把预览放进 `view_split` 实际留下的行里，与
-    // 输入区里 `preview_budget` 的次序一致（`docs/ui/table-streaming.md`）。
+fn a_squeezed_picker_keeps_the_status_line() {
+    // 唯一界面没有预览槽：小终端上打开选择器时，成形表格留在对话尾部，
+    // 流式条只欠状态行，输入区仍完整。
     let mut state = table_app(30);
     state.set_status_times(Duration::from_secs(9), None);
     state.open_model_picker("a");
     state.set_models(three_models());
     let (width, term) = (60u16, 20u16);
     let h = model_picker_height(&state, width, term).unwrap();
-    assert_eq!(h, term, "the region really is clamped to the terminal");
+    assert!(h <= term, "the region fits the terminal: {h} of {term}");
     let mut buf = buffer(width, h);
-    let preview: Vec<Line<'static>> = (0..30)
-        .map(|i| Line::from(format!("table row {i}")))
-        .collect();
-    state.set_stream_preview_rows(30);
-    render_live_with_preview(buf.area, &mut buf, &state, Some(&preview));
+    render_live(buf.area, &mut buf, &state);
     let rows: Vec<String> = (0..h).map(|y| row(&buf, y, width)).collect();
     assert!(
         rows.iter().any(|r| r.contains("Working…")),
         "the turn's status line survives the squeeze: {rows:?}"
     );
-    assert!(
-        rows.iter().any(|r| r.contains("table row 29")),
-        "…and the preview tail-follows into what is left: {rows:?}"
-    );
+    assert_eq!(preview_rows(&state, width), 0, "no preview slot");
 }
 
 #[test]
@@ -815,11 +802,11 @@ fn the_details_page_names_a_subagent_launcher() {
 }
 
 #[test]
-fn the_manager_band_reserves_the_running_tool_strip_above_it() {
+fn the_manager_band_keeps_the_status_strip_above_it() {
     // 用户报告（`docs/tools/background.md`）：前台工具运行时打开 ↓ 管理器，
-    // 会吞掉该工具的活动单元格——带区替换了整个区域，连流式条一并覆盖。
-    // 现在预留高度会把流式条的行（运行单元格 + 空行 + 状态 + 空行）留在
-    // 带区自身各行的上方，与输入区路径预留的完全一致。
+    // 会吞掉状态行——带区替换了整个区域，连流式条一并覆盖。现在预留高度会
+    // 把状态行（空行 + 状态 + 空行）留在带区自身各行的上方；运行中的工具格
+    // 属于对话尾部，不在输入区上方。
     let mut state = App::new();
     state.bg_started("bash_1", "sleep 100", None, true, None);
     state.begin_stream();
@@ -831,8 +818,11 @@ fn the_manager_band_reserves_the_running_tool_strip_above_it() {
     state.open_background_view();
     let band = background_view_lines(&state, 74).len() as u16;
     let preview = preview_rows(&state, 74);
-    assert!(preview > 0, "the running tool previews mid-turn");
-    let strip = preview + GAP_ROWS + STATUS_ROWS + STATUS_GAP_ROWS;
+    assert_eq!(
+        preview, 0,
+        "the live cell lives in the conversation, not the strip"
+    );
+    let strip = STATUS_ROWS + STATUS_GAP_ROWS;
     assert_eq!(
         background_view_height(&state, 74, 40),
         Some(strip + band),
@@ -1140,8 +1130,8 @@ fn the_preview_budget_pays_the_band_before_the_preview() {
 #[test]
 fn a_forming_table_under_the_palette_keeps_the_composer() {
     // 在纯几何上端到端验证：小终端上打开调色板、同时有一个很高的成形
-    // 表格。修复前区域的行全给了流式条——`input.height == 0`，输入框从
-    // 屏幕上消失直到回合结束——调色板也被截短。
+    // 表格。唯一界面把表格画进对话尾部，实时区只剩状态条、输入框、调色板
+    // 与页脚，`input.height` 不会归零。
     let mut state = table_app(30);
     let (width, height) = (51u16, 24u16);
     state.editor.input = TextArea::from_text("/");
@@ -1149,6 +1139,7 @@ fn a_forming_table_under_the_palette_keeps_the_composer() {
     let band = band_rows(&state, width);
     let footer = footer_rows(&state, band);
     let preview = fitted_preview_rows(&state, width, height);
+    assert_eq!(preview, 0, "the table lives in the conversation tail");
     let region = live_height(
         &state.editor.input,
         width,
@@ -1182,15 +1173,10 @@ fn a_forming_table_under_the_palette_keeps_the_composer() {
         band_area.height, band,
         "the palette shows every row it built"
     );
-    assert!(preview > 0, "the table still previews: {preview}");
-    let strip_rows = preview + GAP_ROWS + STATUS_ROWS + STATUS_GAP_ROWS;
+    let strip_rows = STATUS_ROWS + STATUS_GAP_ROWS;
     assert_eq!(
         strip.height, strip_rows,
-        "the strip took exactly the rows left over"
-    );
-    assert_eq!(
-        preview, PREVIEW_MAX_ROWS,
-        "the tall table previews up to its ceiling, not the whole screen"
+        "the strip keeps only the status row"
     );
     let region_rows = strip.height + input.height + band_area.height + footer;
     assert_eq!(region_rows, region, "the region's rows still add up");
@@ -1203,15 +1189,12 @@ fn a_forming_table_under_the_palette_keeps_the_composer() {
         "committed history keeps a viewport above it: {} rows",
         height - region
     );
-    // 调色板本身也占行，所以这里只剩一行历史；没有带时（见
-    // `the_preview_budget_pays_the_band_before_the_preview`）余量更大。
 }
 
 #[test]
-fn a_tall_tool_queue_yields_to_the_composer_too() {
-    // 同一类问题，只是没有表格：大型并行批次会预览每个调用的单元格
-    // （`preview_tool_lines`，不设上限——只有边界的流式上限约束过预览）。
-    // 在小终端上，它和成形表格一样把输入框挤出了屏幕。
+fn a_tall_tool_queue_lives_in_the_conversation_not_the_strip() {
+    // 大型并行批次画在对话尾部，不再挤占实时区：条带只保留状态行，
+    // 批次的单元格有多少行都不影响 composer。
     let mut state = App::new();
     state.begin_stream();
     let batch: Vec<zeroth_model::events::ToolCallSummary> = (1..=9)
@@ -1223,24 +1206,13 @@ fn a_tall_tool_queue_yields_to_the_composer_too() {
         .collect();
     state.start_tool_batch(&batch);
     let (width, height) = (51u16, 24u16);
-    let want = preview_rows(&state, width);
-    assert!(
-        want > height,
-        "the batch really does want more rows than the terminal has: {want}"
+    assert_eq!(
+        preview_rows(&state, width),
+        0,
+        "the batch lives in the conversation, not the strip"
     );
-    // 活单元格不套用 `PREVIEW_MAX_ROWS`：一个调用的单元自带表头、折角与提示，
-    // 按头部裁掉会连 `⎿ Writing … lines` 一起裁掉（`write_preview_memory` 钉住
-    // 过）。放不下的行交给 `view_flow` 冻结进回滚区，而不是被丢掉。
     let preview = fitted_preview_rows(&state, width, height);
-    assert!(
-        preview > PREVIEW_MAX_ROWS,
-        "a live batch is not cut to the text ceiling: {preview}"
-    );
-    assert!(
-        preview < want,
-        "but the screen still bounds it: {preview} < {want}"
-    );
-    // 真实管线交给区域的行数是 `live_height`；批次确实会占满小终端。
+    assert_eq!(preview, 0, "no preview slot");
     let region = live_height(
         &state.editor.input,
         width,
@@ -1254,9 +1226,9 @@ fn a_tall_tool_queue_yields_to_the_composer_too() {
         footer_rows(&state, 0),
         0,
     );
-    assert_eq!(
-        region, height,
-        "the batch legitimately fills a 24-row screen"
+    assert!(
+        region < height,
+        "the composer keeps its rows under a tall batch: {region} of {height}"
     );
     let [_, _, input, _, _] = live_layout(
         Rect::new(0, 0, width, region),

@@ -12,8 +12,8 @@
   提前。
 - **其他按键**（导航、快捷键、一次运行的起始字符）：保持 120 fps 下限以合并重绘。
 
-流式结束后的提交要预留**同一个**空闲高度：`live_region_height` 与下一次
-`draw_conversation` 用同一份计算，共享给 `set_view_height`（`src/tui/view.rs`）。
+流式结束后的绘制要预留**同一个**空闲高度：`live_region_height` 与下一次
+`draw_conversation` 用同一份计算（`src/tui/view.rs`），帧因此不会在条带清除时跳动。
 
 ## 三笔被消掉的开销
 

@@ -1,12 +1,8 @@
-//! The provider side of settings: the pure reading of `providers.toml`, the
-//! layering of the user's own file onto the shipped one
-//! ([`ProvidersFile::with_user_layer`], `docs/providers/user-providers.md`),
-//! and the turn of a [`Selection`] into a [`ModelConfig`] that a client can
-//! call with.
+//! 读取供应商配置，将用户覆盖与内置配置合并，并把模型选择解析为可调用配置。
 //!
-//! Nothing here touches the environment or the disk. The TUI boundary reads
-//! both and passes in the file's text plus a resolved [`Selection`]; see
-//! `docs/providers/user-providers.md`.
+//! 此处不读环境或磁盘；终端边界交入文件文本和 [`Selection`]，由
+//! [`ProvidersFile::with_user_layer`] 合并，再解析成 [`ModelConfig`]。
+//! 配置优先级见 `docs/providers/user-providers.md`。
 
 use std::collections::BTreeMap;
 
@@ -151,6 +147,19 @@ pub struct ProviderModel {
     pub context: Option<u64>,
     #[serde(default)]
     pub max_output: Option<u64>,
+    /// 模型可以使用不同于供应商默认值的协议；例如免费模型要求 Responses。
+    /// 未知拼写保持供应商原协议（`docs/providers/opencode.md`）。
+    #[serde(default, deserialize_with = "wire_api_opt")]
+    pub wire_api: Option<WireApi>,
+}
+
+/// 模型行只接受已知协议名，拼写未知时不覆盖供应商默认值。
+fn wire_api_opt<'de, D>(deserializer: D) -> Result<Option<WireApi>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = Option::<String>::deserialize(deserializer)?;
+    Ok(text.and_then(|name| crate::wires::from_name(name.trim())))
 }
 
 /// The key variable for a provider id: upper-cased, non-alphanumerics folded
@@ -427,9 +436,20 @@ impl ProvidersFile {
             .as_deref()
             .map(str::trim)
             .filter(|base| !base.is_empty());
-        let api_base = chat_base(provider, override_base);
+        // 模型行可覆盖供应商默认协议；选择器未指定时，每次重建都从配置解析。
+        let wire_api = selection
+            .wire_api
+            .or_else(|| {
+                static_row(provider, &self.models, &selection.model).and_then(|row| row.wire_api)
+            })
+            .unwrap_or(provider.wire_api);
+        let api_base = chat_base(provider, wire_api, override_base);
         let api_model_base = listing_base(provider, &api_base, override_base);
         let extra_headers = request_headers(provider, &api_base, selection.cache_key.as_deref());
+        // 能力不等于已选档位；未选档位时，静态行仍可声明默认开启的思考。
+        let thinks = selection.thinking.is_some()
+            || static_row(provider, &self.models, &selection.model)
+                .is_some_and(|row| !row.reasoning.is_empty());
 
         Some(ModelConfig {
             provider_id: selection.provider_id.clone(),
@@ -439,9 +459,10 @@ impl ProvidersFile {
             api_model_base,
             api_key: selection.api_key.clone(),
             auth: provider.auth,
-            wire_api: provider.wire_api,
+            wire_api,
             temperature: selection.temperature,
             thinking: selection.thinking,
+            thinks,
             vision: selection.vision,
             context: selection.context,
             max_output: selection
@@ -460,8 +481,8 @@ impl ProvidersFile {
 /// 聊天 base：边界覆盖按 wire 自己的语法处理。Ollama 两种写法都是 host；
 /// 其他地方裸 host 会用供应商 base 补全（`localhost:1234` → LM Studio 的
 /// `/v1`），带路径的 URL 原样保留。
-fn chat_base(provider: &Provider, override_base: Option<&str>) -> String {
-    provider.wire_api.wire().chat_base(provider, override_base)
+fn chat_base(provider: &Provider, wire_api: WireApi, override_base: Option<&str>) -> String {
+    wire_api.wire().chat_base(provider, override_base)
 }
 
 /// The listing follows the chat base unless a separate one is named. A
@@ -479,17 +500,23 @@ fn listing_base(provider: &Provider, api_base: &str, override_base: Option<&str>
     }
 }
 
-/// The output ceiling from static rows: runtime discovery already won in the
-/// selection, so this only fills providers whose listing is silent. Provider
-/// rows beat shared rows, mirroring the catalog's last-wins rule.
-fn static_max_output(provider: &Provider, shared: &[ProviderModel], model: &str) -> Option<u64> {
+/// 同名模型以后写的为准，供应商自己的行优先于共享行，与目录合并规则一致。
+fn static_row<'a>(
+    provider: &'a Provider,
+    shared: &'a [ProviderModel],
+    model: &str,
+) -> Option<&'a ProviderModel> {
     provider
         .models
         .iter()
         .rev()
         .chain(shared.iter().rev())
         .find(|row| row.id == model)
-        .and_then(|row| row.max_output)
+}
+
+/// 运行时选择优先，静态行只补目录未给出的输出上界。
+fn static_max_output(provider: &Provider, shared: &[ProviderModel], model: &str) -> Option<u64> {
+    static_row(provider, shared, model).and_then(|row| row.max_output)
 }
 
 /// The block's own headers plus any the base itself demands. OpenCode Go is
@@ -833,6 +860,8 @@ pub struct Selection {
     /// The chosen speed tier's wire id, sent as `service_tier`; `None` is
     /// standard and sends nothing.
     pub service_tier: Option<String>,
+    /// 显式协议覆盖模型行与供应商默认值；未指定时由配置解析。
+    pub wire_api: Option<WireApi>,
 }
 
 /// The identity of one route to a model: provider instance, base, dialect
@@ -864,6 +893,9 @@ pub struct ModelConfig {
     pub wire_api: WireApi,
     pub temperature: Option<f32>,
     pub thinking: Option<ThinkingMode>,
+    /// 模型的思考能力，独立于用户是否选了档位。Responses 默认思考也要
+    /// 加密状态，不会思考的模型不发此字段（`docs/providers/opencode.md`）。
+    pub thinks: bool,
     pub vision: Option<bool>,
     pub context: Option<u64>,
     pub max_output: Option<u64>,
@@ -919,6 +951,7 @@ impl ModelConfig {
             wire_api: WireApi::Chat,
             temperature: None,
             thinking: None,
+            thinks: false,
             vision: None,
             context: None,
             max_output: None,
@@ -1045,6 +1078,26 @@ api_base = "https://api.groq.com/openai/v1"
         assert_eq!(file.models[1].id, "deepseek-v4-pro");
         assert_eq!(file.models[1].max_output, Some(384_000));
         assert_eq!(file.catalog(native).len(), 2);
+    }
+
+    #[test]
+    fn the_shipped_opencode_muse_row_speaks_responses() {
+        // 模型声明 Responses，静态行使首次请求也能选择正确协议。
+        let file = deepseek();
+        let cfg = file
+            .model_config(&pick("opencode_go", "muse-ember-1.1-free"))
+            .expect("the row resolves");
+        assert_eq!(cfg.wire_api, WireApi::Responses);
+        assert_eq!(cfg.api_base, "https://opencode.ai/inference/go/openai/v1");
+        assert_eq!(cfg.api_model_base, "https://opencode.ai/inference/go/v1");
+        assert_eq!(cfg.max_output, Some(270_000));
+        assert_eq!(cfg.context, None, "the picker carries the window");
+        assert!(cfg.thinks, "the model reasons before an effort is chosen");
+        // 同供应商的其它模型仍走块的默认协议。
+        let flash = file
+            .model_config(&pick("opencode_go", "deepseek-v4.1-flash"))
+            .expect("the row resolves");
+        assert_eq!(flash.wire_api, WireApi::Chat);
     }
 
     #[test]
@@ -1321,6 +1374,56 @@ include_venice_system_prompt = false
             .unwrap();
         assert_eq!(runtime.max_output, Some(8_000));
         assert_eq!(runtime.output_cap(16_000), 8_000);
+    }
+
+    #[test]
+    fn a_model_row_can_pick_a_dialect_of_its_own() {
+        // 一个供应商可混用多种协议，地址解析也须跟随实际选出的协议。
+        let (file, issues) = layer(
+            r#"
+[providers.go.kwargs]
+api_base = "https://gateway.example/inference/go/openai/v1"
+
+[[providers.go.models]]
+id = "muse"
+wire_api = "responses"
+
+[[providers.go.models]]
+id = "plain"
+
+[[providers.go.models]]
+id = "typo"
+wire_api = "telepathy"
+"#,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        let cfg = |model: &str| {
+            file.model_config(&pick("go", model))
+                .unwrap_or_else(|| panic!("{model} resolves"))
+        };
+        assert_eq!(cfg("muse").wire_api, WireApi::Responses);
+        assert_eq!(
+            cfg("muse").api_base,
+            "https://gateway.example/inference/go/openai/v1"
+        );
+        assert_eq!(
+            cfg("plain").wire_api,
+            WireApi::Chat,
+            "the block's wire stands"
+        );
+        assert_eq!(
+            cfg("typo").wire_api,
+            WireApi::Chat,
+            "an unknown spelling never redirects the request"
+        );
+        // 边界的显式选择优先于静态行。
+        let forced = file
+            .model_config(&Selection {
+                wire_api: Some(WireApi::Anthropic),
+                ..pick("go", "muse")
+            })
+            .unwrap();
+        assert_eq!(forced.wire_api, WireApi::Anthropic);
     }
 
     #[test]

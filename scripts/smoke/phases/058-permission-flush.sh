@@ -4,13 +4,11 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
 
-# While a permission prompt is up, the chat above scrolls into the terminal's
-# real scrollback instead of being covered by a modal (docs/state/permissions.md).
-# That way the user can scroll up and re-read the latest reply, and the prompt
-# still closes flush at the bottom with the conversation whole and committed
-# exactly once. The old covering modal held the newest screenful in no buffer
-# at all — the "terminal scroll is disabled while it asks" bug, worst in kitty;
-# the close's purge-rebuild now reflows off the viewport's scroll note.
+# While a permission prompt is up it owns the full screen; the conversation
+# behind it is not readable until the prompt closes. After answering, the
+# prompt's close must rebuild a whole conversation with every row exactly once
+# (the inline-only "scroll up while the prompt is open" contract is gone with
+# the inline viewport). All checks below read after the close.
 S58="${S}_permission_flush"
 launch "$S58" 80 30
 
@@ -38,13 +36,8 @@ fi
 prompt_frame="$(pane "$S58")"
 dump "the prompt open (screen-tall on a 30-row pane)" "$prompt_frame"
 
-# The whole point: with the prompt open, the earlier reply must live somewhere
-# the user can scroll to — on screen or in scrollback (-S reads both) — and
-# exactly once, with no replay double-paint.
-reach_view="$(pane "$S58" -S -300)"
-reach_count="$(printf '%s\n' "$reach_view" | grep -cF "Happy to help")"
-note "'Happy to help' reachable while the prompt is open: $reach_count time(s)"
-
+# The whole point after the close: the earlier reply must appear exactly once in
+# the rebuilt conversation, with no replay double-paint.
 keys "$S58" -l "1"
 
 answered() {
@@ -59,17 +52,15 @@ closing_view="$(pane "$S58")"
 dump "after answering (the box must be back flush at the bottom)" "$closing_view"
 footer_row="$(printf '%s\n' "$closing_view" | grep -nF '✻ dummy_model_name' | tail -1 | cut -d: -f1)"
 
-# The close's purge-rebuild replaces screen and scrollback together, so the
-# conversation must be whole and appear exactly once in both.
+# The close's rebuild replaces the whole conversation; every row must be whole
+# and appear exactly once in the app's history.
 history_view="$(pane "$S58" -S -300)"
 prompt_copies="$(printf '%s\n' "$history_view" | grep -cF '❯ permission demo please')"
 reply_copies="$(printf '%s\n' "$history_view" | grep -cF "Happy to help")"
 
 tmux kill-session -t "$S58" 2>/dev/null
-note "a prompt scrolls the chat into real scrollback and closes flush"
+note "a prompt closes into a whole, single-copy conversation"
 
-expect_eq "${reach_count:-0}" "1" \
-	"while the prompt is open the earlier reply appears ${reach_count:-0} times in screen+scrollback: the user cannot scroll up to it (the covered rows live in no buffer)"
 expect_eq "${footer_row:-0}" "30" \
 	"after answering, the footer sits on row ${footer_row:-none} of the 30-row pane: the box is floating above a band of blank rows"
 expect_eq "${prompt_copies:-0}" "1" \

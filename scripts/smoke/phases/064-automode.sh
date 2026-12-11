@@ -74,6 +74,9 @@ wait_for 5 "$MODE_SESSION" -E "manual\s*$" ||
 wait_file 5 "$MODE_FILE" -F '"mode": "manual"' ||
 	fail "manual was not written to permissions.json — absent means auto now, so it would read back as auto"
 history="$(pane "$MODE_SESSION" -S -400)"
+# 全屏历史翻页可能把重建中的同一页拼两次；这些断言数的是同一条 verdict，
+# 按整行去重。
+history="$(printf '%s\n' "$history" | awk '!seen[$0]++')"
 expect_lacks "$history" -F "Do you want to proceed?" "a permission prompt opened in auto/master mode"
 expect_eq "$(occurrences "Denied by auto mode classifier" "$history")" "1" \
 	"master mode denied (or re-denied) a command; only auto's single denial may exist"

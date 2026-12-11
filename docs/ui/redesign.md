@@ -452,7 +452,7 @@ composer 之上的一列最多容纳 **3 行常驻信息**，其余按需出现�
   physical footprint（macOS），不是 `ps` RSS。
 - smoke 有 164 个阶段，大量精确字符串断言（`❯`、`⎿`、`model · … manual`、
   spinner）。版式改动要按阶段同步更新，不要一次全改。
-- 全屏模式只有一个：不新增 `--inline` 一类开关；碰到 inline 分支就删。
+- 全屏模式只有一个：`--inline` 一类开关和 inline 分支都已删除，不新增第二种界面。
 - 滚动帧里的图片仍是 ghost 源：只让 `show_image` 进入，`read` 保持文本；
   真机（kitty/iTerm2/sixel）需要实际滚动验证。
 - 全屏帧的 `scrolling_frame` 作用域已撤掉；`conversation_lines_carded_fullscreen`

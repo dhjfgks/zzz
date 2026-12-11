@@ -52,7 +52,7 @@ done
 echo "==== Phase 32: interrupt latency under a ${stall_ms}ms stalled backend ===="
 echo "stall_streaming=$saw_strip stall_gap=${gap:-none}"
 
-after="$(tmux capture-pane -t "$stallS" -p -S -30)"
+after="$(pane "$stallS")"
 printf '%s\n' "$after"
 tmux kill-session -t "$stallS" 2>/dev/null
 
@@ -66,5 +66,6 @@ elif awk "BEGIN{exit !($gap > 1.5)}"; then
 	# detached one in tens of ms.
 	fail "Esc took ${gap}s to settle (>1.5s) — the loop is blocking on the backend (join(), not detach)"
 fi
+# 撤销把草稿放回 composer——composer 只在可见屏上，`-S` 不含它。
 expect_has "$after" -F "hello there" "undo did not restore 'hello there' to the composer"
 expect_lacks "$after" -F "Conversation interrupted" "committed a 'Conversation interrupted' notice — a no-output interrupt must undo, not notify (req 1)"

@@ -25,9 +25,6 @@
 
 use std::path::PathBuf;
 
-use ratatui::text::Line;
-
-use zeroth::ui;
 use zeroth::update::{self, UpdateChannel};
 
 use super::workers::spawn_update_check;
@@ -120,7 +117,7 @@ impl Session<'_> {
         if self.update_notice_pending.is_none()
             || self.conversation.inflight.is_some()
             || self.conversation.app.is_streaming()
-            || !self.commits_allowed()
+            || self.conversation.app.overlays.agent_view.is_some()
         {
             return;
         }
@@ -184,7 +181,6 @@ impl Session<'_> {
     /// one that updates this install — `zeroth update`, or the package
     /// manager's command when this binary lives under `node_modules`.
     fn commit_update_notice(&mut self, latest: &str, channel: UpdateChannel) {
-        let width = self.screen.screen().width;
         let manager = std::env::current_exe()
             .ok()
             .and_then(|exe| update::package_manager(&exe));
@@ -197,13 +193,9 @@ impl Session<'_> {
         if channel_matters {
             command = format!("{}={} {command}", update::CHANNEL_ENV, channel.name());
         }
-        self.screen.insert_before(ui::update_notice_lines(
-            width,
-            env!("CARGO_PKG_VERSION"),
-            latest,
-            &config::update_repo_url(),
-            &command,
-        ));
-        self.screen.insert_before(vec![Line::default()]);
+        let current = env!("CARGO_PKG_VERSION");
+        // 升级卡片是视图状态，每次按当前宽度合成到 banner 下方。
+        self.view.full_notice = Some((latest.to_string(), current.to_string(), command));
+        self.view.full_tail_dirty = true;
     }
 }

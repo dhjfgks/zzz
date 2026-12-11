@@ -52,9 +52,9 @@ sleep 0.8
 keys "$rescan_sess" Home
 sleep 0.5
 context_pages="$(pane "$rescan_sess")"
-for _ in 1 2 3 4; do
+for _ in $(seq 1 12); do
 	keys "$rescan_sess" NPage
-	sleep 0.4
+	sleep 0.3
 	context_pages+=$'\n'"$(pane "$rescan_sess")"
 done
 dump "the derived context after the rescan (all sampled pages)" "$context_pages"

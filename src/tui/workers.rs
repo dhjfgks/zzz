@@ -456,11 +456,7 @@ impl Session<'_> {
             }
             Err(reason) => {
                 let text = zeroth::i18n::tui::paste_image_failed(&reason);
-                if self.commits_allowed() {
-                    self.commit_error_notice(&text);
-                } else {
-                    self.conversation.app.record_error_message(&text);
-                }
+                self.commit_error_notice(&text);
             }
         }
         // The new placeholder may sit inside an `@token`, so re-evaluate the

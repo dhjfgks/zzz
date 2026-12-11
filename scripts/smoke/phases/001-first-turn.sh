@@ -215,6 +215,9 @@ clear_before="$(pane "$turn_sid" -S -)"
 keys "$turn_sid" Enter
 sleep 0.3
 clear_ran="$(pane "$turn_sid" -S -)"
+# 退出前抓一次可见屏：下面 Ctrl+C 之后 tmux 会话就没了，footer 只能在退出前
+# 读（它在实时区域，不在 `-S` 的历史窗口里）。
+clear_screen="$(pane "$turn_sid")"
 dump "captured pane (after running /clear, the whole history)" "$clear_ran"
 
 # Quit with Ctrl+C on the empty composer: the way out whatever history holds —
@@ -286,4 +289,4 @@ if [ "${top_n:-}" != 1 ] || [ "${top_total:-}" != "${open_total:-}" ]; then
 fi
 expect_has "$clear_before" -F "❯ $USER_MSG" "the first message is not in the pane's history before /clear runs, so the wipe check below would prove nothing"
 expect_lacks "$clear_ran" -F "❯ $USER_MSG" "Enter on the highlighted /clear did not wipe the conversation"
-expect_has "$clear_ran" -F "✻ dummy_model_name" "running /clear did not close the palette (the footer it displaces is not back)"
+expect_has "$clear_screen" -F "✻ dummy_model_name" "running /clear did not close the palette (the footer it displaces is not back)"

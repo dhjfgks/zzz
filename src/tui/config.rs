@@ -216,6 +216,7 @@ pub(crate) fn model_config_for(
         api_base: resolve_api_base(providers, env_file, provider),
         cache_key: Some(session_cache_key().to_owned()),
         service_tier,
+        wire_api: None,
     })
 }
 

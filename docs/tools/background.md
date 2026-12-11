@@ -78,8 +78,9 @@ REPL 无限堆积。
 ## 用户看到的
 
 - 单元格收敛成固定一行：`⎿ Running in the background (↓ to manage)`。
-- 全屏下，计数在 **session bar**（`● main · 1 shell`），不在 footer 里
-  （`docs/ui/redesign.md` §1.11）。↓ 点亮那个计数，Enter 打开管理器。
+- 计数在 **session bar**（`● main · 1 shell`），不在 footer 里
+  （`docs/ui/redesign.md` §1.11）。有 agent 标签时 ↓ 聚焦会话条；只有计数时
+  ↓ 点亮它，Enter 打开管理器。
 - 管理器：列表页（`Background`／`N active shell(s)`／`(running)`／键位提示）→
   详情页（`Shell details`、`Status:`、`Runtime:`、输出框）。
 - `x` 停止：提交一条红色 `was stopped by the user` 通知；最后一个 shell 停掉时

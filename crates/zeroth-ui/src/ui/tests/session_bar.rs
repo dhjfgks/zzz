@@ -4,7 +4,6 @@ use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
 #[test]
 fn workspace_bar_hit_map_matches_display_cells_and_windows_to_focus() {
     let mut app = App::new();
-    app.set_fullscreen(true);
     app.start_agent_group(
         false,
         &[zeroth_model::events::AgentSpec {
@@ -31,8 +30,7 @@ fn workspace_bar_hit_map_matches_display_cells_and_windows_to_focus() {
 
 #[test]
 fn session_bar_hides_without_subagents() {
-    let mut app = App::new();
-    app.set_fullscreen(true);
+    let app = App::new();
     assert_eq!(agent_list_rows(&app), 0);
     let area = Rect::new(0, 0, 40, 1);
     let mut buf = Buffer::empty(area);

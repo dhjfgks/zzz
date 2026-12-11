@@ -25,10 +25,11 @@ launch "$S22" 80 24
 # digits contain no `…`, so a `…` on screen can only be the truncation marker.
 submit "$S22" "!seq 1 50000"
 
-# The retained head is thousands of committed rows; the visible pane settles on
-# the cell's tail: the last kept numbers, the `…` row, the composer. Waiting on
-# a `…`-only row is therefore waiting for the cap to have been applied.
-capped="$(wait_settled 30 "$S22" -S -40 -- -E '^[[:space:]]+…[[:space:]]*$')"
+# The retained head is thousands of rows; the visible screen settles on the
+# cell's tail: the last kept numbers, the `…` row, the composer. Waiting on
+# the **visible** screen is the point — paging the app window here would read
+# thousands of rows on every poll (`pane -S`), far slower than the cap itself.
+capped="$(wait_settled 30 "$S22" -E '^[[:space:]]+…[[:space:]]*$')"
 dump "huge !output capped in memory, shown whole" "$capped"
 
 tmpfiles="$(ls /tmp/zeroth-shell-*.txt 2>/dev/null | wc -l | tr -d ' ')"

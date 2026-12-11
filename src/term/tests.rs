@@ -1,41 +1,20 @@
+//! 全屏终端的几何、无屏输出和宽字符差分契约。
+
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 
 use super::{
-    HEADLESS_SIZE, InlineViewport, OverlayPaint, keyboard_enhancement_disabled, overlay_paint,
+    HEADLESS_SIZE, OverlayPaint, Screen, keyboard_enhancement_disabled, overlay_paint,
     visible_cells,
 };
-
-#[test]
-fn the_viewport_is_selected_by_value_and_a_typo_asks_for_nothing() {
-    use super::{Viewport, viewport_value};
-    // docs/ui/full-screen.md：两个具名模式名如其义，其他任何值都什么都不请求
-    // ——它回落到默认值而不是报错，因此环境变量写错也不会让用户陷入困境。
-    assert_eq!(viewport_value(Some("full")), Some(Viewport::Full));
-    assert_eq!(viewport_value(Some(" FULL ")), Some(Viewport::Full));
-    assert_eq!(viewport_value(Some("inline")), Some(Viewport::Inline));
-    assert_eq!(viewport_value(Some(" INLINE ")), Some(Viewport::Inline));
-    assert_eq!(viewport_value(Some("ful")), None);
-    assert_eq!(viewport_value(Some("1")), None);
-    assert_eq!(viewport_value(Some("yes")), None);
-    assert_eq!(viewport_value(None), None);
-}
-
-#[test]
-fn the_default_viewport_is_the_screen_owning_one() {
-    // 产品决定（docs/ui/full-screen.md *Default decision*）：直接运行 `zeroth`
-    // 独占屏幕；`--inline` 是回到内联模式的方式。
-    use super::{DEFAULT_VIEWPORT, Viewport};
-    assert_eq!(DEFAULT_VIEWPORT, Viewport::Full);
-}
 
 #[test]
 fn a_resize_to_the_same_geometry_is_not_a_resize() {
     // 终端会因为与布局无关的原因重报当前尺寸：切回一个标签页、窗口重新
     // 显示、tmux 重新附着。把这种重报当成 resize 会作废 diff 基线，于是
     // 每次切回来都整屏重绘一遍——看起来就是屏幕一跳。
-    let mut term = InlineViewport::headless();
+    let mut term = Screen::headless();
     let Rect { width, height, .. } = term.screen();
     assert!(!term.resized(width, height));
     assert!(!term.width_changed());
@@ -43,9 +22,8 @@ fn a_resize_to_the_same_geometry_is_not_a_resize() {
 
 #[test]
 fn only_a_width_change_asks_for_a_reflow() {
-    // 换行只由宽度决定：行数变化的标签页、拖动的窗口底边、出现又消失的
-    // tab 栏都只改高度，scrollback 里已提交的行仍然成立，不该被清屏重排。
-    let mut term = InlineViewport::headless();
+    // 换行只取决于宽度；高度变化只改变窗口切片，不重建行缓存。
+    let mut term = Screen::headless();
     let Rect { width, height, .. } = term.screen();
     assert!(term.resized(width, height + 3));
     assert!(!term.width_changed(), "高度变化不需要重排");
@@ -56,20 +34,27 @@ fn only_a_width_change_asks_for_a_reflow() {
 
 #[test]
 fn a_headless_viewport_paints_nothing_and_keeps_nothing() {
-    // docs/cli/headless.md：会话完整地运行于其上——每次绘制都是成功的空操作，
-    // 提交在入队时即被丢弃，因此长时间运行永远不会堆积没人会看到的行。
-    let mut term = InlineViewport::headless();
+    // 无屏运行不执行渲染闭包，也不为无人看到的内容保存屏幕缓冲。
+    let mut term = Screen::headless();
     assert!(term.is_headless());
     let (width, height) = HEADLESS_SIZE;
     assert_eq!(term.screen(), Rect::new(0, 0, width, height));
-    term.insert_before(vec!["a committed row".into()]);
-    assert!(
-        term.pending.is_empty(),
-        "nothing queued for a paint that never comes"
-    );
     let app = crate::app::App::new();
-    assert!(term.draw(5, |_, _| {}, &app).is_ok());
-    assert!(term.reflow(vec!["row".into()], 5, |_, _| {}, &app,).is_ok());
+    assert!(
+        term.draw_full_with_tail(
+            &["row".into()],
+            5,
+            &[],
+            |_, _| panic!("headless must not render"),
+            &app,
+            super::FramePaint {
+                jump: false,
+                unseen: 0
+            },
+        )
+        .is_ok()
+    );
+    assert!(term.overlay_prev.is_none(), "headless retains no frame");
     assert!(term.enter_overlay().is_ok());
     assert!(term.draw_overlay(|_, _| {}).is_ok());
     assert!(term.exit_overlay().is_ok());

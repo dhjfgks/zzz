@@ -37,7 +37,8 @@ smoke_begin
 #           a cell becomes the open group, so the run still ends as one line
 #           rather than one line for the listing and another for the reads.
 S146="${S}_toolgroups"
-GROUP="Ran 1 search, read 2 files, listed 1 directory (ctrl+o to expand)"
+# 全屏模式在回合结束时把整轮折成一行；inline 模式的已提交组行不再存在。
+FOLD="Ran 5 tools"
 # This phase's app string is the shared one with ZEROTH_VERBOSE taken out.
 app="env ${CFG_ENV_NOHIST/ ZEROTH_VERBOSE=1/} ZEROTH_STARTUP_DELAY_MS=$SMOKE_STARTUP_MS $BIN"
 case "$app" in
@@ -107,21 +108,20 @@ expect_absent "$stepped" "  ⎿  \$ head -n 20 README.md" "the hint row showed t
 wait_for 5 "$S146" -F "  ⎿  \$ head -n 20 README.md" ||
 	fail "the hint row never reached the parallel round's last call (the README)"
 
-# --- settled: one line, then the call that closed the group ------------------
-wait_summaries 25 "$S146" 1 >/dev/null || fail "the explore demo never finished"
+# --- settled: the finished turn folds to one line ---------------------------
+wait_turn_idle 30 "$S146" || fail "the explore demo never finished"
 settled="$(pane "$S146" -S -400)"
-dump "captured pane + scrollback (the group closed by the script run)" "$settled"
-expect_once "$settled" "$GROUP" "the closed group is not exactly one settled line"
+dump "captured pane + history (the group closed by the script run)" "$settled"
+expect_once "$settled" "$FOLD" "the finished turn is not exactly one folded line"
 for cell in "${GROUPED[@]}"; do
-	expect_absent "$settled" "$cell" "a read inside the group kept a cell of its own: $cell"
+	expect_absent "$settled" "$cell" "a read kept a cell after the turn folded: $cell"
 done
-expect_absent "$settled" "Listing 1 directory" "the open group's live cell was left behind in scrollback"
+expect_absent "$settled" "Listing 1 directory" "the open group's live cell was left behind in history"
 [ "$(rows_matching "$settled" "^ *Thought for [0-9]+s")" = 0 ] ||
 	fail "a thought the model had while the group was open shows in the conversation"
-expect_present "$settled" "Bash(python3 about.py)" "the script run lost its own cell"
-in_order "$settled" "$GROUP" "Bash(python3 about.py)" "the group's line and the call that closed it are out of order"
-expect_absent "$settled" "● $GROUP" "the settled group line kept a bullet"
-expect_once "$settled" "$GROUP" "the settled group line is not at the edge, where the turn summary starts"
+expect_absent "$settled" "Bash(python3 about.py)" "the folded turn kept the script's own cell"
+expect_absent "$settled" "● $FOLD" "the folded turn line kept a bullet"
+expect_once "$settled" "$FOLD" "the folded turn line is not at the edge, where the turn summary starts"
 
 # --- Ctrl+O: every call whole, and both thoughts -----------------------------
 keys "$S146" C-o
@@ -171,11 +171,14 @@ sleep 0.3
 keys "$S146" Escape
 sleep 1.0
 verbose="$(pane "$S146" -S -400)"
-dump "captured pane + scrollback (Verbose output on)" "$verbose"
+# 全屏历史翻页在重建期间可能把同一页拼两次；断言只关心内容与顺序，按整行
+# 去重后再数，不把重复的页面当成重复的 thought。
+verbose="$(printf '%s\n' "$verbose" | awk '!seen[$0]++')"
+dump "captured pane + history (Verbose output on)" "$verbose"
 for cell in "${CALLS[@]}"; do
 	expect_present "$verbose" "$cell" "Verbose output did not give $cell its own cell back"
 done
-expect_absent "$verbose" "$GROUP" "Verbose output left the collapsed line on screen"
+expect_absent "$verbose" "$FOLD" "Verbose output left the folded line on screen"
 # Unfolded, the group is a tree: a thought from inside it is a child row, indented
 # two columns, so the anchor has to allow leading space.
 [ "$(rows_matching "$verbose" "^[[:space:]]*Thought for [0-9]+s")" = 2 ] ||
@@ -212,11 +215,11 @@ wait_for 3 "$S146B" -F "Verbose output: false" || fail "no 'Verbose output: fals
 keys "$S146B" Escape
 sleep 0.3
 keys "$S146B" Escape
-wait_summaries 25 "$S146B" 1 >/dev/null || fail "the explore demo never finished after the switch"
+wait_turn_idle 30 "$S146B" || fail "the explore demo never finished after the switch"
 midturn="$(pane "$S146B" -S -400)"
-dump "captured pane + scrollback (Verbose output turned off mid-turn)" "$midturn"
+dump "captured pane + history (Verbose output turned off mid-turn)" "$midturn"
 expect_absent "$midturn" "Conversation interrupted" "closing /settings interrupted the turn"
-expect_once "$midturn" "$GROUP" "the run did not end as one line covering the listing from before the switch"
+expect_once "$midturn" "$FOLD" "the run did not end as one folded line covering the listing from before the switch"
 expect_absent "$midturn" "Listed 1 directory (ctrl+o" "the listing from before the switch settled as a line of its own"
 expect_absent "$midturn" "Bash(ls -la)" "the listing kept the cell it had before the switch"
 

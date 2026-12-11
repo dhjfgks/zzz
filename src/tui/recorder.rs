@@ -32,8 +32,8 @@ use super::resume::sessions_root;
 ///
 /// Everything impure is here — the root directory resolved from the
 /// environment, the local clock for the dated path, UTC stamps, and the
-/// appends themselves. `items_on_disk` is the watermark shared with
-/// scrollback's `committed`: [`sync`](Self::sync) appends what grew,
+/// appends themselves. `items_on_disk` is the watermark shared with the
+/// rendered history: [`sync`](Self::sync) appends what grew,
 /// rewrites after a truncation, and idles while the length holds. Errors
 /// never propagate; recording is best-effort by design.
 pub(crate) struct SessionRecorder {

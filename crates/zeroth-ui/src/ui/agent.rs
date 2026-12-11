@@ -590,158 +590,16 @@ pub(super) fn agent_group_full_lines(
     rows
 }
 
-/// The footer roster's height: 0 with no agents (outside full screen), else a
-/// spacer + the main row + one row per agent. In full screen the single
-/// session bar always shows when it has anything to say — an agent, the viewed
-/// agent, a focused shell or a live shell.
+/// 页脚名册的高度：没有 agent 时为 0，否则是间隔 + 主行 + 每个 agent 一行。
+/// 只要会话条有话要说——有 agent、正在查看 agent、shell 计数被聚焦或有活动
+/// shell——它就始终显示。
 #[must_use]
 pub fn agent_list_rows(app: &App) -> u16 {
     let agents = app.visible_agents().len();
-    if app.fullscreen() {
-        // A background shell alone must NOT open this row: the count lives in
-        // the footer beside the context gauge, so a shell starting cannot push
-        // the conversation up by a line (the reported jump).
-        let busy =
-            agents > 0 || app.viewed_agent().is_some() || app.session_bar_focused().is_some();
-        return if busy { SESSION_BAR_ROWS } else { 0 };
-    }
-    if agents == 0 {
-        return 0;
-    }
-    u16::try_from(2 + agents).unwrap_or(u16::MAX)
-}
-
-/// The roster's `❯`/indent marker and its bullets.
-fn roster_marker(selected: bool) -> &'static str {
-    if selected {
-        AGENT_LIST_MARKER
-    } else {
-        AGENT_LIST_INDENT
-    }
-}
-
-fn roster_bullet(viewed: bool) -> &'static str {
-    if viewed {
-        AGENT_MAIN_BULLET
-    } else {
-        AGENT_ROW_BULLET
-    }
-}
-
-/// A roster row's text style: selection first, then the session in view, then
-/// dim. The viewed row is bold.
-fn roster_text_style(selected: bool, viewed: bool, dim: Style) -> Style {
-    let mut style = if selected {
-        Style::new().fg(menu_selected_color())
-    } else if viewed {
-        Style::new().fg(tool_output_color())
-    } else {
-        dim
-    };
-    if viewed {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    style
-}
-
-/// The footer roster: spacer, `● main`, then one line per visible agent. The
-/// filled bullet and bold text mark the session in view; `❯` belongs only to
-/// the ↑/↓ selection; settled agents keep their green/red bullet while they
-/// linger. See `docs/agents/agent-tool.md`.
-#[must_use]
-pub fn agent_list_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    let agents = app.visible_agents();
-    if agents.is_empty() {
-        return Vec::new();
-    }
-    let dim = Style::new().fg(tool_dim_color());
-    let selection = app.agent_selection();
-    let mut rows = vec![Line::default()];
-
-    let main_selected = selection == Some(0);
-    let main_viewed = app.overlays.agent_view.is_none();
-    let main_style = roster_text_style(main_selected, main_viewed, dim);
-    rows.push(Line::from(vec![
-        Span::styled(
-            roster_marker(main_selected).to_string(),
-            Style::new().fg(menu_selected_color()),
-        ),
-        Span::styled(roster_bullet(main_viewed).to_string(), main_style),
-        Span::styled(agent_main_label().to_string(), main_style),
-    ]));
-
-    for (i, run) in agents.iter().enumerate() {
-        let selected = selection == Some(i + 1);
-        let viewed = app.overlays.agent_view.as_deref() == Some(run.id.as_str());
-        let marker = roster_marker(selected);
-        let bullet = roster_bullet(viewed);
-        let bullet_style = match run.status {
-            status if status.is_final() && status.ok() => Style::new().fg(tool_ok_color()),
-            status if status.is_final() => Style::new().fg(tool_fail_color()),
-            _ if selected => Style::new().fg(menu_selected_color()),
-            _ if viewed => Style::new()
-                .fg(tool_output_color())
-                .add_modifier(Modifier::BOLD),
-            _ => dim,
-        };
-        let text_style = roster_text_style(selected, viewed, dim);
-        // Keep ` {elapsed} · ↓ {n} tokens` intact; truncate the name instead.
-        let mut suffix = format!(" {}", format_elapsed(run.runtime.as_secs()));
-        if run.tokens > 0 {
-            let count = format_token_count(usize::try_from(run.tokens).unwrap_or(usize::MAX));
-            suffix.push_str(&format!(" · {STATUS_ARROW_DOWN}{}", status_tokens(&count)));
-        }
-        let lead = format!("{marker}{bullet}");
-        let budget = (width as usize)
-            .saturating_sub(cols(&lead) + cols(&suffix))
-            .max(1);
-        let mut name = format!("{}  {}", run.agent_type, run.description);
-        if cols(&name) > budget {
-            name = truncate_cols(&name, budget.saturating_sub(1));
-            name.push('…');
-        }
-        rows.push(Line::from(vec![
-            Span::styled(marker.to_string(), Style::new().fg(menu_selected_color())),
-            Span::styled(bullet.to_string(), bullet_style),
-            Span::styled(name, text_style),
-            Span::styled(suffix, dim),
-        ]));
-    }
-    rows
-}
-
-/// The active roster selection's footer hint: `↑/↓ to select · Enter to view`
-/// on `● main`, `Enter to view · x to stop` on a running agent, `x to clear`
-/// once it settled. It takes the footer slot while the selection is live.
-#[must_use]
-pub fn agent_hint_line(app: &App) -> Line<'static> {
-    let entries = match app.agent_selection() {
-        None | Some(0) => agent_hint_main(),
-        Some(row) => {
-            let settled = app
-                .visible_agents()
-                .get(row - 1)
-                .is_some_and(|run| run.status.is_final());
-            if settled {
-                agent_hint_agent_done()
-            } else {
-                agent_hint_agent()
-            }
-        }
-    };
-    let key_style = Style::new().fg(shortcuts_key_color());
-    let text = Style::new().fg(footer_color());
-    let mut spans = vec![Span::raw(FOOTER_INDENT)];
-    for (position, (key, label)) in entries.iter().enumerate() {
-        if position != 0 {
-            spans.push(Span::styled(FOOTER_SEPARATOR.to_string(), text));
-        }
-        spans.extend([
-            Span::styled((*key).to_string(), key_style),
-            Span::styled((*label).to_string(), text),
-        ]);
-    }
-    Line::from(spans)
+    // 只有后台 shell 时绝不能打开这一行：计数住在页脚的上下文表旁边，
+    // 所以 shell 启动不会把对话向上顶一行（上报过的跳动）。
+    let busy = agents > 0 || app.viewed_agent().is_some() || app.session_bar_focused().is_some();
+    if busy { SESSION_BAR_ROWS } else { 0 }
 }
 
 /// The synthesized strip status for an agent session view: the viewed agent's

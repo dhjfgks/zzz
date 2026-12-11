@@ -5,7 +5,7 @@ use crate::ui::agent::{AgentCellView, agent_cell_lines, agent_group_full_lines};
 use crate::ui::live::preview_lines;
 use crate::ui::theme::{
     TOOL_BULLET, TOOL_PULSE_PERIOD, tool_dim_color, tool_fail_color, tool_ok_color,
-    tool_output_color, tool_running_color,
+    tool_running_color,
 };
 use crate::ui::wrap::cols;
 
@@ -374,8 +374,9 @@ fn a_lone_live_agent_renders_the_tool_cell_shape() {
     let before = rows(&live_agent_group_lines(&app, 80));
     assert_eq!(before[0], "● Agent(Fetch Warsaw)");
     assert_eq!(before[1], "  ⎿  Initializing…");
-    // The strip and this walk agree on height (the box/cursor contract).
-    assert_eq!(usize::from(preview_rows(&app, 80)), before.len());
+    // The strip has no preview slot; the conversation carries the same walk.
+    assert_eq!(preview_rows(&app, 80), 0);
+    assert_eq!(conversation_live_lines(&app, 80).len(), before.len());
     // A running tool shows the *same* dim activity line as the tree — the
     // model's description when it gave one — never a white wrapped
     // `Bash(...)` header above `Running…` (docs/agents/agent-tool.md).
@@ -400,7 +401,12 @@ fn a_lone_live_agent_renders_the_tool_cell_shape() {
         "the whole row is dim: {:?}",
         lines[1]
     );
-    assert_eq!(usize::from(preview_rows(&app, 44)), after.len());
+    assert_eq!(preview_rows(&app, 44), 0);
+    assert_eq!(
+        conversation_live_lines(&app, 44).len(),
+        after.len(),
+        "the conversation carries the same walk"
+    );
     // Between calls the sticky activity row stays — it never becomes
     // `Working…`.
     app.apply_agent_event("a1", &ended("+19°C", true));
@@ -458,7 +464,12 @@ fn a_lone_live_agents_tool_row_clips_instead_of_wrapping() {
         "the whole row is dim: {:?}",
         lines[1]
     );
-    assert_eq!(usize::from(preview_rows(&app, 44)), rendered.len());
+    assert_eq!(preview_rows(&app, 44), 0);
+    assert_eq!(
+        conversation_live_lines(&app, 44).len(),
+        rendered.len(),
+        "the conversation carries the same walk"
+    );
 }
 
 #[test]
@@ -486,7 +497,12 @@ fn a_lone_live_agent_shows_what_it_is_saying() {
         "the whole row is dim: {:?}",
         lines[1]
     );
-    assert_eq!(usize::from(preview_rows(&app, 80)), shown.len());
+    assert_eq!(preview_rows(&app, 80), 0);
+    assert_eq!(
+        conversation_live_lines(&app, 80).len(),
+        shown.len(),
+        "the conversation carries the same walk"
+    );
     let narrow = rows(&live_agent_group_lines(&app, 30));
     assert!(narrow[1].starts_with("  ⎿  Agent: Let me"), "{}", narrow[1]);
     assert!(narrow[1].ends_with('…'), "the cut is marked: {}", narrow[1]);
@@ -594,135 +610,6 @@ fn a_live_agent_groups_bullet_blinks_like_a_running_tool() {
     assert!(text.starts_with("  Running 2 agents…"), "{text:?}");
 }
 
-// ===== footer roster =====
-
-#[test]
-fn the_footer_roster_lists_main_and_the_agents() {
-    let mut app = App::new();
-    app.begin_stream();
-    app.start_agent_group(
-        false,
-        &[zeroth_model::events::AgentSpec {
-            description: "Fetch current weather and time in Warsaw".into(),
-            agent_type: "general-purpose".into(),
-            id: "a1".into(),
-            prompt: "warsaw?".into(),
-            background: false,
-            arguments: None,
-            call_id: None,
-        }],
-    );
-    app.set_agent_runtime("a1", Duration::from_secs(48));
-    assert_eq!(agent_list_rows(&app), 3, "blank + main + one agent");
-    let rendered = rows(&agent_list_lines(&app, 100));
-    assert_eq!(rendered[0], "");
-    assert_eq!(rendered[1], "  ● main");
-    assert!(
-        rendered[2].starts_with("  ◯ general-purpose  Fetch current weather and time in Warsaw"),
-        "{}",
-        rendered[2]
-    );
-    assert!(rendered[2].ends_with(" 48s"), "{}", rendered[2]);
-    // A narrow width clips the description but never the trailing runtime.
-    let narrow = rows(&agent_list_lines(&app, 46));
-    assert!(narrow[2].contains('…'), "{}", narrow[2]);
-    assert!(narrow[2].ends_with(" 48s"), "{}", narrow[2]);
-}
-
-#[test]
-fn the_roster_highlight_follows_the_viewed_session_and_the_marker_the_selection() {
-    // The reported fix (docs/agents/agent-tool.md): the filled `●` and the
-    // bright row mark the **session being viewed** — opening an agent's view
-    // moves the highlight onto that agent, off `main` — while `❯` belongs only
-    // to the current ↑/↓ selection and leaves when Enter/Esc hands the keys
-    // back to the composer.
-    let mut app = live(&[spec("a1", "Count 1 to 100 with 1 second sleep", false)]);
-    // Main is the viewed session: `● main` in white bold, the agent row a dim
-    // `◯`, and — with no active selection — no `❯` anywhere.
-    let rendered = rows(&agent_list_lines(&app, 100));
-    assert_eq!(rendered[1], "  ● main");
-    assert!(
-        rendered[2].starts_with("  ◯ general-purpose"),
-        "{}",
-        rendered[2]
-    );
-    assert!(
-        !rendered.iter().any(|t| t.contains('❯')),
-        "no selection marker at rest: {rendered:?}"
-    );
-    // Open the agent's session view; the highlight follows.
-    app.open_agent_view("a1");
-    let lines = agent_list_lines(&app, 100);
-    let rendered = rows(&lines);
-    assert_eq!(rendered[1], "  ◯ main", "main loses the filled bullet");
-    assert!(
-        rendered[2].starts_with("  ● general-purpose"),
-        "the viewed agent gains it: {}",
-        rendered[2]
-    );
-    assert!(
-        !rendered.iter().any(|t| t.contains('❯')),
-        "entering the view returns the keys to the composer — the ❯ leaves \
-         with the selection: {rendered:?}"
-    );
-    // The viewed row is lit; main is dim.
-    assert_eq!(lines[1].spans[1].style.fg, Some(tool_dim_color()));
-    assert_eq!(lines[2].spans[1].style.fg, Some(tool_output_color()));
-    // An active ↓ selection still shows `❯` (in cyan) on the selected row —
-    // inside the view the first ↓ lands on the viewed agent (the remembered
-    // selection), and the second has nowhere left to go.
-    use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
-    app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    assert_eq!(app.agent_selection(), Some(1));
-    let rendered = rows(&agent_list_lines(&app, 100));
-    assert!(
-        rendered[2].starts_with("❯ ● general-purpose"),
-        "{}",
-        rendered[2]
-    );
-}
-
-#[test]
-fn a_finished_roster_rows_bullet_is_green_for_its_linger() {
-    // The linger window (docs/agents/agent-tool.md) exists so the row can be
-    // **read**: while it waits out the sweep a finished agent's `◯` wears the
-    // tool green (red if it was stopped), and green wins over the selection
-    // colour.
-    let mut app = live(&[spec("a1", "Fetch Warsaw", false)]);
-    app.apply_agent_event(
-        "a1",
-        &zeroth_model::events::StreamEvent::Chunk("19°C".into()),
-    );
-    app.apply_agent_event("a1", &zeroth_model::events::StreamEvent::StreamDone);
-    let lines = agent_list_lines(&app, 100);
-    assert!(plain(&lines[2]).starts_with("  ◯ general-purpose"));
-    assert_eq!(
-        lines[2].spans[1].style.fg,
-        Some(tool_ok_color()),
-        "a done agent's bullet turns green"
-    );
-    // Selecting the row keeps the verdict colour on the dot.
-    use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
-    app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let lines = agent_list_lines(&app, 100);
-    assert!(plain(&lines[2]).starts_with("❯ ◯ general-purpose"));
-    assert_eq!(lines[2].spans[1].style.fg, Some(tool_ok_color()));
-    // A sibling stopped with x switches to the failure red.
-    let mut app = live(&[spec("a1", "Fetch Warsaw", false)]);
-    assert!(matches!(
-        app.stop_agent("a1"),
-        Some(zeroth_model::types::AgentStop::Stopped(_))
-    ));
-    let lines = agent_list_lines(&app, 100);
-    assert_eq!(
-        lines[2].spans[1].style.fg,
-        Some(tool_fail_color()),
-        "a stopped agent's bullet turns red"
-    );
-}
-
 #[test]
 fn the_agent_view_swaps_the_strip_to_the_agents_stream() {
     let mut app = App::new();
@@ -761,11 +648,11 @@ fn the_agent_view_swaps_the_strip_to_the_agents_stream() {
         "the rule closes after the label: {rule_row}"
     );
     assert!(
-        all.contains("  ● general-purpose"),
-        "the roster's filled bullet marks the viewed agent: {all}"
+        all.contains("● Fetch Warsaw"),
+        "the session bar marks the viewed agent: {all}"
     );
     assert!(
-        all.contains("  ◯ main"),
+        all.contains("◯ main"),
         "main demotes to the dim ring while an agent view is open: {all}"
     );
 }

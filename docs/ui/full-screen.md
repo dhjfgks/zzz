@@ -1,50 +1,48 @@
-# 全屏与内联：两种 viewport
+# 全屏界面：唯一的交互屏幕
 
-`zeroth` 有两种拥有终端的方式，由 `src/term.rs` 的 `Viewport` 决定：
+`zeroth` 的交互界面只有一种：应用独占终端的 alternate screen，每一帧从
+`App`/历史**合成**整屏，再与上一帧做差分绘制。会话不写入终端的 scrollback；
+滚动、回看和长输出都由应用自己的窗口承担。`-p` 是无屏运行，不是第二种界面。
+实现在 `src/term.rs`（`Screen`）与 `src/tui/view.rs`（帧的合成）。
 
-| 模式 | 会话在哪 | 进入方式 |
-| --- | --- | --- |
-| **Inline** | 终端自己的 scrollback 里（已提交的行） | `--inline`、`ZEROTH_TUI=inline` |
-| **Full**（默认） | 整个 alternate screen，应用每帧从头画 | 默认、`--fullscreen`、`ZEROTH_TUI=full` |
+之前的 inline viewport、`--inline`/`--fullscreen` 开关、`ZEROTH_TUI` 选择器与
+scrollback 提交管道已删除；遇到遗留引用按本页的全屏模型处理。
 
-`ZEROTH_TUI` 是**值选择器**，不是真值门控：`full`/`inline` 含义明确，**其它任何值
-都表示不作请求**——拼错会落到默认值而不是报错，绝不会把用户困在他不想要的模式里。
-CLI 的 `--inline`/`--fullscreen` 优先于环境变量，两者都不给才用默认。
+## 一帧是什么
 
-## Inline：自定义的、可增长的内联 viewport
+`Screen::draw_full_with_tail` 接收三样东西：
 
-ratatui 自带的 `Viewport::Inline(h)` 在启动时固定高度（字段私有，`Terminal::resize`
-会复用它），内联区域因此永远不能长大。本仓库在 `CrosstermBackend` 之上自己维护一个
-很小的 viewport，复用 sink 的 cell→ANSI 绘制、向上滚动（把最旧的行推进真实
-scrollback）与清屏，但**自己记账** viewport 矩形，于是每帧都能把它重新钉到新的高度。
+- **会话尾部**：`src/tui/view.rs` 从 `App` 历史、进行中的回复、流式区域与
+  framed view 的流动行拼出的、当前窗口可见的 `Line`；
+- **实时区域高度**：底部 composer / 条带 / footer 的行数（至少让一行给
+  会话窗口，否则矮终端上 `esc to interrupt` 会被整屏吃掉）；
+- **滚动条单元格**：会话窗口在整体尾部中的位置。
 
-两个操作：
+底部实时区域由 `ui::render_workspace_live_cached` 画；顶部会话窗口只是尾部
+的一段切片。两者合成到同一个 buffer，图片在同一帧内打戳记，光标只落在
+`ui::cursor_position` 给出的最终位置。整帧包在同步更新（BSU/ESU）里，因此
+滚动、差分和光标移动不会露出半帧。
 
-- `insert_before` 把已完成的对话行**排队**，等写入 viewport 上方；真正的写在下一帧
-  `draw`/`reflow` 里、与实时区域重绘**同一次同步更新**中完成（先画后清，tmux 安全）。
-- `draw` 刷新排队的行、把 viewport 重新钉到新高度、**顶部锚定**（向下生长，只有会
-  溢出底部时才整屏上滚，并清掉收缩腾出的行）、重绘实时区域、放好硬件光标——一次
-  原子帧。scrolback 增长与盒子重绘因此不会出现“已提交但盒子缺失”的中间态
-  （流式闪烁）。
+## 屏幕归应用所有
 
-这一模式里 compaction、工具组、长输出都靠**滚动缓冲**承载内容；代价是随机访问
-（回看很远的历史）交给终端自己。
-
-## Full：拥有屏幕
-
-`init_full` 用与 inline 相同的 raw mode、启动查询和模式进入，然后切到 alternate
-screen，把整个终端作为 viewport。每一帧由调用方**合成**并从 `App`/历史绘制，像
-overlay 一样做 diff 绘制（`draw_full`）。会话**不再提交到 scrollback**：对话本身
-就是屏幕上的内容，滚动由应用处理。Ctrl+O / Ctrl+D / `/resume` 这些页面仍用同一套
-overlay 切换（唯一区别是它们不再“离开”全屏，而是切换背后的页面）。
-
-`ALT_SCREEN_ACTIVE` 在整个会话期间保持为 true，因此 panic hook 与 `restore` 都会
-像 overlay 一样离开 alternate screen——崩溃不会把用户留在没有提示符的黑屏里。
+- **没有 scrollback 提交。** 事件先进入 `App` 历史与流式缓冲，绘制 tick 再把
+  它们合成到帧里；overlay 打开期间也一样，返回时只是重画同一份历史。
+- **滚动是应用状态。** Ctrl+Home/Ctrl+End/PageUp/PageDown 移动窗口
+  （`full_top`）；不在底部时出现 `↓ N new`，回到底部即清除。
+- **窗口首行会钉住。** 提问滚出屏幕时，它被钉在窗口顶部作为摘要行，答复从
+  下一行开始，问与答不会分处两个屏幕（`docs/ui/conversation-tool-details-and-pin.md`）。
+- **overlay 是同一屏幕上的页面切换。** Ctrl+O / Ctrl+D / `/resume` /
+  `/hooks` 只是替换帧内容，不进入第二个终端缓冲区；关闭后下一帧照常从
+  `App` 重画。
+- **退出恢复原样。** `Screen::restore` 离开 alternate screen、关闭鼠标捕获、
+  弹出键盘增强与 bracketed paste、关闭 raw mode；panic hook 走同一条路径，
+  崩溃不会把 shell 留在黑屏或 raw mode 里。
 
 ## 阅读位置：锚在答复的首字
 
-全屏模式下视口停在哪儿由**内容位置**决定，不由行号——中间插进工具卡、旁白或折叠
-摘要时行号会变，内容位置不会。规则（`src/tui/view.rs` 的 `update_turn_top_anchor`）：
+视口停在哪儿由**内容位置**决定，不由行号——中间插进工具卡、旁白或折叠
+摘要时行号会变，内容位置不会。规则（`src/tui/view.rs` 的
+`update_turn_top_anchor`）：
 
 - **只看答复**。一个用了十个工具的回合，回合开头是用户提问，答复在十张工具卡
   下面；把回合开头留在屏顶等于让人先读一遍过程。所以自动锚定落在**本回合答复的
@@ -62,41 +60,39 @@ overlay 切换（唯一区别是它们不再“离开”全屏，而是切换背
 
 ## 共同的保证
 
-两种模式共用同一批不变量（`AGENTS.md` 的 UI 不变量）：
-
 1. **一帧是原子的**：同步更新括号之内，绝无中间态。
 2. **光标只在最终位置显示**：每帧主题期间隐藏，定位后再 Show；不显示光标的帧
    （权限提示、菜单）跳过 Show。这样 resize/`/clear` 归位时不会拖出 cursor-trail。
-3. **overlay 覆盖期间提交的内容不会丢**：inline 模式下它们**排队**在这里，返回时
-   一次 `draw` 冲进实时区域上方；`reflow`（resize、`/clear`、历史回退）丢弃队列
-   并清除重建尾部，因为它会从历史里重新生成全部内容。
+3. **overlay 覆盖期间的事件不会丢**：它们照常进入 `App` 历史与流式缓冲，
+   overlay 关闭后的第一帧从历史重画，不丢也不重。
 4. **启动失败终端原样**：raw mode 精确恢复，连 macOS 的 `PENDIN` 位都清了
    （`stty -g` 前后一致）。
-5. **图片只在固定表面绘制**：alternate screen 上滚动帧不预留图片格子
-   （`docs/ui/images.md`）。
+5. **图片只在固定表面绘制**：滚动帧不预留图片格子，整帧重绘会在图片下方滚动，
+   留下鬼影（`docs/ui/images.md`）。
 
-## resize 只在宽度变化时才重排
+## resize：相同几何是空操作，宽度变化才作废换行
 
 `resized` 对**相同几何**是空操作：终端会因为与布局无关的原因重报当前尺寸（切回一个
 标签页、窗口重新显示、tmux 重新附着），把它当成 resize 会作废 diff 基线，于是每次
-切回来都整屏重绘——看起来就是屏幕一跳，在拥有屏幕的模式里还是约 9 KB 的无效输出。
+切回来都整屏重绘——看起来就是屏幕一跳。
 
-真实变化里，只有**宽度**改变需要重排：换行只由宽度决定，所以行数变化（切到行数
-不同的标签页、拖动窗口底边、tab 栏出现又消失）可以保留 scrollback 里已提交的行，
-就地重绘 live region。宽度改变才走 `reflow`（inline 模式下是 `3J` + 重印，因为它
-必须按新宽度重新换行）。
+真实变化里，高度只改变窗口切片；**宽度**会改变换行，因此作废行缓存，下一次
+绘制从历史重排（`full_tail_dirty`）。帧缓存、滚动锚点和命中图都从 `App` 加
+宽度派生，没有第二份真值。
 
-## 冒烟套件为什么跑在 inline
+## 冒烟套件跑在全屏上
 
-冒烟相位靠终端**已提交的历史**（tmux `capture-pane -S`）读结果；alternate screen 没有
-scrollback。所以套件刻意设 `ZEROTH_TUI=inline`，164 个相位里有 107 个用 `-S`。
-要删除 inline 模式，必须先把这批相位迁移到读屏幕而不是读 scrollback——这是一次
-迁移，不是删一个设置。
+alternate screen 没有终端 scrollback，但相位仍要断言已经滚出当前屏的内容。套件
+因此改读**应用自己的滚动窗口**：`scripts/smoke/lib.sh` 的 `pane()` 见到 `-S` 就调用
+`full_history`——先 C-End 到尾部，再 PageUp 逐页 capture（只取最近的、最多 24 页），
+最后 C-End 回尾跟随，并把相邻页的重叠行去掉（钉住的提问摘要、状态行先剥掉）。
+流式回合中检测到运行中的状态行就只返回当前屏，避免翻页和尾部锚定打架。`CFG_ENV` 不再设 `ZEROTH_TUI=inline`；`SMOKE_CAPTURE_FULL=0` 可临时
+退回 tmux 直接 capture 做对照。
 
 ## 测试对应
 
-- 值选择器：`src/term.rs` 的 `viewport_value` 单元测试（`full`/`inline`/未知值）。
-- 边界行为（帧原子性、重钉、光标、恢复、overlay 积压）：`scripts/smoke.sh` 与
-  `scripts/smoke/phases/` 的对应相位（内联布局、Ctrl+O 往返、resize、`/clear`），
-  以及 `tests/` 下的集成测试；`src/term.rs` 是 I/O 边界，按项目约定由 smoke 验证。
+- 边界行为（帧原子性、光标、恢复、overlay 页面切换、宽度重排）：`scripts/smoke.sh`
+  与 `scripts/smoke/phases/` 的对应相位，以及 `tests/` 下的集成测试；`src/term.rs`
+  是 I/O 边界，按项目约定由 smoke 验证。
+- 几何与 headless：`src/term/tests.rs` 的 `Screen::headless` 与 `resized` 测试。
 - 全屏 UI：`scripts/smoke/phases/156-fullscreen.sh`。

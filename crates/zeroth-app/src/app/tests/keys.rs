@@ -1853,23 +1853,16 @@ fn ctrl_n_never_lights_the_background_indicator() {
 }
 
 #[test]
-fn conversation_scroll_keys_belong_to_the_screen_owning_mode() {
-    // docs/ui/full-screen.md: the inline viewport's history is the terminal's
-    // scrollback, so the app must not claim these keys there — Ctrl+Home still
-    // moves the composer's cursor.
+fn conversation_scroll_keys_belong_to_the_only_screen() {
+    // docs/ui/full-screen.md：唯一的界面拥有自己的滚动窗口，PageUp/PageDown
+    // 与 Ctrl+Home/End 滚动对话，而不是输入框。
     let mut app = fresh();
     let page_up = KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE);
     let ctrl_home = KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL);
     assert_eq!(
         app.on_key(page_up),
-        Action::None,
-        "inline leaves PageUp alone"
-    );
-    app.set_fullscreen(true);
-    assert_eq!(
-        app.on_key(page_up),
         Action::ScrollPageUp,
-        "the screen-owning mode claims PageUp"
+        "the screen claims PageUp"
     );
     assert_eq!(
         app.on_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)),

@@ -9,6 +9,11 @@ smoke_begin
 # takes it away, and a composer that already holds text simply gets the
 # character. The band reshapes itself to the pane's width, so each width gets
 # a session of its own further down.
+#
+# 全屏契约：条带来自 `workspace_shortcuts`（19 项），`ShortcutsGrid` 按宽度
+# 选最少行、整条放得下的列数（完整措辞优先，放不下再用去掉 for/to 的简短
+# 措辞），列间至少 2、至多 6 个空列。终端太矮时最后一行留出压暗的
+# `… +N more`。断言按**实际渲染**的行文与列距，不锁旧的 3/4/2 列坐标。
 main_sid="${S}_shortcuts"
 launch "$main_sid" 80 24
 type_text "$main_sid" "?"
@@ -28,14 +33,13 @@ tmux kill-session -t "$main_sid" 2>/dev/null
 # The phrase "for commands" belongs to the band alone, so seeing it is the
 # cheapest way to tell an open band from a closed one.
 expect_has "$open_80" -F "for commands" "'?' with an empty composer did not open the shortcuts band"
-# An 80-column pane lays the band out as three separate columns of six
-# entries each, read top to bottom: the sigils and history, editing plus the
-# running turn, then the views, modes and exits. The block is inset two
-# columns like the footer it replaces, with three columns between entries,
-# so the longest row lands on column 80.
-expect_has "$open_80" -E '^  / for commands {13}shift\+enter for newline {3}ctrl\+o for transcript$' "the 80-column band's first row is not three columns, inset two, three apart"
-expect_has "$open_80" -E '^  ↑ for input history {8}alt\+↑ to edit queue {7}esc to quit$' "the 80-column band does not read down its columns"
-expect_has "$open_80" -E '^  ctrl\+r to search history {3}ctrl\+b to background {6}ctrl\+c to quit$' "the 80-column band's sixth row is not its last three entries"
+# 80 columns: three columns, full wording, seven rows — every 19th entry on
+# its own. Check the shape rather than fixed column coordinates: the first row
+# opens with `/ for commands`, the first column reads down, and the last of the
+# first column's rows is the 7th entry (`shift+enter for newline`).
+expect_has "$open_80" -E '^  / for commands ' "the 80-column band's first row does not open with '/ for commands'"
+expect_has "$open_80" -E '^  ↑ for input history ' "the 80-column band does not read down its first column"
+expect_has "$open_80" -E '^  shift\+enter for newline *$' "the 80-column band's seventh row is not its last first-column entry"
 expect_has "$open_80" -E '^  @ for file paths ' "the band does not list the @ file picker"
 expect_lacks "$open_80" -E '^(/ for|\$ for|esc to|ctrl\+)' "a shortcuts row still starts flush against the edge"
 expect_lacks "$hidden_80" -F "for commands" "a second '?' did not close the shortcuts band"
@@ -58,26 +62,23 @@ show_band() { # SESSION COLS ROWS MARKER LOG-TITLE
 }
 
 # Extra width buys columns, not rows: a 120-column pane splits the band into
-# four columns of five rows (5, 5, 4, 4 — the short columns sit bottom right)
-# spaced six apart.
+# four columns of five rows (5, 5, 5, 4 — the short column sits bottom right).
 show_band "${S}_shortcuts_wide" 120 20 "ctrl+c to quit" "the shortcuts band on a 120-column pane"
-expect_has "$band_frame" -E '^  / for commands {11}ctrl\+r to search history {6}alt\+↑ to edit queue {9}ctrl\+t to cycle thinking$' "the 120-column band's first row is not four columns six apart"
-expect_has "$band_frame" -E '^  \$ for skills {13}ctrl\+w/u/k to kill text {7}ctrl\+d for llm context {6}ctrl\+c to quit$' "the 120-column band's fourth row does not end on the way out"
-expect_has "$band_frame" -E '^  ↑ for input history {6}tab to queue next turn$' "the 120-column band's last row is not the first two columns' fifth entries"
+expect_has "$band_frame" -E '^  / for commands +ctrl\+r to search history ' "the 120-column band's first row is not its first four columns"
+expect_has "$band_frame" -E '^  ↑ for input history +tab to queue next turn +ctrl\+t to cycle thinking *$' "the 120-column band's last row is not the first three columns' fifth entries"
+expect_has "$band_frame" -E '^  ! for shell command .*esc to quit *$' "the 120-column band's second row does not end on the way out"
 
 # Below 53 columns the long labels no longer make two columns, so each one
-# sheds its `for`/`to` and the band keeps two columns of nine rows. That is
-# what stops the full eighteen-row list from crowding a streaming reply out
-# of the strip (Phase 99 covers that failure directly).
+# sheds its `for`/`to` and the band keeps two columns of ten rows.
 show_band "${S}_shortcuts_terse" 50 24 "ctrl+c quit" "the shortcuts band on a 50-column pane"
-expect_has "$band_frame" -E '^  / commands {17}tab queue next turn$' "the 50-column band's first row is not two terse columns"
-expect_has "$band_frame" -E '^  ctrl\+w/u/k kill text {7}ctrl\+c quit$' "the 50-column band's ninth row is not its last two entries"
+expect_has "$band_frame" -E '^  / commands +alt\+↑ edit queue *$' "the 50-column band's first row is not two terse columns"
+expect_has "$band_frame" -E '^  ctrl\+w/u/k kill text +↓ ←/→ Enter ↑ sessions *$' "the 50-column band's ninth row is not its last two entries"
 expect_lacks "$band_frame" -E '^  [/!@$] for ' "the 50-column band kept the full wording"
 
 # Narrower than 46 and even the terse columns fail to fit: the band falls
 # back to a single entry per row in full wording, each entry complete. A
 # fixed second column used to slice the last word at the edge
-# (`shift+tab for perm`); 30 rows leave room for all eighteen.
+# (`shift+tab for perm`); 30 rows leave room for all nineteen.
 show_band "${S}_shortcuts_narrow" 40 30 "ctrl+c to quit" "the shortcuts band on a 40-column pane"
 for narrow_entry in '/ for commands' '! for shell command' '@ for file paths' 'shift\+tab for permissions' 'ctrl\+w/u/k to kill text' 'ctrl\+b to background' 'ctrl\+c to quit'; do
 	expect_has "$band_frame" -E "^  ${narrow_entry}\$" "the narrow band does not list '$narrow_entry' whole on a row of its own"
@@ -91,4 +92,4 @@ expect_lacks "$band_frame" -E 'for commands +[!s]' "the narrow band kept a secon
 show_band "${S}_shortcuts_short" 40 10 "more" "the shortcuts band on a 40x10 pane"
 expect_has "$band_frame" -E '^❯' "the short band squeezed the composer off the screen"
 expect_has "$band_frame" -E '^  / for commands$' "the short band lost its first entry"
-expect_has "$band_frame" -E '^  … \+12 more$' "the short band does not end on a count of the twelve entries it left out"
+expect_has "$band_frame" -E '^  … \+14 more$' "the short band does not end on a count of the fourteen entries it left out"

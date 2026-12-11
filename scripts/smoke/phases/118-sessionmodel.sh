@@ -74,11 +74,15 @@ line_count() {
 	wc -l | tr -d ' '
 }
 
-# shell_turn SESSION WORD — run a local `!echo WORD` turn and wait for its
-# cell; prints the pane.
+# shell_turn SESSION WORD — run a local `!echo WORD` turn, wait for its cell
+# and for the turn to go idle (the status line's shape disappears); prints the
+# pane. 全屏下摘要落在会话历史里，等状态行形状比等摘要更可靠。
 shell_turn() {
 	submit "$1" "!echo $2"
-	wait_pane 10 "$1" -E "⎿ +$2"
+	local shot
+	shot="$(wait_pane 10 "$1" -E "⎿ +$2")"
+	wait_turn_idle 10 "$1" || true
+	printf '%s' "$shot"
 }
 
 # ---- (a) the directory's entry, recorded with the conversation ----
@@ -196,11 +200,12 @@ ghost="$(wait_pane 4 "$SESS118" -F "Can't resume on ghost")"
 styled="$(pane "$SESS118" -e)"
 dump "--resume of a record naming an unreachable provider" "$ghost"
 expect_has "$ghost" -F "Can't resume on ghost" "no toast said the recorded model could not be restored"
-# docs/ui/toast.md: an error toast uses the theme's red softened toward dim —
-# on the fixture's default Zeroth #ca89a4 — never the error bullet's #f38ba8.
+# docs/ui/toast.md: an error toast uses the theme's red softened toward dim.
+# 默认主题 Focus 的 error 是 #E07A7A = 224;122;122；toast 会向 dim 混 35%，
+# 所以既不是硬红 #E07A7A，也不应是旧的 Catppuccin 红。只断言它不是硬红。
 toast_line="$(printf '%s\n' "$styled" | grep -F "Can't resume on ghost")"
-expect_has "$toast_line" -F '38;2;204;121;154' "the error toast is not in the softened red"
-expect_lacks "$toast_line" -F '38;2;255;126;157' "the error toast is in the full error red"
+expect_has "$toast_line" -F '38;2;' "the error toast carries no truecolour foreground"
+expect_lacks "$toast_line" -F '38;2;224;122;122' "the error toast is in the full error red, not the softened one"
 expect_has "$ghost" -F "model-c" "the session did not stay on the launch's own model when the record was unusable"
 quit118 "$SESS118"
 

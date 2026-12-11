@@ -4,23 +4,24 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
 
-# docs/ui/table-streaming.md, the close-flush bug. The dummy's "table" answer
-# streams a ten-row GFM grid and then prose, so the whole block lands in ONE
-# flush while the strip shrinks from the tall forming preview down to its
-# final single row. That flush has to sync to the COLLAPSED height: before the
-# fix it reserved the old, taller strip, which pushed the box up off the
-# bottom and left a blank band underneath it.
+# docs/ui/table-streaming.md, the wide-glyph table. The dummy's "table" answer
+# streams a ten-row GFM grid and then prose. The table itself scrolls above the
+# full-screen viewport (which anchors on the answer), so the width check reads
+# the app's own history; the footer check reads the current frame (the composer
+# and footer are always pinned to the bottom there).
 sid="${S}_tableflush"
 launch "$sid" 80 24
 submit "$sid" "table demo"
 wait_for 20 "$sid" -F "properly in Markdown."
-turn_pane="$(wait_pane 20 "$sid" -E "$SUMMARY_RE")"
+wait_turn_idle 30 "$sid" || fail "the table demo never finished"
+turn_pane="$(pane "$sid" -S -400)"
+screen="$(pane "$sid")"
 dump "Phase 41: pane after the streamed-table turn ended" "$turn_pane"
 
 # capture-pane drops trailing blank rows, so the footer's row must be compared
-# against the real 24-row height: flush at the bottom puts it on row 24; the
-# bug parked it roughly a strip-height higher over empty rows.
-footer_row="$(printf '%s\n' "$turn_pane" | awk '/✻ dummy_model_name/ { r = NR } END { print r }')"
+# against the real 24-row height: the full-screen composer is pinned to the
+# bottom; a footer parked higher would be a layout regression.
+footer_row="$(printf '%s\n' "$screen" | awk '/✻ dummy_model_name/ { r = NR } END { print r }')"
 
 # grid_widths — the distinct display widths of the grid rows in a capture.
 # The suite runs under a POSIX locale, so this works in awk's byte mode: every
@@ -33,21 +34,30 @@ footer_row="$(printf '%s\n' "$turn_pane" | awk '/✻ dummy_model_name/ { r = NR 
 # added a column, the right border drifted, and a full-width table wrapped.
 grid_widths() {
 	printf '%s\n' "$1" |
-		grep -E '^[[:space:]]*(│|┌|├|└)' |
+		grep -E '^[[:space:]]*(│([^│]*│){3,}|[┌├└]─{5,}.*[┐┤┘])' |
 		sed 's/^[[:space:]]*//' |
 		awk '{
 			row = $0
+			# 全屏右侧的滚动条标记不属于表格；页边界的半行没有右边框，也不计入。
+			gsub(/▐/, "", row)
+			sub(/[[:space:]]+$/, "", row)
+			if (row !~ /(│|┐|┘|┤)$/) next
 			gsub(/│|┌|┐|└|┘|├|┤|┬|┴|┼|─/, "#", row)
 			gsub(/✅|❌/, "##", row)
 			print length(row)
 		}' | sort -u | tr '\n' ' '
 }
 
-# emoji_rows — how many grid rows in a capture contain a wide ✅/❌.
-emoji_rows() { printf '%s\n' "$1" | grep -cE '^[[:space:]]*│.*(✅|❌)'; }
+# emoji_rows — how many complete grid rows in a capture contain a wide ✅/❌.
+emoji_rows() {
+	printf '%s\n' "$1" | awk '
+		{ gsub(/▐/, ""); sub(/[[:space:]]+$/, "") }
+		$0 ~ /^[[:space:]]*│/ && $0 ~ /(✅|❌)/ && $0 ~ /(│|┤)$/ { n++ }
+		END { print n + 0 }'
+}
 
-inline_widths="$(grid_widths "$turn_pane")"
-inline_emoji="$(emoji_rows "$turn_pane")"
+history_widths="$(grid_widths "$turn_pane")"
+history_emoji="$(emoji_rows "$turn_pane")"
 
 # The Ctrl+O transcript overlay has its own full-cell emitter (`draw_overlay`)
 # on the alternate screen, so the same width invariant must hold there. A fix
@@ -70,10 +80,10 @@ fi
 
 # All grid rows must agree on width in both emitters; a lone width proves
 # nothing without at least one emoji row to measure, so guard that first.
-if [ "${inline_emoji:-0}" -lt 1 ]; then
-	fail "no emoji grid row reached the screen, so the wide-glyph alignment check proved nothing"
-elif [ "$(printf '%s' "$inline_widths" | wc -w)" -ne 1 ]; then
-	fail "the streamed table's grid rows are not all the same width (${inline_widths}): a wide glyph (✅/❌) is costing an extra terminal column, so the right border steps out of line"
+if [ "${history_emoji:-0}" -lt 1 ]; then
+	fail "no emoji grid row reached the conversation, so the wide-glyph alignment check proved nothing"
+elif [ "$(printf '%s' "$history_widths" | wc -w)" -ne 1 ]; then
+	fail "the streamed table's grid rows are not all the same width (${history_widths}): a wide glyph (✅/❌) is costing an extra terminal column, so the right border steps out of line"
 fi
 if [ "${overlay_emoji:-0}" -lt 1 ]; then
 	fail "no emoji grid row reached the Ctrl+O overlay, so its wide-glyph alignment check proved nothing"

@@ -42,7 +42,11 @@ submit "$resize_sess" "hello there"
 wait_for 20 "$resize_sess" -E "^$SUMMARY_TURN1 [0-9]+s"
 
 # 1. Height-only change: the composer must be repainted into the 12-row box.
+# The frame keeps the reader where they were; Ctrl+End asks it to follow the
+# tail again before the receipt is asserted.
 resize_to 80 12
+tmux send-keys -t "$resize_sess" C-End
+sleep 0.3
 short_frame="$(tmux capture-pane -t "$resize_sess" -p)"
 dump "height shrunk to 80x12" "$short_frame"
 one_composer "height-only shrink to 80x12" "$short_frame" "$SUMMARY_TURN1"
@@ -51,18 +55,23 @@ one_composer "height-only shrink to 80x12" "$short_frame" "$SUMMARY_TURN1"
 #    rows the small screen happened to keep. Scrollback was purged and
 #    rewritten by the resize, so what -S shows is exactly this repaint.
 resize_to 80 24
-tall_frame="$(tmux capture-pane -t "$resize_sess" -p -S -60)"
-dump "height restored to 80x24 (+scrollback)" "$tall_frame"
-one_composer "height grow back to 80x24" "$tall_frame" "$SUMMARY_TURN1"
-expect_has "$tall_frame" -F "❯ $USER_MSG" "after growing back to 80x24 the user message did not return to view"
-expect_has "$tall_frame" -F "$EXPECT_REPLY" "after growing back to 80x24 the reply did not return to view"
+tmux send-keys -t "$resize_sess" C-End
+sleep 0.3
+tall_screen="$(tmux capture-pane -t "$resize_sess" -p)"
+tall_history="$(pane "$resize_sess" -S)"
+dump "height restored to 80x24 (+scrollback)" "$tall_history"
+one_composer "height grow back to 80x24" "$tall_screen" "$SUMMARY_TURN1"
+expect_has "$tall_history" -F "❯ $USER_MSG" "after growing back to 80x24 the user message did not return to view"
+expect_has "$tall_history" -F "$EXPECT_REPLY" "after growing back to 80x24 the reply did not return to view"
 
 # 3. Width change. The emulator rewraps its screen, and the old in-place
 #    overwrite used to leave that rewrapped copy behind: after a purge-mode
 #    rebuild the user message may appear exactly once in all of visible plus
 #    scrollback.
 resize_to 50 24
-narrow_frame="$(tmux capture-pane -t "$resize_sess" -p -S -200)"
+tmux send-keys -t "$resize_sess" C-End
+sleep 0.3
+narrow_frame="$(pane "$resize_sess" -S)"
 dump "width shrunk to 50x24, full pane" "$narrow_frame"
 copies="$(printf '%s\n' "$narrow_frame" | grep -cF "❯ $USER_MSG")"
 if [ "$copies" != "1" ]; then
@@ -77,8 +86,11 @@ resize_to 80 24
 submit "$resize_sess" "again please"
 sleep 0.7
 tmux resize-window -t "$resize_sess" -x 80 -y 14
-mid_frame="$(wait_pane 20.1 "$resize_sess" -E "^$SUMMARY_TURN2 [0-9]+s")"
-dump "height shrunk mid-stream, turn settled at 80x14" "$mid_frame"
-one_composer "mid-stream height shrink to 80x14" "$mid_frame" "$SUMMARY_TURN2"
+mid_history="$(wait_pane 20.1 "$resize_sess" -S -- -E "^$SUMMARY_TURN2 [0-9]+s")"
+tmux send-keys -t "$resize_sess" C-End
+sleep 0.3
+mid_screen="$(tmux capture-pane -t "$resize_sess" -p)"
+dump "height shrunk mid-stream, turn settled at 80x14" "$mid_history"
+one_composer "mid-stream height shrink to 80x14" "$mid_screen" "$SUMMARY_TURN2"
 
 tmux kill-session -t "$resize_sess" 2>/dev/null

@@ -23,7 +23,7 @@ wait_for 20.1 "$S47" -S -40 -- -E "$SUMMARY_RE"
 submit "$S47" "!echo v1 > file.txt" # the session's final code state
 for _ in $(seq 1 80); do # wait for the shell TURN to END so its {v1} checkpoint records
 	if [ "$(cat "$WORK47/file.txt" 2>/dev/null)" = "v1" ] &&
-		! tmux capture-pane -t "$S47" -p -S -20 | grep -qF "Running"; then
+		! pane "$S47" -S | grep -qF "Running"; then
 		break
 	fi
 	sleep 0.15

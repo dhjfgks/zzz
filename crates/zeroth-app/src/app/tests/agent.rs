@@ -417,18 +417,22 @@ fn clearing_wipes_the_roster_and_the_live_group() {
     assert!(state.overlays.agent_view.is_none());
 }
 
-// ===== roster navigation ====================================================
+// ===== session-bar navigation ===============================================
 
 #[test]
 fn enter_opens_an_agent_and_the_composer_chats_with_it() {
     let mut state = front_group();
     press(&mut state, KeyCode::Down);
-    press(&mut state, KeyCode::Down);
+    press(&mut state, KeyCode::Right);
     assert_eq!(
         press(&mut state, KeyCode::Enter),
         Action::ViewAgent("a1".to_string())
     );
     assert_eq!(state.overlays.agent_view.as_deref(), Some("a1"));
+    // Enter keeps the tab focused; Esc hands the keys back to the view's
+    // composer (`docs/ui/workspace.md`).
+    press(&mut state, KeyCode::Esc);
+    assert_eq!(state.session_bar_focused(), None);
 
     // Typing and Enter chats with the viewed agent. Whether the text queues
     // or starts a continuation is the registry's call, so the key branch only
@@ -480,35 +484,32 @@ fn a_session_view_shows_the_viewed_agents_connection_trouble() {
 fn enter_on_main_from_an_agent_view_goes_back_to_the_main_session() {
     let mut state = front_group();
     state.open_agent_view("a1");
-    // Inside the view, ↓ opens the roster picker on the row of the **viewed**
-    // agent (entering it was itself a pick — `docs/agents/agent-tool.md`);
-    // ↑ moves to `● main`, where Enter leaves the view.
+    // ↓ focuses the session bar on the viewed agent's tab; ← walks to
+    // `● main`, where Enter leaves the view (`docs/ui/workspace.md`).
     press(&mut state, KeyCode::Down);
-    assert_eq!(state.agent_selection(), Some(1));
-    press(&mut state, KeyCode::Up);
-    assert_eq!(state.agent_selection(), Some(0));
+    assert_eq!(state.session_bar_focused(), Some(1));
+    press(&mut state, KeyCode::Left);
+    assert_eq!(state.session_bar_focused(), Some(0));
     assert_eq!(press(&mut state, KeyCode::Enter), Action::LeaveAgentView);
     assert!(state.overlays.agent_view.is_none());
-    assert_eq!(state.agent_selection(), None);
 }
 
 #[test]
-fn down_reopens_the_roster_on_the_last_picked_agent() {
-    // The roster remembers where the user was: walk to an agent with ↓,
-    // Enter opens it — the next ↓ returns to **that row**, not `● main`
-    // (user feedback: switching between agents should not cost two keys
-    // every time).
+fn down_reopens_the_bar_on_the_viewed_agent() {
+    // The bar starts on the conversation on screen: walk to an agent with
+    // ←/→, Enter opens it — the next ↓ returns to **that tab**, not
+    // `● main` (`docs/ui/workspace.md`).
     let mut state = front_group();
     press(&mut state, KeyCode::Down);
     assert_eq!(
-        state.agent_selection(),
+        state.session_bar_focused(),
         Some(0),
         "the first ↓ opens on main"
     );
-    press(&mut state, KeyCode::Down);
-    press(&mut state, KeyCode::Down);
+    press(&mut state, KeyCode::Right);
+    press(&mut state, KeyCode::Right);
     assert_eq!(
-        state.agent_selection(),
+        state.session_bar_focused(),
         Some(2),
         "…and walks to the 2nd agent"
     );
@@ -516,81 +517,29 @@ fn down_reopens_the_roster_on_the_last_picked_agent() {
         press(&mut state, KeyCode::Enter),
         Action::ViewAgent("a2".to_string())
     );
-    assert_eq!(state.agent_selection(), None, "Enter hands back the keys");
-
-    press(&mut state, KeyCode::Down);
-    assert_eq!(state.agent_selection(), Some(2), "↓ resumes from the row");
-    // Esc leaves, and the row is still remembered — selection is a cursor,
-    // not a mode.
+    // Esc hands the keys back to the composer; the next ↓ resumes on the
+    // viewed tab.
     press(&mut state, KeyCode::Esc);
-    press(&mut state, KeyCode::Down);
-    assert_eq!(state.agent_selection(), Some(2));
-    // Walking back up to `● main` forgets it: ↓ starts from main again.
-    press(&mut state, KeyCode::Up);
-    press(&mut state, KeyCode::Up);
-    assert_eq!(state.agent_selection(), Some(0));
-    press(&mut state, KeyCode::Esc);
-    press(&mut state, KeyCode::Down);
-    assert_eq!(state.agent_selection(), Some(0));
-}
-
-#[test]
-fn a_remembered_row_whose_agent_vanished_falls_back_to_main() {
-    // A remembered agent that the roster swept can no longer be selected: ↓
-    // falls back to `● main` instead of staying on a stale index.
-    let mut state = front_group();
-    for _ in 0..3 {
-        press(&mut state, KeyCode::Down);
-    }
-    assert_eq!(state.agent_selection(), Some(2));
-    press(&mut state, KeyCode::Esc);
-    state.remove_agent("a2");
-    press(&mut state, KeyCode::Down);
-    assert_eq!(state.agent_selection(), Some(0));
-}
-
-#[test]
-fn up_from_main_steps_onto_the_shell_indicator_first() {
-    // ↓ runs composer → shell indicator → roster; ↑ must retrace the same path
-    // (user request): from `● main` it lands on the lit `{n} shell` footer
-    // segment, and only another ↑ drops the indicator and returns to the
-    // composer.
-    let mut state = front_group();
-    state.bg_started("b1", "ping google.com", None, true, None);
-    press(&mut state, KeyCode::Down);
-    assert!(state.background_focused(), "↓ lights the shell indicator");
-    press(&mut state, KeyCode::Down);
-    assert_eq!(state.agent_selection(), Some(0));
-    assert!(!state.background_focused());
-
-    press(&mut state, KeyCode::Up);
-    assert_eq!(state.agent_selection(), None);
-    assert!(
-        state.background_focused(),
-        "↑ from the main row lands on the shell indicator"
-    );
-    press(&mut state, KeyCode::Up);
-    assert!(!state.background_focused());
-    assert_eq!(state.agent_selection(), None);
-}
-
-#[test]
-fn up_from_main_without_shells_returns_to_the_composer() {
-    // With no shell running there is no indicator to land on: ↑ from
-    // `● main` closes the selection and returns to the composer, as before.
-    let mut state = front_group();
+    assert_eq!(state.session_bar_focused(), None);
     press(&mut state, KeyCode::Down);
     assert_eq!(
-        state.agent_selection(),
-        Some(0),
-        "no shells: ↓ goes straight to the roster"
+        state.session_bar_focused(),
+        Some(2),
+        "↓ resumes from the tab"
     );
-    press(&mut state, KeyCode::Up);
-    assert_eq!(state.agent_selection(), None);
-    assert!(
-        !state.background_focused(),
-        "nothing to land on — back to the composer"
-    );
+}
+
+#[test]
+fn a_vanished_tab_falls_back_to_the_viewed_conversation() {
+    // A focused tab the roster swept can no longer be selected: the bar falls
+    // back to the conversation on screen instead of a stale index.
+    let mut state = front_group();
+    press(&mut state, KeyCode::Down);
+    press(&mut state, KeyCode::Right);
+    press(&mut state, KeyCode::Right);
+    assert_eq!(state.session_bar_focused(), Some(2));
+    state.remove_agent("a2");
+    assert_eq!(state.session_bar_focused(), Some(0));
 }
 
 #[test]

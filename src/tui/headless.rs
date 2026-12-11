@@ -2,7 +2,7 @@
 //!
 //! A headless run is the TUI's own [`Session`] — the same bootstrap, the same
 //! turn starts, the same stream folding, notice settling and follow-up turns
-//! — over a viewport that paints nowhere ([`InlineViewport::headless`]) and
+//! — over a viewport that paints nowhere ([`Screen::headless`]) and
 //! with no key reader at all. What this module replaces is the terminal half
 //! of the event loop: [`run`] selects over the reply, background and subagent
 //! channels plus the process signals, and hands what the session
@@ -31,7 +31,7 @@ use zeroth::headless::{
     StdinRead,
 };
 use zeroth::stream::StreamEvent;
-use zeroth::term::InlineViewport;
+use zeroth::term::Screen;
 
 use super::startup::{Halt, Startup, StartupSession};
 use super::{Session, config};
@@ -320,7 +320,7 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
     let resumed = matches!(startup.session, Some(StartupSession::Load(_)));
     // Install before bootstrap so signals shut the session down cleanly.
     let mut signals = Signals::install();
-    let mut term = InlineViewport::headless();
+    let mut term = Screen::headless();
     let mut session = match Session::bootstrap(&mut term, startup, host) {
         Ok(session) => session,
         Err(err) => {

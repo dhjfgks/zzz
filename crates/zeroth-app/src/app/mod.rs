@@ -359,11 +359,6 @@ pub struct App {
     /// drawn under the status line during a turn
     /// (`docs/tools/task-tools.md`).
     tasks: zeroth_state::tasks::TaskStore,
-    /// Whether the screen-owning viewport is active (`--fullscreen`,
-    /// `docs/ui/full-screen.md`). Set once at bootstrap; the pure key routing
-    /// only consults it to claim PgUp/PgDn/Ctrl+Home/Ctrl+End for transcript
-    /// scrolling.
-    fullscreen: bool,
     /// A pending ←/→ step on the showing Ctrl+D page, to be resolved against
     /// the built page at draw time ([`resolve_debug_jump`]). Tab and closing
     /// the page discard it, so a step cannot land on a different page.
@@ -549,10 +544,6 @@ pub struct App {
     session_bar: Option<sessions::TabFocus>,
     /// Per-workspace draft buffers, keyed by workspace identity.
     workspace_drafts: std::collections::HashMap<Option<String>, sessions::WorkspaceDraft>,
-    /// ↓ roster position: `Some(0)` for the `● main` row, `Some(i+1)` for the
-    /// i-th visible entry. The footer swaps to selection hints while set
-    /// (`docs/agents/agent-tool.md`).
-    agent_selection: Option<usize>,
 }
 
 impl App {
@@ -591,25 +582,6 @@ impl App {
     #[must_use]
     pub const fn history_generation(&self) -> u64 {
         self.conversation.history_generation
-    }
-
-    /// Switch the app into (or out of) screen-owning viewport mode. Set once
-    /// by the boundary at startup, much like
-    /// [`set_path_display`](Self::set_path_display).
-    ///
-    /// In this mode PgUp/PgDn/Ctrl+Home/Ctrl+End scroll the transcript rather
-    /// than the composer, and ↓ on an empty input may step onto the session
-    /// bar (`docs/ui/full-screen.md`, `docs/ui/workspace.md`). The inline
-    /// viewport does neither.
-    pub const fn set_fullscreen(&mut self, on: bool) {
-        self.fullscreen = on;
-    }
-
-    /// Is the screen-owning viewport active? Read by the frame composition for
-    /// the session bar; the inline path ignores it.
-    #[must_use]
-    pub const fn fullscreen(&self) -> bool {
-        self.fullscreen
     }
 
     /// Force the next transcript rebuild even though history itself did not
@@ -1069,8 +1041,6 @@ impl App {
         self.early_agent_notes.clear();
         self.roster.agents_generation += 1;
         self.turn.agent_group = None;
-        self.agent_selection = None;
-        self.roster.agent_selection_memory = None;
         self.overlays.agent_view = None;
         self.session_bar = None;
         let drafts = std::mem::take(&mut self.workspace_drafts);

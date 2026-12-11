@@ -31,7 +31,7 @@ sleep 0.5
 
 wait_for 20 "$S82" -S - -- -E "$SUMMARY_RE" || fail "the turn never reported a summary after the round-trips"
 sleep 0.5
-screen="$(tmux capture-pane -t "$S82" -p -S -)"
+screen="$(pane "$S82" -S)"
 dump "after three mid-stream round-trips + a resize under the overlay" "$(printf '%s\n' "$screen" | tail -40)"
 
 # Every committed marker must be on screen exactly once.

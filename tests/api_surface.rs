@@ -161,7 +161,7 @@ use zeroth::ui::{
     Repin, Scene, StreamRender, SurfaceCache,
     SurfaceId, TranscriptCache, ViewFlow, COMPACTED_NOTICE,
     LIVE_MIN_HEIGHT, activate_theme, active_theme, agent_group_lines,
-    agent_hint_line, agent_list_lines, agent_list_rows, agent_notice_lines,
+    agent_list_rows, agent_notice_lines,
     agent_transcript_lines, agent_view_status, background_notice_lines, background_view_height,
     background_view_lines, backtrack_hint_line, backtrack_scroll, backtrack_scroll_for,
     band_rows, banner_tail, centered_window, command_menu_lines,

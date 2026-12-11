@@ -1217,6 +1217,7 @@ mod tests {
             vision,
             context,
             max_output: Some(384_000),
+            wire_api: None,
         }
     }
 

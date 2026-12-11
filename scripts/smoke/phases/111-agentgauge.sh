@@ -25,14 +25,16 @@ launch -c "$(work_dir)" "$S111" 100 34 "env ZEROTH_CONTEXT_WINDOW=1000 $APP_ABS"
 submit "$S111" "launch a subagent that streams a table"
 wait_for 20 "$S111" -F "Stream a comparison table" # the roster row appears with the launch
 
-# The roster walk: ↓ onto `● main`, ↓ onto the agent, Enter into its view.
+# The bar walk: ↓ onto `● main`, → onto the agent tab, Enter into its view.
 # The demo's pre-roll leaves time for it (Phase 95 walks the same path).
 keys "$S111" Down
 sleep 0.2
-keys "$S111" Down
+keys "$S111" Right
 sleep 0.2
 keys "$S111" Enter
-sleep 0.3
+# 等它自己的启动提示出现再读表：否则读到的是仍留在 main 页脚上的 lead 数。
+wait_for 10 "$S111" -E '^❯ Compare four languages' ||
+	fail "the agent session view did not open"
 
 # The footer's bar-and-percentage segment, from the last capture.
 gauge() { tmux capture-pane -t "$S111" -p | grep -oE '[0-9]+\.[0-9]%/1k' | tail -1; }
@@ -44,7 +46,8 @@ printf '%s\n' "$fresh"
 expect_has "$fresh" -F "0.0%/1k" "a just-opened agent view's gauge is not the agent's true zero (the lead's count leaked in): '$fresh'"
 
 # The agent's round ends: its table closes and the receipt lands.
-wait_for 30 "$S111" -S -200 -- -F "Four rows, one grid."
+wait_for 30 "$S111" -S -200 -- -F "Four rows, one grid." ||
+	fail "the subagent never finished its table"
 sleep 0.6
 settled="$(gauge)"
 echo "==== Phase 111: the agent view's footer once the agent settled ===="
@@ -53,12 +56,12 @@ agent_used="$(percent_of "$settled")"
 [ -n "$agent_used" ] && [ "$agent_used" != "0.0%" ] ||
 	fail "the settled agent's gauge shows no estimate of its own transcript: '$settled'"
 
-# Back out through the roster (↓ onto the viewed agent's row, ↑ onto `● main`,
+# Back out through the bar (↓ onto the viewed agent's tab, ← onto `● main`,
 # Enter leaves the view). The agent's completion starts a follow-up turn on the
 # main conversation, so let that settle before reading the gauge.
 keys "$S111" Down
 sleep 0.2
-keys "$S111" Up
+keys "$S111" Left
 sleep 0.2
 keys "$S111" Enter
 sleep 0.5

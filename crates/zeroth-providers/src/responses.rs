@@ -25,6 +25,8 @@ use crate::config::ModelConfig;
 use zeroth_model::events::{TokenUsage, ToolCallFragment};
 use zeroth_model::tools::ToolCallRequest;
 
+mod replay;
+
 // ---------------------------------------------------------------------------
 // 请求体
 // ---------------------------------------------------------------------------
@@ -56,7 +58,8 @@ struct Request<'a> {
 
 /// 固定字段、翻译后的对话，以及供应商自己的覆盖项。
 fn request<'a>(cfg: &ModelConfig, tools: &[Value], messages: &'a [ChatMessage]) -> Request<'a> {
-    let (instructions, input) = separate(messages);
+    let route = crate::wire::ReasoningRouteKey::for_config(cfg);
+    let (instructions, input) = separate(messages, Some(&route));
     let mut scalars = serde_json::Map::new();
     scalars.insert("model".to_owned(), json!(cfg.model));
     scalars.insert("instructions".to_owned(), json!(instructions));
@@ -81,6 +84,13 @@ fn request<'a>(cfg: &ModelConfig, tools: &[Value], messages: &'a [ChatMessage]) 
             "reasoning".to_owned(),
             json!({ "effort": effort, "summary": "auto" }),
         );
+    }
+    // 能力和用户选的档位分开：默认思考也要加密状态，显式关闭才不请求。
+    // `store:false` 时服务器不保存它（`docs/providers/opencode.md`）。
+    if cfg.thinking != Some(crate::reasoning::ThinkingMode::Off)
+        && (cfg.thinks || cfg.thinking.is_some())
+    {
+        scalars.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
     }
     // fast mode（`docs/providers/fast-mode.md`）：档位 id 走顶层；standard
     // 什么都不发——那本来就是后端的默认值，不需要被告诉。
@@ -122,7 +132,7 @@ impl super::body::BodySource for RequestSource {
 /// 测试眼里的 `separate`。
 #[must_use]
 pub fn build_input(messages: &[ChatMessage]) -> (String, Vec<Value>) {
-    let (instructions, items) = separate(messages);
+    let (instructions, items) = separate(messages, None);
     let rendered = items
         .iter()
         .map(|item| serde_json::to_value(item).unwrap_or(Value::Null))
@@ -177,7 +187,10 @@ enum Part<'a> {
 ///
 /// 系统消息会被**提到前面**并按顺序用空行连接：`input` 里没有 system 角色，
 /// 而缺少 `instructions` 的请求会被拒。
-fn separate(messages: &[ChatMessage]) -> (String, Vec<Item<'_>>) {
+fn separate<'a>(
+    messages: &'a [ChatMessage],
+    route: Option<&crate::wire::ReasoningRouteKey>,
+) -> (String, Vec<Item<'a>>) {
     let mut instructions: Vec<&str> = Vec::new();
     let mut items: Vec<Item<'_>> = Vec::new();
     for message in messages {
@@ -194,11 +207,36 @@ fn separate(messages: &[ChatMessage]) -> (String, Vec<Item<'_>>) {
                 output: text_only(&message.content),
             })),
             "assistant" => {
-                // 工具轮的 reasoning 条目必须排在最前，原样回传。
-                if let Some(crate::wire::ProviderReasoning {
-                    replay: crate::wire::ReasoningReplay::ResponsesItems(reasoning),
-                    ..
-                }) = &message.provider_reasoning
+                let memo = message.provider_reasoning.as_ref().filter(|memo| {
+                    matches!(&memo.route, crate::wire::ReasoningRoute::Responses(issued)
+                        if route.is_none_or(|wanted| wanted == issued))
+                });
+                // 正文和推理按原顺序回放；调用从当前消息取，不能复活已经被
+                // 折叠或替换的旧参数（`docs/providers/opencode.md`）。
+                if let Some(crate::wire::ReasoningReplay::ResponsesOutput(output)) =
+                    memo.map(|m| &m.replay)
+                {
+                    for item in output.iter() {
+                        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                            let Some(call) = message.tool_calls.iter().find(|call| {
+                                item.get("call_id").and_then(Value::as_str)
+                                    == Some(call.id.as_str())
+                            }) else {
+                                continue;
+                            };
+                            items.push(Item::Typed(TypedItem::FunctionCall {
+                                call_id: &call.id,
+                                name: &call.function.name,
+                                arguments: &call.function.arguments,
+                            }));
+                        } else {
+                            items.push(Item::Reasoning(item));
+                        }
+                    }
+                    continue;
+                }
+                if let Some(crate::wire::ReasoningReplay::ResponsesItems(reasoning)) =
+                    memo.map(|m| &m.replay)
                 {
                     items.extend(reasoning.iter().map(Item::Reasoning));
                 }
@@ -378,25 +416,30 @@ pub fn parse_event(data: &str) -> ResponseEvent {
     let Ok(frame) = serde_json::from_str::<Value>(data) else {
         return ResponseEvent::Ignored;
     };
+    event_of(&frame, data)
+}
+
+/// 同一帧同时供条目回放和可见事件解析，避免逐片重复解析 JSON。
+fn event_of(frame: &Value, data: &str) -> ResponseEvent {
     let kind = frame
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or_default();
     match kind {
-        "response.output_text.delta" => ResponseEvent::Text(delta_of(&frame)),
+        "response.output_text.delta" => ResponseEvent::Text(delta_of(frame)),
         // 两种拼写都会出现：有模型流式输出推理*摘要*，也有模型直接输出推理
         // 正文。
         "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-            ResponseEvent::Reasoning(delta_of(&frame))
+            ResponseEvent::Reasoning(delta_of(frame))
         }
         "response.function_call_arguments.delta" => ResponseEvent::ToolFragment {
-            slot: slot_of(&frame),
-            delta: delta_of(&frame),
+            slot: slot_of(frame),
+            delta: delta_of(frame),
         },
-        "response.output_item.added" => tool_opening(&frame),
-        "response.output_item.done" => finished_item(&frame),
+        "response.output_item.added" => tool_opening(frame),
+        "response.output_item.done" => finished_item(frame),
         "response.completed" | "response.incomplete" => terminal_frame(frame.get("response")),
-        "response.failed" | "error" => ResponseEvent::Failed(failure_text(&frame, data)),
+        "response.failed" | "error" => ResponseEvent::Failed(failure_text(frame, data)),
         _ => ResponseEvent::Ignored,
     }
 }
@@ -651,6 +694,12 @@ impl crate::wires::Wire for ResponsesWire {
         outcome: &mut crate::openai::StreamOutcome,
     ) -> Option<crate::wire::ProviderReasoning> {
         use crate::wire::{ProviderReasoning, ReasoningReplay, ReasoningRoute, ReasoningRouteKey};
+        if let Some(items) = outcome.responses_output.take() {
+            return Some(ProviderReasoning {
+                route: ReasoningRoute::Responses(ReasoningRouteKey::for_config(cfg)),
+                replay: ReasoningReplay::ResponsesOutput(items.into()),
+            });
+        }
         let stored = outcome.responses_reasoning.take()?;
         let encrypted: Vec<Value> = stored
             .into_iter()
@@ -697,6 +746,10 @@ pub(crate) fn drain_responses(
     let mut finish_reason: Option<String> = None;
     let mut usage: Option<TokenUsage> = None;
     let mut reasoning_items: Vec<serde_json::Value> = Vec::new();
+    // 这条回复的正文属于哪个 `phase`：工具调用前的过渡语是 `commentary`，
+    // 最终答复不带或带 `final_answer`。回放时原样带回
+    // （`docs/providers/opencode.md`）。
+    let mut output = replay::OutputReplay::default();
     // 每帧属于哪个调用、每个调用已经发过什么：这决定一个完成条目还欠
     // 预览和计数器多少。
     let mut previews = ToolStreams::default();
@@ -710,7 +763,11 @@ pub(crate) fn drain_responses(
         if data == "[DONE]" {
             return SseStep::Done;
         }
-        match parse_event(data) {
+        let Ok(frame) = serde_json::from_str::<Value>(data) else {
+            return SseStep::Continue;
+        };
+        output.observe(&frame);
+        match event_of(&frame, data) {
             ResponseEvent::Text(chunk) => {
                 if !chunk.is_empty() {
                     text.push_str(&chunk);
@@ -801,6 +858,7 @@ pub(crate) fn drain_responses(
     outcome.finish_reason = finish_reason;
     outcome.usage = usage;
     outcome.responses_reasoning = (!reasoning_items.is_empty()).then_some(reasoning_items);
+    outcome.responses_output = output.finish();
     Ok(outcome)
 }
 
@@ -1039,6 +1097,158 @@ mod tests {
         assert!(off.get("reasoning").is_none());
     }
 
+    #[test]
+    fn a_thinking_model_asks_for_the_encrypted_thinking_it_must_replay() {
+        // `store:false` 下服务端不存对话：不回传加密思考，每一轮都会丢掉
+        // 自己的思考（`docs/providers/opencode.md`）。会思考的模型即使没定
+        // 档位也要；`Off` 和不会思考的模型一个字节都不加。
+        use crate::reasoning::{ReasoningEffort, ThinkingMode};
+        let mut cfg = ModelConfig::fallback();
+        cfg.thinking = Some(ThinkingMode::On);
+        let on = build_payload(&cfg, &[], &[user("hi")]);
+        assert_eq!(on["include"], json!(["reasoning.encrypted_content"]));
+        assert!(on.get("reasoning").is_none(), "no effort was chosen");
+
+        cfg.thinking = Some(ThinkingMode::Effort(ReasoningEffort::Low));
+        let low = build_payload(&cfg, &[], &[user("hi")]);
+        assert_eq!(low["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(low["reasoning"]["effort"], "low");
+
+        cfg.thinking = Some(ThinkingMode::Off);
+        let off = build_payload(&cfg, &[], &[user("hi")]);
+        assert!(off.get("include").is_none(), "off asks for nothing");
+
+        cfg.thinking = None;
+        let plain = build_payload(&cfg, &[], &[user("hi")]);
+        assert!(plain.get("include").is_none());
+    }
+
+    #[test]
+    fn a_reasoning_capability_without_an_effort_still_requests_encrypted_content() {
+        let mut cfg = ModelConfig::fallback();
+        cfg.thinks = true;
+        let body = build_payload(&cfg, &[], &[user("hello")]);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert!(body.get("reasoning").is_none());
+        cfg.thinking = Some(crate::reasoning::ThinkingMode::Off);
+        assert!(
+            build_payload(&cfg, &[], &[user("hello")])
+                .get("include")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn phased_output_only_replays_on_its_issuing_route_and_uses_current_arguments() {
+        use crate::wire::{ProviderReasoning, ReasoningReplay, ReasoningRoute, ReasoningRouteKey};
+        let mut cfg = ModelConfig::fallback();
+        cfg.wire_api = crate::config::WireApi::Responses;
+        let output = vec![
+            json!({"type":"reasoning","id":"r","encrypted_content":"opaque"}),
+            json!({"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]}),
+            json!({"type":"function_call","call_id":"c","name":"read","arguments":"old"}),
+        ];
+        let mut assistant = assistant_saying(
+            "Checking.",
+            vec![ToolCallSpec::function("c", "read", "folded")],
+        );
+        assistant.provider_reasoning = Some(ProviderReasoning {
+            route: ReasoningRoute::Responses(ReasoningRouteKey::for_config(&cfg)),
+            replay: ReasoningReplay::ResponsesOutput(output.into()),
+        });
+        let messages = [assistant];
+        let same = build_payload(&cfg, &[], &messages);
+        assert_eq!(
+            same["input"][2]["arguments"], "folded",
+            "replay must not undo argument folding"
+        );
+        for field in ["provider", "base", "model"] {
+            let mut other = cfg.clone();
+            match field {
+                "provider" => other.provider_id = "other".into(),
+                "base" => other.api_base = "https://other.example/v1".into(),
+                _ => other.model = "other".into(),
+            }
+            let body = build_payload(&other, &[], &messages);
+            assert_eq!(
+                body["input"].as_array().unwrap().len(),
+                2,
+                "{field}: {body}"
+            );
+            assert!(body["input"][0].get("phase").is_none());
+            assert!(!body.to_string().contains("opaque"), "{field}: {body}");
+        }
+    }
+
+    fn replay_stream(frames: &[Value]) -> Value {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for frame in frames {
+            tx.send(Ok(format!("data: {frame}\n\n").into_bytes()))
+                .unwrap();
+        }
+        drop(tx);
+        let mut outcome =
+            drain_responses(&rx, &zeroth_model::cancel::CancelToken::new(), |_| {}).unwrap();
+        let mut cfg = ModelConfig::fallback();
+        cfg.wire_api = crate::config::WireApi::Responses;
+        let replay = cfg.wire_api.wire().replay(&cfg, &mut outcome);
+        let calls = outcome
+            .tool_calls
+            .iter()
+            .map(|call| ToolCallSpec::function(&call.id, &call.name, &call.arguments))
+            .collect();
+        let mut assistant = ChatMessage::assistant_tool_calls(outcome.text.response, calls);
+        assistant.provider_reasoning = replay;
+        build_payload(&cfg, &[], &[assistant])
+    }
+
+    #[test]
+    fn phase_replay_preserves_each_item_and_strips_only_post_call_commentary() {
+        let frames = [
+            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m0","type":"message","phase":"commentary"}}),
+            json!({"type":"response.output_text.delta","delta":"Before."}),
+            json!({"type":"response.output_item.done","output_index":0,"item":{"id":"m0","type":"message","content":[{"type":"output_text","text":"Before."}]}}),
+            json!({"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}}),
+            json!({"type":"response.output_text.delta","delta":"After."}),
+            json!({"type":"response.output_item.done","output_index":2,"item":{"id":"m2","type":"message","phase":"commentary","content":[{"type":"output_text","text":"After."}]}}),
+            json!({"type":"response.output_text.delta","delta":"Final."}),
+            json!({"type":"response.output_item.done","output_index":3,"item":{"id":"m3","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Final."}]}}),
+            json!({"type":"response.completed","response":{"status":"completed"}}),
+        ];
+        let body = replay_stream(&frames);
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(
+            input.len(),
+            4,
+            "each message keeps its original place: {body}"
+        );
+        assert_eq!(input[0]["phase"], "commentary");
+        assert_eq!(input[0]["content"][0]["text"], "Before.");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[2]["content"][0]["text"], "After.");
+        assert!(input[2].get("phase").is_none());
+        assert_eq!(input[3]["phase"], "final_answer");
+        assert_eq!(input[3]["type"], "message");
+    }
+
+    #[test]
+    fn an_output_phase_is_kept_with_its_message_and_left_out_when_there_is_none() {
+        // 收集器只认 message / function_call / reasoning；没有 phase 时返回
+        // None，回放仍走旧的短消息路径，其它供应商的请求字节不变。
+        let mut plain = replay::OutputReplay::default();
+        plain.observe(&json!({"type":"response.output_item.done","output_index":0,"item":{"id":"m0","type":"message","content":[{"type":"output_text","text":"hi"}]}}));
+        assert!(plain.finish().is_none());
+
+        let mut phased = replay::OutputReplay::default();
+        phased.observe(&json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m0","type":"message","phase":"commentary"}}));
+        phased.observe(&json!({"type":"response.output_text.delta","output_index":0,"item_id":"m0","delta":"look"}));
+        phased.observe(&json!({"type":"response.output_item.done","output_index":0,"item":{"id":"m0","type":"message","content":[{"type":"output_text","text":"look"}]}}));
+        let items = phased.finish().expect("a phase keeps the whole output");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["phase"], "commentary");
+        assert_eq!(items[0]["content"][0]["text"], "look");
+    }
+
     // --- 事件流 -----------------------------------------------------------
 
     #[test]
@@ -1251,7 +1461,7 @@ mod tests {
             "user",
             vec![ContentPart::text("look"), ContentPart::image(url.clone())],
         )];
-        let (_, input) = separate(&conversation);
+        let (_, input) = separate(&conversation, None);
         let Item::Typed(TypedItem::Message { content, .. }) = &input[0] else {
             panic!("a message item: {input:?}");
         };

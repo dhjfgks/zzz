@@ -90,7 +90,7 @@ hook 在 stdout 上写一个 JSON 对象（或纯文本 = 一条消息）。关�
   里没有"命令自己跑出来的东西"，因为命令根本没跑。
 - 通过的调用：单元格下方一行暗色的来源标注（`Context added by PostToolUse hook`）。
 - `Stop` hook：`● Ran 1 Stop hook (ctrl+o to expand)`，Ctrl+O 里看它说了什么。
-- **只对模型说的话不进记录**：`context_output` 走工具结果，不进 scrollback。
+- **只对模型说的话不进记录**：`context_output` 走工具结果，不进显示历史。
 
 ## 审批接缝的两种用法
 

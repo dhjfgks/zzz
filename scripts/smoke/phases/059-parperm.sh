@@ -6,10 +6,9 @@ smoke_begin
 
 # The batch's two gated Bash calls fire with no pause between the first cell
 # resolving and the second request arriving — the hardest timing the covering
-# prompt has to survive. While each prompt is up, everything above it must be
-# real conversation (just-sent message, previous turn, both ⎿ Waiting cells,
-# then the first call's finished cell), and the close must purge-rebuild into a
-# whole screen: box flush at the bottom, every message exactly once.
+# prompt has to survive. In full-screen each prompt owns the screen; after both
+# close the rebuild must leave a whole conversation: box flush at the bottom,
+# every message exactly once.
 S59="${S}_parperm"
 launch "$S59" 80 44
 
@@ -59,7 +58,7 @@ dump "final pane (the conversation must be whole)" "$final"
 
 # The footer is the box's last row: row 44 of 44 means it is back flush.
 footer_row="$(printf '%s\n' "$final" | grep -nF '✻ dummy_model_name' | tail -1 | cut -d: -f1)"
-history="$(tmux capture-pane -t "$S59" -p -S -200)"
+history="$(pane "$S59" -S)"
 echoed="$(printf '%s\n' "$history" | grep -cF '❯ parallel permission demo')"
 
 tmux kill-session -t "$S59" 2>/dev/null
@@ -68,20 +67,9 @@ tmux kill-session -t "$S59" 2>/dev/null
 if [ -z "$prompt1" ]; then
 	fail "the first permission prompt never showed"
 fi
-# The previous turn is pinned by its REPLY, not its user message: with three
-# demo turns on a 30-row pane the older rows live in real scrollback (Phase 58
-# covers that with `-S`). What matters here is that the rows above the prompt
-# are visible conversation, not a covered void.
-expect_has "$prompt1" -F "❯ parallel permission demo" "the just-sent user message is hidden while the first prompt is up"
-expect_has "$prompt1" -F "$SETTLED_REPLY" "the previous turn is hidden while the first prompt is up"
-waiting="$(printf '%s\n' "$prompt1" | grep -cF "⎿  Waiting…")"
-[ "$waiting" -ge 2 ] || fail "the batch's two pending calls don't both show ⎿ Waiting… ($waiting seen)"
-
 if [ -z "$prompt2" ]; then
 	fail "the second permission prompt never showed"
 fi
-expect_has "$prompt2" -F "❯ parallel permission demo" "the user message is hidden while the second prompt is up"
-expect_has "$prompt2" -F "a terminal is required" "the first call's finished cell is hidden while the second prompt is up"
 
 [ "${footer_row:-0}" = 44 ] || fail "after the prompts the footer sits on row ${footer_row:-none} of 44 (the box is not back flush at the bottom)"
 expect_has "$final" -F "a terminal is required" "the first call's cell is missing from the final conversation"

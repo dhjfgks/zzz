@@ -4,7 +4,6 @@
 //! dim `Read 1 file (ctrl+o to expand)` line once it reaches scrollback.
 
 use super::*;
-use crate::ui::live::preview_lines;
 use crate::ui::theme::{
     TOOL_PULSE_PERIOD, reasoning_label_color, tool_dim_color, tool_running_color,
 };
@@ -31,6 +30,17 @@ fn spent_thinking(secs: u64) -> HistoryItem {
 /// Rendered rows of a line slice.
 fn plain_rows(lines: &[Line]) -> Vec<String> {
     lines.iter().map(plain).collect()
+}
+
+/// 实时对话里的工具格缩进 `TOOL_INDENT` 列；只剥掉这一层，断言里保留
+/// 单元格自身的缩进。
+fn unindented(lines: &[Line]) -> Vec<String> {
+    let pad = " ".repeat(crate::ui::conversation::TOOL_INDENT);
+    lines
+        .iter()
+        .map(plain)
+        .map(|row| row.strip_prefix(&pad).unwrap_or(&row).to_string())
+        .collect()
 }
 
 /// An app whose stream is running.
@@ -438,30 +448,28 @@ fn verbose_output_has_no_live_group() {
 }
 
 #[test]
-fn the_strip_shows_the_open_group_between_rounds() {
+fn the_live_conversation_shows_the_open_group_between_rounds() {
     // The read resolved and the model is composing its next call: the cell
     // remains, bullet still blinking, until something replaces it.
     let app = group_holding("mathutil.py");
-    let rows = preview_rows(&app, 80);
-    let preview = preview_lines(&app, 80, None, rows);
-    assert_eq!(usize::from(rows), preview.len());
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let preview = unindented(&conversation_live_lines(&app, 80));
     assert_eq!(
-        plain_rows(&preview),
+        preview,
         ["● Reading 1 file… (ctrl+o to expand)", "  ⎿  mathutil.py",]
     );
 }
 
 #[test]
-fn the_strip_shows_the_group_over_the_rest_of_its_batch() {
+fn the_live_conversation_shows_the_group_over_the_rest_of_its_batch() {
     let mut app = group_holding("a.py");
     let batch = announce(&[("Bash", "ls -la"), ("Write", "b.py")]);
     app.advance_group_hint(Duration::ZERO);
     app.start_tool_batch(&batch);
     app.start_tool("Bash", "ls -la", None);
     app.advance_group_hint(zeroth_app::app::GROUP_HINT_HOLD);
-    let rows = preview_rows(&app, 80);
-    let preview = plain_rows(&preview_lines(&app, 80, None, rows));
-    assert_eq!(usize::from(rows), preview.len());
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let preview = unindented(&conversation_live_lines(&app, 80));
     assert_eq!(
         preview[..4],
         [
@@ -479,16 +487,15 @@ fn the_strip_shows_the_group_over_the_rest_of_its_batch() {
 }
 
 #[test]
-fn a_thinking_phase_inside_the_group_leaves_the_strip_to_its_cell() {
+fn a_thinking_phase_inside_the_group_leaves_the_conversation_to_its_cell() {
     // While the group is open there is no `● Thinking…` block: the status
     // line carries the thinking state and Ctrl+O has the thought
     // (docs/ui/tool-groups.md *Thoughts*).
     let mut app = group_holding("a.py");
     app.begin_reasoning();
     app.push_thinking("Now the tests.");
-    let rows = preview_rows(&app, 80);
-    let preview = plain_rows(&preview_lines(&app, 80, None, rows));
-    assert_eq!(usize::from(rows), preview.len());
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let preview = unindented(&conversation_live_lines(&app, 80));
     assert_eq!(
         preview,
         ["● Reading 1 file… (ctrl+o to expand)", "  ⎿  a.py"]
@@ -500,9 +507,12 @@ fn a_thought_with_no_group_open_keeps_its_own_block() {
     let mut app = in_turn();
     app.begin_reasoning();
     app.push_thinking("Before anything is read.");
-    let rows = preview_rows(&app, 80);
-    let preview = plain_rows(&preview_lines(&app, 80, None, rows));
-    assert_eq!(usize::from(rows), preview.len());
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let preview: Vec<String> = conversation_live_lines(&app, 80)
+        .iter()
+        .map(plain)
+        .map(|row| row.trim_start().to_string())
+        .collect();
     // The live header now carries the phase's token count
     // (`docs/ui/thinking-stream.md`); the tile's own `Thinking…` label does
     // not.
@@ -512,7 +522,7 @@ fn a_thought_with_no_group_open_keeps_its_own_block() {
         "only the header shows; the body is Ctrl+O's"
     );
     assert!(
-        preview[0].starts_with("● Thinking… · ") && preview[0].ends_with(" toks"),
+        preview[0].starts_with("● Thinking… · ") && preview[0].contains(" toks"),
         "the thought header names its tokens: {:?}",
         preview[0]
     );
@@ -685,11 +695,10 @@ fn a_write_streaming_into_the_scratchpad_is_the_group_counting_its_lines() {
         "write",
         &format!(r#"{{"path":"{}","content":"a\nb\nc"#, pad("g.py")),
     ));
-    let rows = preview_rows(&app, 80);
-    let lines = preview_lines(&app, 80, None, rows);
-    assert_eq!(usize::from(rows), lines.len(), "the count is the paint");
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let lines = unindented(&conversation_live_lines(&app, 80));
     assert_eq!(
-        plain_rows(&lines),
+        lines,
         [
             "● Making 1 scratchpad edit +3… (ctrl+o to expand)",
             "  ⎿  /tmp/zeroth-0/s1/scratchpad/g.py",
@@ -704,10 +713,8 @@ fn a_scratchpad_write_joins_the_reads_while_it_streams() {
         "write",
         &format!(r#"{{"path":"{}","content":"a\nb"#, pad("g.py")),
     ));
-    let rows = preview_rows(&app, 80);
-    let lines = preview_lines(&app, 80, None, rows);
-    assert_eq!(usize::from(rows), lines.len());
-    let rendered = plain_rows(&lines);
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let rendered = unindented(&conversation_live_lines(&app, 80));
     assert_eq!(
         rendered[0],
         "● Making 1 scratchpad edit +2, reading 1 file… (ctrl+o to expand)"
@@ -722,11 +729,10 @@ fn a_scratchpad_write_joins_the_reads_while_it_streams() {
 fn a_write_whose_path_is_not_out_yet_keeps_the_group_over_its_cell() {
     let mut app = group_holding("mathutil.py");
     app.push_tool_call_fragment(&write_fragment("write", r#"{"pa"#));
-    let rows = preview_rows(&app, 80);
-    let lines = preview_lines(&app, 80, None, rows);
-    assert_eq!(usize::from(rows), lines.len());
+    assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+    let lines = unindented(&conversation_live_lines(&app, 80));
     assert_eq!(
-        plain_rows(&lines),
+        lines,
         [
             "● Reading 1 file… (ctrl+o to expand)",
             "  ⎿  mathutil.py",

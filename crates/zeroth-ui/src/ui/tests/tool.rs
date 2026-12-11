@@ -878,23 +878,25 @@ mod running_cells {
     }
 
     #[test]
-    fn render_live_grows_the_preview_to_fit_a_long_running_command() {
-        // A running backend tool with a *long* command previews its terse one-row
-        // header and the `⎿ Running…` row beneath it.
+    fn the_live_conversation_grows_to_fit_a_long_running_command() {
+        // A running backend tool with a *long* command shows its terse one-row
+        // header and the `⎿ Running…` row beneath it in the conversation.
         let cmd = "curl -s \"wttr.in/Warsaw?format=%C+%t+%w+%h\" 2>/dev/null \
                    || echo \"wttr.in unavailable, trying alternative...\"";
         let mut app = App::new();
         app.begin_stream();
         app.start_tool("Bash", cmd, None);
         let width = 40;
-        let pv = preview_rows(&app, width);
-        assert!(pv >= 2, "a header + ⎿ Running… is at least two rows: {pv}");
-        let h = live_height(&app.editor.input, width, 24, true, pv, 0, 0, 0, 0, 0, 0);
-        let mut buf = buffer(width, h);
-        render_live(buf.area, &mut buf, &app);
-        let rows: Vec<String> = (0..h).map(|y| row(&buf, y, width)).collect();
+        assert_eq!(preview_rows(&app, width), 0, "no preview slot");
+        let lines = conversation_live_lines(&app, width);
         assert!(
-            rows[0].starts_with("● Bash("),
+            lines.len() >= 2,
+            "a header + ⎿ Running… is at least two rows: {}",
+            lines.len()
+        );
+        let rows: Vec<String> = lines.iter().map(plain).collect();
+        assert!(
+            rows[0].trim_start().starts_with("● Bash("),
             "row 0 starts the header: {:?}",
             rows[0]
         );
@@ -906,7 +908,13 @@ mod running_cells {
             running_y, 1,
             "the header is one row before ⎿ Running…: {rows:?}"
         );
-        for r in &rows {
+        // 单元格自身在 `width` 内折/裁；会话流在它之外再加层级缩进，
+        // 不在本断言范围内。
+        let cell: Vec<String> = crate::ui::live::preview_tool_lines(&app, width)
+            .iter()
+            .map(plain)
+            .collect();
+        for r in &cell {
             assert!(
                 cols(r.trim_end()) <= width as usize,
                 "row stays inside the width: {r:?}"
@@ -3351,10 +3359,12 @@ mod peeks_and_folds {
             !rows.iter().any(|row| row.contains("multilib")),
             "the finished bar below is not moving: {rows:?}"
         );
+        assert_eq!(preview_rows(&app, 80), 0, "the strip has no preview slot");
+        let live = conversation_live_lines(&app, 80);
         assert_eq!(
-            preview_rows(&app, 80) as usize,
+            live.len(),
             rows.len(),
-            "the strip is sized by the same walk that paints it"
+            "the conversation cell is sized by the same walk that paints it"
         );
     }
 

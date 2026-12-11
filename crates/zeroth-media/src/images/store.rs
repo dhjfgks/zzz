@@ -241,7 +241,7 @@ type Screen = bool;
 /// 的浮层）是它的反面。
 const PRIMARY: Screen = false;
 
-/// 这台终端能画什么，就到环境所说的为止——检测里在 `InlineViewport::init` 那次启动读取
+/// 这台终端能画什么，就到环境所说的为止——检测里在 `Screen::init` 那次启动读取
 /// **之前**完成的那一半，好让那次读取知道它到底有没有问题要问终端。
 ///
 /// `ratatui_image` 自带一个 `Picker::from_query_stdio` 直接问终端，这里**不能用**：它在

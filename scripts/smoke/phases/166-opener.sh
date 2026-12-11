@@ -56,7 +56,7 @@ click_row() {
 start_turn() {
 	local sess="$1"
 	local app
-	app="env $CFG_ENV_NOHIST ZEROTH_PERMISSIONS=0 ZEROTH_OPENER=$OPENER ZEROTH_TUI=full $BIN_ABS"
+	app="env $CFG_ENV_NOHIST ZEROTH_PERMISSIONS=0 ZEROTH_OPENER=$OPENER $BIN_ABS"
 	launch -c "$WORK" "$sess" 100 40 "$app"
 	submit "$sess" "$USER_MSG"
 	if ! wait_settled 25 "$sess" -S -200 -- -F "Two commands away" >/dev/null; then

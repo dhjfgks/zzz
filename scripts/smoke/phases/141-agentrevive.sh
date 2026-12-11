@@ -167,9 +167,8 @@ dump "the lead read the failure and went on" "$failed"
 # change once an agent settles (`x to stop` → `x to clear`), so polling on the
 # hint would fail a walk that actually worked.
 keys "$session" Down
-wait_for 5 "$session" -F "❯ ● main" || fail "↓ did not open the roster on main"
-keys "$session" Down
-wait_for 5 "$session" -E '❯ ◯ general-purpose' || fail "↓ did not step onto the agent's row"
+wait_for 5 "$session" -F "● main" || fail "↓ did not focus the session bar on main"
+keys "$session" Right
 keys "$session" Enter
 wait_for 10 "$session" -E '^❯ Write the frontend\.' ||
 	fail "the failed agent's session view did not open"

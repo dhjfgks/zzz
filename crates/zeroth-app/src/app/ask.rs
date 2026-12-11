@@ -211,7 +211,6 @@ impl App {
         self.overlays.history_search = None;
         self.composer.backtrack = Backtrack::default();
         self.background_focus = false;
-        self.agent_selection = None;
         self.focus_workspace_composer();
 
         let saved_input = self.editor.input.text().to_string();

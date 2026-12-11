@@ -1,6 +1,4 @@
-//! The wire vocabulary every provider speaks: the chat message shape, the
-//! content parts, the tool-call spec, the cache-control header and the error
-//! a request returns.
+//! 供应商共用的线上词汇：消息、内容片段、工具调用、私有回放状态与请求错误。
 
 use crate::config::ModelConfig;
 use crate::tool_arguments::ToolArguments;
@@ -79,6 +77,10 @@ pub enum ReasoningReplay {
     /// Responses API 的 reasoning item（含 `encrypted_content`），工具轮
     /// 必须原样回传。
     ResponsesItems(std::sync::Arc<[serde_json::Value]>),
+    /// Responses 带 `phase` 的整段输出：正文、调用与加密推理按原顺序排好，
+    /// 正文与推理原样回放，调用参数取 [`ChatMessage`] 中的当前版本
+    /// （`docs/providers/opencode.md`）。
+    ResponsesOutput(std::sync::Arc<[serde_json::Value]>),
 }
 
 /// 一个 Anthropic thinking 块。`Thinking` 带 signature；`Redacted` 是
@@ -112,10 +114,12 @@ impl ProviderReasoning {
                     size.saturating_add(block.retained_bytes())
                 })
             }
-            ReasoningReplay::ResponsesItems(items) => items
-                .iter()
-                .map(|item| item.to_string().len())
-                .fold(0usize, usize::saturating_add),
+            ReasoningReplay::ResponsesItems(items) | ReasoningReplay::ResponsesOutput(items) => {
+                items
+                    .iter()
+                    .map(|item| item.to_string().len())
+                    .fold(0usize, usize::saturating_add)
+            }
         }
     }
 }

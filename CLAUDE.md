@@ -1,10 +1,5 @@
 # CLAUDE.md
 
-> **方向已定：交互式界面只有全屏模式一种**（`AGENTS.md` §0.2）。
-> 本文下方关于 inline 默认视图、`--inline` / `ZEROTH_TUI`、scrollback commit
-> 与 content-anchored viewport 的描述是**现存代码的历史状态**，不是新代码的规范；
-> 新代码按全屏整帧模型写，碰到 inline 分支就删。
-
 Guidance for Claude Code in this repository.
 
 **[`AGENTS.md`](AGENTS.md) governs what you run and when** — read it before your
@@ -15,12 +10,14 @@ when you get them wrong.
 
 ## What this is
 
-Zeroth is an inline terminal coding agent: one Rust binary (edition 2024) with a
-custom inline viewport over crossterm, a tokio `select!` loop, and an agentic
-tool loop over five wire formats (Chat Completions, Responses, Anthropic
-Messages, Ollama native, Cloud Code). It runs interactively or headless (`-p`).
+Zeroth is a full-screen terminal coding agent: one Rust binary (edition 2024)
+that owns the alternate screen through a custom frame painter over crossterm,
+runs a tokio `select!` loop, and drives an agentic tool loop over four wire
+formats (Chat Completions, Responses, Anthropic Messages, Ollama native). It
+runs interactively or headless (`-p`; no screen, not a second interface).
 Design rationale: `docs/design.md`. Module map:
 `docs/architecture/module-layout.md`. Every area has a page under `docs/`.
+
 
 ## Commands
 
@@ -47,7 +44,7 @@ stale link.
   lives in `app`, `stream`, `ui`, `textarea`, `file_search`, `session`,
   `history`, `context`, plus the pure cores of `frame`/`paste`/`subprocess`.
 - **`src/main.rs`** — a small shell: the detached-exec hook, CLI resolution, the
-  viewport, the loop.
+  screen, the loop.
 - **`src/tui/`** — the binary-private tree that drives the async loop
   (`event_loop`, `turn`, `stream`, `agent`, `background`, `permission`, `ask`,
   `view`, `commit`, `models`, …) with `Session` in `mod.rs`. Every handler is an
@@ -63,7 +60,7 @@ stale link.
   and runs the tool loop (`llm::agent::run_agent`) over
   `llm::exec::ToolExecutor`. The offline demo is `stream::dummy` (`DummyAi`), a
   registry of scenarios.
-- **Headless** `-p` reuses the same `Session` over `InlineViewport::headless`
+- **Headless** `-p` reuses the same `Session` over `Screen::headless`
   (`docs/cli/headless.md`).
 - **Boundary vs pure:** `src/tui/`, `term.rs`, the clipboard read, the session
   recorder and the input-history store are I/O; smoke covers them, not unit
@@ -74,7 +71,7 @@ stale link.
 Break one and a whole class of bugs returns. The tests and smoke phases named
 below are the canaries.
 
-1. **One stdin reader, created after the init cursor query.** `InlineViewport::init`
+1. **One stdin reader, created after the init cursor query.** `Screen::init`
    performs the DSR read once, synchronously, before the crossterm
    `EventStream` exists. Any other question for the terminal rides in that same
    read (`term::query`), and keys typed before it are replayed
@@ -82,39 +79,30 @@ below are the canaries.
    (`subprocess::run_detached_exec_if_requested`) must stay the **first
    statement** of `main()`, before the runtime or any terminal I/O.
 2. **Greedy word-wrap is prefix-stable.** `ui::wrap_text` changes only the last
-   wrapped line when text is appended. `ui::StreamRender` leans on that to commit
-   completed lines to scrollback as a reply grows, withholding the growing last
-   line, trailing blanks, and a whole open code line. Do not change the wrap
+   wrapped line when text is appended. The full-screen tail renders the whole
+   streaming reply each frame, but the wrap algorithm's stability is what keeps
+   a growing paragraph from reflowing rows above it. Do not change the wrap
    algorithm or the markdown/highlight renderers without the three locking tests
    (`incremental_commits_reconstruct_the_whole_reply`,
    `stream_render_is_prefix_stable_over_every_prefix`,
    `streamed_code_never_recolours_a_committed_row`).
-3. **The viewport is content-anchored, and resize reflows both ways.** The box
-   grows downward in place; `term::draw` scrolls only when it must, and
-   `ui::repin` decides the shrink. Never pin it to `screen.height - height`. An
-   inline *modal* (the permission prompt) may be screen-tall: it grows into real
-   scrollback, and the first draw after it closes purge-rebuilds
-   (`modal_scrolled`, `ui::modal_needs_rebuild`; smoke Phases 58/60/62/63). When
-   a streaming reply ends, reseat the viewport to idle height *before* the final
-   commits or the box rises. Every full rebuild (resize, `/clear`, rewind,
-   `/resume`) goes through `term::reflow` — purge scrollback and screen, rewrite
-   history, paint the region in one synchronized frame. An ordinary overlay
-   return is **not** a rebuild: commits queue while the overlay is up, and the
-   return flushes them.
-   **This invariant describes the inline default.** The opt-in screen-owning
-   mode (`--fullscreen` / `ZEROTH_TUI=full`, `docs/ui/full-screen.md`) paints a
-   whole frame from history into the alternate screen; its `reflow` and
-   `insert_before` take the full-screen branches, and its own scroll contract is
-   the one to keep there. Do not mix the two.
+3. **The app owns the screen and its scroll window.** Every frame is composed
+   from `App`/history into the alternate screen and diffed against the previous
+   frame (`Screen::draw_full_with_tail`); nothing is committed to terminal
+   scrollback. Ctrl+Home/End and PgUp/PgDn move the app's window (`full_top`);
+   the first row of the window is pinned so a prompt stays with its reply. A
+   resize invalidates the frame and repaints from history; only a width change
+   invalidates wrapped-line caches. The frame is atomic inside a synchronized
+   update, the cursor is shown only at its final seat, and `Screen::restore`
+   leaves the alternate screen even after a panic.
 4. **Tool calls interleave with text.** A `ToolStart` finalises the assistant
    text before it as its own history message. A parallel batch is announced up
    front (`ToolBatch` → `App::tool_queue`); the running call shows live while its
    siblings show `⎿ Waiting…`, and execution stays sequential. Ctrl+O is the full
-   transcript, built incrementally by `ui::TranscriptCache`; while it is up the
-   loop still commits — the commits only *queue* (`insert_before` does no I/O,
-   and only the inline draw/reflow/restore flush). Quitting from the overlay must
-   `exit_overlay` then `overlay_return_repaint` before breaking. An open agent
-   session view is the one view that defers commits (`commits_allowed`).
+   transcript, built incrementally by `ui::TranscriptCache`; every event lands in
+   `App` history whether an overlay is up or not, and the frame is recomposed
+   when the overlay closes. An open agent session view is the one view whose
+   transcript is painted instead of the main conversation (`viewed_agent`).
 
 ## Data flow
 
@@ -126,7 +114,7 @@ urgent floor (`URGENT_FRAME_INTERVAL`, after the paste-burst check) so typing
 does not queue behind an animation tick, and while a turn is active the draw
 branch re-arms a 32 ms animation frame.
 
-`Submit(text)` → `tui::turn::Session::start_turn`: record, commit, spawn one
+`Submit(text)` → `tui::turn::Session::start_turn`: record, spawn one
 `ReplySource`. **Enter during a turn steers** it: the backend drains the shared
 `SteerQueue` at every round boundary, and `StreamEvent::Steered` lands the
 message as a real user bubble. **Tab queues** a separate follow-up turn.
@@ -146,9 +134,9 @@ streamed, undoes the submission. Every turn end dispatches **one** queued entry.
   No `Color::Rgb` outside `palette.rs`; a new colour is a new palette role in
   every theme table (`docs/ui/theme.md`).
 - **All width math goes through `cols()`**, never `chars().count()`. Every paint
-  that hands cells to the backend goes through `term::visible_cells` — three
-  paths, and missing one revives the wide-glyph bug in that view alone
-  (`docs/ui/table-streaming.md`).
+  that hands cells to the backend goes through `term::visible_cells` — the frame
+  and overlay paths share it, and missing one revives the wide-glyph bug in that
+  view alone (`docs/ui/table-streaming.md`).
 - **The input is a `textarea::TextArea`**, never a `String`. Route edits through
   it; size fields with `ui::layout::text_field_width` so the caret keeps a cell
   (`docs/input/textarea.md`).
@@ -159,8 +147,9 @@ streamed, undoes the submission. Every turn end dispatches **one** queued entry.
 - **A picture is reserved in `ui` and drawn at the boundary**: line builders call
   `images::place` and emit marked blank rows; `ImageStore::stamp` runs in all
   four paint paths (`docs/ui/images.md`).
-- **A framed inline view hugs its rules**, and on a short terminal it sheds rows
-  before it flows (`ui::view_flow`, `docs/ui/view-flow.md`).
+- **A framed view hugs its rules**, and on a short terminal it sheds rows
+  before its top extends the app-owned tail (`ui::view_flow`,
+  `docs/ui/view-flow.md`).
 - **A lifecycle-hook event is one defaulted method on `llm::hooks::HookSink`
   plus one call site.** Anything a hook blocks on must poll the turn's
   `CancelToken` (`docs/tools/hooks.md`).

@@ -17,25 +17,25 @@ skill_sess="${S}_skill_cell"
 launch -n -c "$(work_dir skills)" "$skill_sess" 100 30 "$APP_ABS; echo CLI_APP_EXITED; sleep 60"
 sleep 0.5
 submit "$skill_sess" "load a skill for me"
-wait_for 24 "$skill_sess" -S -80 -- -E "$SUMMARY_RE"
-skill_inline="$(pane "$skill_sess" -S -80)"
+wait_for 24 "$skill_sess" -S -- -E "$SUMMARY_RE"
+skill_inline="$(pane "$skill_sess" -S)"
 dump "the skill cell" "$skill_inline"
-expect_has "$skill_inline" -E "● Skill\(dataviz\)" "no '● Skill(dataviz)' cell header"
+# 全屏里工具单元格是 rail 卡片：`╰─ ✓ Skill(dataviz)`，没有 inline 的 `● ` 前缀。
+expect_has "$skill_inline" -E "[├╰]─ ✓ Skill\(dataviz\)" "no rail-card 'Skill(dataviz)' cell header"
 expect_has "$skill_inline" -F "Successfully loaded skill" "the cell is missing its 'Successfully loaded skill' row"
 # The body went to the model, not the chat: neither line may surface here.
 expect_lacks "$skill_inline" -F "Base directory for this skill" "the skill body leaked into the inline conversation"
 expect_lacks "$skill_inline" -F "references/palette.md" "the skill body's text leaked into the inline conversation"
 
 # Ctrl+D must carry the body: that is literally what the model received (the
-# ToolOutcome::context split described in docs/tools/skills.md).
+# ToolOutcome::context split described in docs/tools/skills.md). 全屏的 Ctrl+D
+# 在 alternate screen 上整屏绘制，`-S` 读到的仍是会话历史窗口（overlay 的
+# 内容不在其中），所以先 Home 回到顶，再用 `pane` 读可见的 overlay 页。
 keys "$skill_sess" C-d
 sleep 0.6
-# The context view opens on its last message and takes the whole screen, so
-# no `-S` scrollback can reach rows above the viewport. The base-directory
-# header is the entry's first row; jump Home before reading.
 keys "$skill_sess" Home
 sleep 0.3
-skill_context="$(pane "$skill_sess" -S -400)"
+skill_context="$(pane "$skill_sess")"
 dump "the Ctrl+D context" "$skill_context"
 for needle in "Base directory for this skill" "references/palette.md"; do
 	expect_has "$skill_context" -F "$needle" "the context view is missing '$needle'"
@@ -49,9 +49,13 @@ keys "$skill_sess" q
 sleep 0.5
 keys "$skill_sess" C-o
 sleep 0.6
-skill_transcript="$(pane "$skill_sess" -S -400)"
+# 转录比窗口高时打开位置可能停在顶部；回到尾部再读，确保 Skill 单元格在屏。
+keys "$skill_sess" C-End
+sleep 0.4
+skill_transcript="$(wait_pane 5 "$skill_sess" -- -F "Successfully loaded skill")" ||
+	skill_transcript="$(pane "$skill_sess")"
 dump "the Ctrl+O transcript" "$skill_transcript"
-expect_has "$skill_transcript" -E "● Skill\(dataviz\)" "the transcript lost the skill cell"
+expect_has "$skill_transcript" -F "Skill(dataviz)" "the transcript lost the skill cell"
 expect_has "$skill_transcript" -F "Successfully loaded skill" "the transcript lost the cell's resolved row"
 expect_lacks "$skill_transcript" -F "Base directory for this skill" "the transcript dumped the skill body (that belongs to ctrl+d)"
 
