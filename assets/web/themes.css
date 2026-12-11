@@ -5,34 +5,34 @@
 /* Zeroth */
 html[data-theme="zeroth"] {
   color-scheme: dark;
-  --bg: #0F1020;
-  --deep: #090A16;
-  --panel: #0A0B16;
-  --star: #B4B8D8;
-  --fg: #E8EAF6;
-  --muted: #B4B8D8;
-  --dim: #6C7095;
-  --line: #4A4E75;
-  --accent: #7FE9F5;
-  --accent-2: #9AA7FF;
-  --purple: #C7A6FF;
-  --ok: #86E8B0;
-  --err: #FF7E9D;
-  --warn: #F6C177;
-  --add: #1F3C38;
-  --del: #3C2233;
-  --add-mark: #2C5A50;
-  --del-mark: #5A3045;
-  --dim-ink: #8588A7;
-  --muted-ink: #B4B8D8;
-  --accent-ink: #7FE9F5;
-  --link-ink: #9AA7FF;
-  --success-ink: #86E8B0;
-  --warning-ink: #F6C177;
-  --purple-ink: #C7A6FF;
-  --error-ink: #FF7E9D;
-  --diff-add-ink: #9D9FB8;
-  --diff-del-ink: #8E91AD;
+  --bg: #1E1E2E;
+  --deep: #10111C;
+  --panel: #11121E;
+  --star: #C2C6CE;
+  --fg: #F2F3F5;
+  --muted: #C2C6CE;
+  --dim: #808897;
+  --line: #3A414E;
+  --accent: #6FD6E4;
+  --accent-2: #8FDCE8;
+  --purple: #9C9AAE;
+  --ok: #7FBF8F;
+  --err: #E07A7A;
+  --warn: #D6A85A;
+  --add: #1C241E;
+  --del: #2A1E20;
+  --add-mark: #2E4A36;
+  --del-mark: #4A2A2E;
+  --dim-ink: #9299A6;
+  --muted-ink: #C2C6CE;
+  --accent-ink: #6FD6E4;
+  --link-ink: #8FDCE8;
+  --success-ink: #7FBF8F;
+  --warning-ink: #D6A85A;
+  --purple-ink: #9C9AAE;
+  --error-ink: #E07B7B;
+  --diff-add-ink: #838A99;
+  --diff-del-ink: #818998;
 }
 
 /* Catppuccin Macchiato */
@@ -366,7 +366,7 @@ html[data-theme="ansi"] {
 }
 
 /* Swatch dots: accent, link, purple. */
-.swatch[data-theme="zeroth"] { --sw-bg: #0F1020; --sw-txt: #7FE9F5; --sw-1: #7FE9F5; --sw-2: #9AA7FF; --sw-3: #C7A6FF; }
+.swatch[data-theme="zeroth"] { --sw-bg: #1E1E2E; --sw-txt: #6FD6E4; --sw-1: #6FD6E4; --sw-2: #8FDCE8; --sw-3: #9C9AAE; }
 .swatch[data-theme="macchiato"] { --sw-bg: #24273A; --sw-txt: #91D7E3; --sw-1: #91D7E3; --sw-2: #8AADF4; --sw-3: #C6A0F6; }
 .swatch[data-theme="frappe"] { --sw-bg: #303446; --sw-txt: #99D1DB; --sw-1: #99D1DB; --sw-2: #8CAAEE; --sw-3: #CA9EE6; }
 .swatch[data-theme="latte"] { --sw-bg: #EFF1F5; --sw-txt: #0375A3; --sw-1: #04A5E5; --sw-2: #1E66F5; --sw-3: #8839EF; }

@@ -68,8 +68,12 @@ pub(super) fn inline_spans_with_paths(
                 ));
             }
             markdown::Inline::Code(c) => {
+                // Weight, not hue: Focus keeps the accent for the live turn.
                 out.extend(linkify_code_segments_with_paths(
-                    vec![(c.clone(), base.fg(inline_code_color()))],
+                    vec![(
+                        c.clone(),
+                        base.fg(inline_code_color()).add_modifier(Modifier::BOLD),
+                    )],
                     paths,
                 ));
             }

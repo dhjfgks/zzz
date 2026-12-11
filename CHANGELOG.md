@@ -40,6 +40,14 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Changed
 
+- The default `Zeroth` theme is now **Focus**, an attention-first palette:
+  neutral graphite surfaces, three readable ink tiers, and a single cool accent
+  reserved for the live action (spinner, caret, selection, running tool).
+  Success/error/warning stay small signals; diff backgrounds are nearly
+  invisible; footer model/cwd/branch, settled tool names, thinking, inline code,
+  list markers and quotes use the neutral ramp. The code theme follows with
+  three syntax hues (keyword cyan, string sage, number sand) instead of
+  Dracula's rainbow.
 - A fast reply no longer pays loop-bottom bookkeeping once per delta: the TUI
   drains reply events in a bounded batch, skips the loop-bottom work for
   live-only deltas (text, reasoning, streamed tool arguments/output) and asks

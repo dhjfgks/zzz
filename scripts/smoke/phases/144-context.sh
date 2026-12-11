@@ -331,7 +331,7 @@ msg_tokens="$(legend_tokens "$long_page" "Messages")"
 want_cells="$(awk -v t="$msg_tokens" 'BEGIN {
 	n = t + 0; if (t ~ /k$/) n *= 1000
 	c = int(n * 106 / 200000 + 0.5); if (c < 1) c = 1; print c }')"
-got_cells="$(accent_cells "$SESS144" "127;233;245")"
+got_cells="$(accent_cells "$SESS144" "111;214;228")"
 note "the conversation's ${msg_tokens:-?} tokens are ${got_cells:-?} cells on the bar (its own share: $want_cells)"
 [ "${want_cells:-0}" -ge 3 ] || fail "the long answer left the conversation too small to measure (${msg_tokens:-?} tokens)"
 if [ -z "$got_cells" ] || [ "$got_cells" -lt $((want_cells - 1)) ] || [ "$got_cells" -gt $((want_cells + 1)) ]; then

@@ -119,9 +119,10 @@ pub(super) const TABLE_RECORD_SEPARATOR_WIDTH: usize = 40;
 // `*italic*`, `~~strike~~`, `` `code` `` and `[text](url)` render with these;
 // emphasis is modifier-only (bold/italic/crossed-out), code and links carry a
 // colour. Parsing lives in `markdown::parse_inline`; `ui` owns the styling. ---
-/// Inline `` `code` `` — a distinct cyan so it reads as code within prose.
+/// Inline `` `code` `` — body ink; weight (applied by the inline renderer)
+/// separates code from prose without spending the live accent.
 pub(super) fn inline_code_color() -> Color {
-    palette().accent
+    palette().text
 }
 
 /// A link's URL, shown as ` (url)` after its text — blue and underlined.
@@ -150,14 +151,14 @@ pub(super) const LIST_TASK_DONE: &str = "☑";
 /// source nested it by.
 pub(super) const LIST_NEST_WIDTH: usize = 4;
 
-/// The accent colour of an ordered list's `N.` marker.
+/// An ordered list's `N.` marker — muted, a scanning aid rather than a signal.
 pub(super) fn list_marker_color() -> Color {
-    palette().link
+    palette().text_muted
 }
 
-/// A blockquote's `>` marker and text — green, quote dress.
+/// A blockquote's `>` marker and text — muted; a quote is content, not success.
 pub(super) fn quote_color() -> Color {
-    palette().success
+    palette().text_muted
 }
 
 // Code syntax-highlight colours now come from the `highlight` module's theme
@@ -191,10 +192,10 @@ pub(super) fn ai_color() -> Color {
     palette().text
 }
 
-/// Primary accent colour for top-level markdown headings (h1–h2) so long
-/// replies have pre-attentive scanning landmarks.
+/// Top-level markdown headings (h1–h2): body ink plus weight/underline, so
+/// long replies keep their scanning landmarks without spending the live accent.
 pub(super) fn heading_primary_color() -> Color {
-    palette().accent
+    palette().text
 }
 
 /// Muted ink for deeper markdown headings (h4–h6) so hierarchy stays clear.

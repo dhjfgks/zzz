@@ -9,7 +9,7 @@ use crate::ui::palette::{palette, with_theme};
 use crate::ui::theme::{
     FOOTER_INDENT, context_usage_full_color, context_usage_warn_color, error_color, footer_color,
     footer_cwd_color, footer_mode_color, footer_model_color, footer_qualifier_color,
-    search_query_color, shell_mode_color, status_thinking_color, toast_color, toast_error_color,
+    search_query_color, shell_mode_color, toast_color, toast_error_color,
 };
 use crate::ui::wrap::cols;
 use std::path::Path;
@@ -739,10 +739,10 @@ fn footer_rows_keeps_its_row_under_an_open_band() {
 }
 
 #[test]
-fn footer_line_names_the_model_in_the_accent_and_the_cwd_in_green() {
+fn footer_line_names_the_model_and_the_cwd_in_neutral_chrome() {
     let lines = footer_lines(&with_session(), 60);
     assert_eq!(lines.len(), 2, "location above, stats below");
-    // 第一行：路径穿绿色。
+    // 第一行：路径穿 footer 的暗色，不再是“成功绿”。
     assert_eq!(plain(&lines[0]), "  ~/zeroth");
     assert_eq!(lines[0].spans[1].style.fg, Some(footer_cwd_color()));
     // 第二行还没有用量，所以只有靠右的 `✻ 模型`；
@@ -765,11 +765,12 @@ fn footer_line_names_the_model_in_the_accent_and_the_cwd_in_green() {
         .find(|s| s.content == "dummy_model_name")
         .expect("the model name");
     assert_eq!(model.style.fg, Some(footer_model_color()));
-    // Every skin paints the two apart from each other and from the dim.
+    // Every skin keeps the model one neutral step above the dim row; the cwd
+    // itself is chrome (Focus: a path is not a success signal).
     for skin in Theme::ALL {
         with_theme(skin, || {
             assert_ne!(footer_model_color(), footer_color(), "{skin:?}");
-            assert_ne!(footer_cwd_color(), footer_color(), "{skin:?}");
+            assert_eq!(footer_cwd_color(), footer_color(), "{skin:?}");
             assert_ne!(footer_model_color(), footer_cwd_color(), "{skin:?}");
         });
     }
@@ -806,15 +807,15 @@ fn footer_line_shows_the_thinking_mode_beside_the_model() {
         "{:?}",
         plain(&rendered)
     );
-    // The perm wears the status rendered's thinking colour, so the effort and
-    // the `Thinking for` clause it buys read as one fact.
+    // The perm is footer chrome: dim, like the rest of the row, while the
+    // status line's own `Thinking for` clause uses the secondary ink.
     let perm = rendered
         .spans
         .iter()
         .find(|s| s.content == " medium")
         .expect("the perm piece");
     assert_eq!(perm.style.fg, Some(footer_qualifier_color()));
-    assert_eq!(footer_qualifier_color(), status_thinking_color());
+    assert_eq!(footer_qualifier_color(), footer_color());
     let model = rendered
         .spans
         .iter()

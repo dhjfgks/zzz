@@ -148,9 +148,10 @@ pub fn update_notice_lines(
 
 /// A startup notice as a compact, themed card under the banner: `heading`
 /// in the frame's top rule, `body` — inline markdown, paragraphs split on
-/// newlines — inside it. Labels are bold and commands use the banner's
-/// accent. Prose and commands wrap without truncation; tiny panes drop the
-/// frame instead of spending their remaining columns on decoration. Like
+/// newlines — inside it. Labels and commands are bold body ink (inline code
+/// carries weight, not the live accent). Prose and commands wrap without
+/// truncation; tiny panes drop the frame instead of spending their remaining
+/// columns on decoration. Like
 /// other startup notices, this is scrollback chrome and never enters
 /// history. One builder for every such card.
 #[must_use]

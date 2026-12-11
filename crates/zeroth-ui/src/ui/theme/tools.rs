@@ -356,9 +356,17 @@ pub fn tool_fail_color() -> Color {
     error_color()
 }
 
-/// White — the tool's name.
+/// White — a tool's name while the call is alive (Waiting/Running).
 pub fn tool_name_color() -> Color {
     ai_color()
+}
+
+/// Muted ink — a settled tool's name. Once the call has an outcome, the
+/// header joins the chrome tier; the bullet keeps the outcome's semantic
+/// colour. Focus reserves the bright ink for the live turn
+/// (`docs/ui/tool-streaming.md`).
+pub fn tool_settled_name_color() -> Color {
+    palette().text_muted
 }
 
 /// Muted ink for tool arguments so the tool name and AI prose stay the primary

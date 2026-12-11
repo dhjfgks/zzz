@@ -15,8 +15,8 @@
   `⎿ Ran 6 tools · 12.4s · +48 −12 · ctrl+o`（C11），`ctrl+o` 原位展开。
   用户的注意力只该落在三处：我问了什么、**回合旁白与最终答复（C2b / C2）**、
   这一回合的代价（C11）。
-- **主题是产品自己的**：默认 `Zeroth`（品牌 cyan / 紫罗兰 / 深靛），不是通用
-  Catppuccin 皮肤；代码块用 Dracula 语法色。
+- **主题是产品自己的**：默认 `Zeroth` / Focus（中性石墨、单一活动强调色、
+  低饱和语义色），不是通用 Catppuccin 皮肤；代码块用同族低饱和语法色。
 - **覆盖层是一套 Sheet**：命令、模型、设置、恢复、Ctrl+O 共用标题 / 内容 / hint bar。
 - **图像有明确的面**：welcome 放 logo 壁纸；`show_image` 在滚动对话里也放
   （用户明确要求）；`read` 的图片仍是文本事实行，避免每个读取都把滚动帧拖进
@@ -70,7 +70,7 @@
 ```
 
 - C3：回合竖线 `│`；最后一条分支用 `╰─` 收口。
-- C4：`{state} {verb}({target})` 一行；动词用主文字色，目标用 accent。
+- C4：`{state} {verb}({target})` 一行；运行中的动词用主文字色，目标用次级墨色；已完成后再降一档。
   状态字形：`✓` done、`⣾` running、`◌` waiting、`✗` failed；颜色只是辅助。
   头部不再换行；完整命令/参数在 Ctrl+O。**统计有意留在 `⎿` 事实行**，
   不再往头部塞右对齐第二列——一行扫描优先，卡片不是表格。
@@ -216,23 +216,28 @@
 
 ### 1.7 主题（默认 Zeroth）
 
-不再是通用的 Catppuccin 皮肤：默认主题叫 `Zeroth`，用品牌 cyan、紫罗兰和深靛
-ground；代码块用 Dracula 的语法色。原 Catppuccin Mocha 条目由它接替，目录仍
-是 11 套主题。
+不再是通用的 Catppuccin 皮肤：默认主题叫 `Zeroth`，是一套**注意力先行**的
+调色板。中性石墨 ground、三档可读墨色，只有一个冷色 accent 留给正在发生的动作；
+成功/失败/警示只做小面积信号，diff 底几乎不可见。代码块使用同族的 Focus 语法：
+keyword 青、string 鼠尾草、number 暖沙，其余角色退到中性墨色。原 Catppuccin
+Mocha 条目由它接替，目录仍是 11 套主题。
 
 | 角色 | 值 | 用途 |
 | --- | --- | --- |
-| text | `#E8EAF6` | 正文、助手、工具头 |
-| text_muted | `#B4B8D8` | 次要值、tagline |
-| dim | `#6C7095` | footer、hint、`⎿` |
-| accent | `#7FE9F5` | 品牌 cyan、选中、model |
-| link | `#9AA7FF` | 链接、第二 accent |
-| purple | `#C7A6FF` | thinking、reasoning |
-| success | `#86E8B0` | 完成、diff `+` |
-| error | `#FF7E9D` | 失败、diff `−` |
-| warning | `#F6C177` | retry、auto 模式 |
-| user_bg | `#2A2C4A` | 用户气泡 |
-| tool_bg | `#191A2E` | 工具卡 ground |
+| text | `#F2F3F5` | 正文、助手、当前答复 |
+| text_muted | `#C2C6CE` | 次级值、已完成的工具名 |
+| tool_ink | `#8F96A3` | 原始工具输出 |
+| dim | `#808897` | footer、hint、`⎿` |
+| border | `#3A414E` | 边框、输入框横线 |
+| accent | `#6FD6E4` | spinner、光标、选中、正在运行的动作 |
+| link | `#8FDCE8` | 链接（同色族，不再引入第二种蓝） |
+| purple | `#9C9AAE` | 仅保留为推理标签的低饱和中性紫 |
+| success | `#7FBF8F` | 完成、diff `+` |
+| error | `#E07A7A` | 失败、diff `−` |
+| warning | `#D6A85A` | retry、auto 模式 |
+| user_bg | `#24272E` | 用户气泡（中性，不再是一块靛蓝） |
+| tool_bg | `#1B1E25` | 工具卡 ground |
+| diff add / del | `#1C241E` / `#2A1E20` | 几乎不可见的 diff 底 |
 
 ### 1.8 视口状态机（F6 / F10）
 
@@ -519,8 +524,9 @@ footprint 需要在 kitty/iTerm 真机上补测。
   pinned mode。启动以来的 token/缓存账目后来移进 `/usage`（`docs/ui/usage.md`），
   常驻行只剩读书时就影响决策的字段。溢出先压 cwd，再整段丢左段，mode 永不丢。
   UI 测试 76 条 footer 全绿；smoke 51 已跟到新布局。
-- ✅ 主题：默认 `Theme::Zeroth`（品牌 cyan `#7FE9F5`、紫罗兰 `#C7A6FF`、深靛 ground；
-  代码 Dracula）；原 Catppuccin Mocha 条目由它接替，仍是 11 套主题。
+- ✅ 主题：默认 `Theme::Zeroth` / Focus（中性石墨 ground、`#6FD6E4` 单一活动
+  强调色、低饱和语义色；代码 Focus 语法）；原 Catppuccin Mocha 条目由它接替，
+  仍是 11 套主题。
 - ✅ show_image：全屏滚动对话也放图；`read` 的图片保持文本。删除了 `image_lines`
   里的 `DBG` stderr 输出——它会让 fullscreen 的 buffer diff 永久错位。
 - 2026-12-05 全量 smoke：153 passed / 8 failed / 3 skipped；8 个失败均为工作区

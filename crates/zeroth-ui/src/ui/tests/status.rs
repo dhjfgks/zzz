@@ -988,15 +988,35 @@ fn the_status_verb_rests_in_the_page_titles_dress_in_every_theme() {
 }
 
 #[test]
+fn the_thinking_clause_is_quiet_chrome_not_a_second_accent() {
+    // Reasoning is a state, but not the live action: it must not compete with
+    // the spinner or the semantic warning/error clauses.
+    with_theme(Theme::Zeroth, || {
+        assert_eq!(
+            status_thinking_color(),
+            crate::ui::palette::palette().text_muted
+        );
+        assert_ne!(
+            status_thinking_color(),
+            crate::ui::palette::palette().accent
+        );
+        assert_ne!(
+            status_thinking_color(),
+            crate::ui::palette::palette().purple
+        );
+    });
+}
+
+#[test]
 fn the_thinking_clause_wears_the_thinking_colour() {
-    // 模型思考时，说明这一点的子句用调色板的紫色（页脚的思考模式也用它），
+    // 模型思考时，说明这一点的子句用次级墨色，不占用活动强调色；
     // 其余指标保持暗色。
     let line = status_line(&status(150, TokenArrow::Down, 1, Some(4)), 200);
     let clause = span_holding(&line, "Thinking for");
     assert_eq!(
         clause.style.fg,
         Some(status_thinking_color()),
-        "purple clause"
+        "the thinking clause"
     );
     let metrics = line
         .spans

@@ -5137,3 +5137,31 @@ mod web_fetch {
         assert!(joined.contains("line 40"), "the whole page: {rows:?}");
     }
 }
+
+mod focus_hierarchy {
+    use super::*;
+
+    /// The first row's name span.
+    fn name_fg(request: &ToolCall) -> Option<Color> {
+        collapsed(request, 80)[0]
+            .spans
+            .iter()
+            .find(|span| span.content == request.name)
+            .and_then(|span| span.style.fg)
+    }
+
+    #[test]
+    fn a_settled_tool_header_is_quieter_than_a_running_one() {
+        // Focus keeps the tool's name bright only while the call is alive.
+        // Once it settles, the header joins the chrome tier; the bullet still
+        // carries the outcome in its semantic colour.
+        let running = tool("Bash", "ls", ToolStatus::Running, "");
+        let settled = tool("Bash", "ls", ToolStatus::Ok, "ok");
+        assert_eq!(name_fg(&running), Some(crate::ui::theme::tool_name_color()));
+        assert_eq!(
+            name_fg(&settled),
+            Some(crate::ui::theme::tool_settled_name_color())
+        );
+        assert_ne!(name_fg(&settled), name_fg(&running));
+    }
+}

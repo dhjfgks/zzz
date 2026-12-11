@@ -55,8 +55,8 @@ cell_frame="$(pane "$BG")"
 dump "cell resolved backgrounded + footer count" "$cell_frame"
 
 # ↓ from the empty composer FOCUSES the footer's shell count instead of
-# opening anything — it lights up on the default theme's accent, Catppuccin
-# Zeroth's sky `#89DCEB`, SGR `48;2;127;233;245` (captured with -e;
+# opening anything — it lights up on the default theme's live accent, Focus
+# cyan `#6FD6E4`, SGR `48;2;111;214;228` (captured with -e;
 # docs/ui/theme.md, `ui/palette.rs`) — while the model/cwd segments hold
 # their place and no band appears.
 keys "$BG" Down
@@ -120,7 +120,7 @@ expect_has "$cell_frame" -F "1 shell" "the footer never counted the running back
 # manager's list is nowhere on screen.
 expect_has "$focus_frame" -E '1 shell.*✻ dummy_model_name' "↓ did not keep the whole footer row (1 shell … model) while highlighting the indicator"
 expect_lacks "$focus_frame" -F "1 active shell" "↓ opened the manager band outright (it must light the footer indicator and wait for Enter)"
-expect_has "$focus_ansi" '48;2;127;233;245' "the focused shell indicator is not painted on the cyan background"
+expect_has "$focus_ansi" '48;2;111;214;228' "the focused shell indicator is not painted on the live accent background"
 
 expect_has "$list_frame" -F "Background" "Enter on the lit indicator did not open the manager list (title)"
 expect_has "$list_frame" -F "1 active shell" "the manager list is missing its active-shell count"

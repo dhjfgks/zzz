@@ -26,13 +26,57 @@ fn brightness(color: Color) -> u32 {
 #[test]
 fn fresh_threads_all_start_on_the_branded_theme() {
     // 每个测试跑在自己的线程上，新线程一律从默认主题起步；
-    // 下面的访问器都读取它的调色板：天蓝强调色、绿色、以及 mocha 代码主题。
+    // 下面的访问器都读取它的调色板：唯一的活动强调色、柔和的成功/失败色，
+    // 以及 Focus 的低饱和代码主题。
     assert_eq!(active_theme(), Theme::Zeroth);
-    assert_eq!(menu_selected_color(), Color::Rgb(0x7F, 0xE9, 0xF5));
+    assert_eq!(menu_selected_color(), Color::Rgb(0x6F, 0xD6, 0xE4));
     assert_eq!(system_color(), menu_selected_color(), "one accent");
-    assert_eq!(tool_ok_color(), Color::Rgb(0x86, 0xE8, 0xB0));
-    assert_eq!(error_color(), Color::Rgb(0xFF, 0x7E, 0x9D));
-    assert_eq!(palette().code, CodeTheme::Dracula);
+    assert_eq!(tool_ok_color(), Color::Rgb(0x7F, 0xBF, 0x8F));
+    assert_eq!(error_color(), Color::Rgb(0xE0, 0x7A, 0x7A));
+    assert_eq!(palette().code, CodeTheme::Focus);
+}
+
+#[test]
+fn the_default_theme_is_the_attention_first_focus_palette() {
+    // Focus is a hierarchy contract, not a skin: body text is the brightest
+    // tier, chrome steps down in luminance, and the accent is reserved for the
+    // live action. The values are pinned so a future "pretty" tweak cannot
+    // quietly flatten the hierarchy again.
+    let focus = palette_of(Theme::Zeroth);
+    let bg = Color::Rgb(0x1E, 0x1E, 0x2E);
+    assert_eq!(focus.text, Color::Rgb(0xF2, 0xF3, 0xF5));
+    assert_eq!(focus.text_muted, Color::Rgb(0xC2, 0xC6, 0xCE));
+    assert_eq!(focus.tool_ink, Color::Rgb(0x8F, 0x96, 0xA3));
+    assert_eq!(focus.dim, Color::Rgb(0x80, 0x88, 0x97));
+    assert_eq!(focus.accent, Color::Rgb(0x6F, 0xD6, 0xE4));
+    assert_eq!(focus.code, CodeTheme::Focus);
+    let text = contrast_ratio(focus.text, bg).expect("RGB");
+    let muted = contrast_ratio(focus.text_muted, bg).expect("RGB");
+    let dim = contrast_ratio(focus.dim, bg).expect("RGB");
+    assert!(text > 12.0, "body text is the brightest tier: {text}");
+    assert!(muted > 8.0, "secondary text stays readable: {muted}");
+    assert!(
+        (4.5..6.0).contains(&dim),
+        "chrome is quiet but still legible: {dim}"
+    );
+    let brightness = |color: Color| {
+        let (r, g, b) = rgb_triplet(color);
+        2 * u32::from(r) + 7 * u32::from(g) + u32::from(b)
+    };
+    assert!(brightness(focus.text) > brightness(focus.text_muted));
+    assert!(brightness(focus.text_muted) > brightness(focus.tool_ink));
+    assert!(brightness(focus.tool_ink) > brightness(focus.dim));
+}
+
+#[test]
+fn the_footer_is_chrome_and_never_competes_with_the_live_accent() {
+    with_theme(Theme::Zeroth, || {
+        assert_eq!(footer_model_color(), palette().text_muted);
+        assert_eq!(footer_cwd_color(), footer_color());
+        assert_eq!(footer_qualifier_color(), footer_color());
+        assert_ne!(footer_model_color(), menu_selected_color());
+        assert_ne!(footer_cwd_color(), tool_ok_color());
+    });
 }
 
 #[test]
@@ -43,7 +87,7 @@ fn with_theme_limits_the_scope_and_reinstates_the_outer_choice() {
     });
     assert_eq!(observed, Color::Rgb(0x8B, 0xE9, 0xFD), "Dracula's cyan");
     assert_eq!(active_theme(), Theme::Zeroth, "restored on the way out");
-    assert_eq!(menu_selected_color(), Color::Rgb(0x7F, 0xE9, 0xF5));
+    assert_eq!(menu_selected_color(), Color::Rgb(0x6F, 0xD6, 0xE4));
 }
 
 #[test]
@@ -76,10 +120,9 @@ fn activate_theme_persists_for_the_rest_of_the_thread() {
 
 #[test]
 fn chrome_and_code_theme_advance_in_lockstep() {
-    // 主题目录与代码主题目录是两张同序的表，按位置一一配对：
-    // 每个条目对应一套设计系统。品牌主题沿用 Dracula 的语法配色，
-    // 它之后的条目继续维持历史上的顺序。
-    assert_eq!(palette_of(Theme::Zeroth).code, CodeTheme::Dracula);
+    // 品牌主题有自己的一套低饱和语法；其余主题继续按位置与代码主题配对
+    // （Focus 追加在代码目录末尾，不参与这条 zip）。
+    assert_eq!(palette_of(Theme::Zeroth).code, CodeTheme::Focus);
     let after_brand = Theme::ALL.iter().skip(1).zip(CodeTheme::ALL.iter().skip(1));
     for (shade, code) in after_brand {
         assert_eq!(palette_of(*shade).code, *code, "{shade:?}");
@@ -135,7 +178,7 @@ fn one_dark_reproduces_the_original_palette_exactly() {
         // 菜单与选择。
         assert_eq!(resume_selected_bg(), Color::Rgb(0x3A, 0x40, 0x46));
         assert_eq!(menu_selected_color(), Color::Rgb(0x56, 0xB6, 0xC2));
-        assert_eq!(inline_code_color(), Color::Rgb(0x56, 0xB6, 0xC2));
+        assert_eq!(inline_code_color(), Color::Rgb(0xFF, 0xFF, 0xFF));
         assert_eq!(footer_focus_fg(), Color::Rgb(0x1E, 0x1E, 0x1E));
         assert_eq!(agent_view_label_bg(), Color::Rgb(0x56, 0xB6, 0xC2));
         assert_eq!(agent_view_label_fg(), Color::Rgb(0x1E, 0x1E, 0x1E));
@@ -332,7 +375,7 @@ fn a_rendered_cell_takes_the_colours_of_the_active_theme() {
                 .fg
         })
     };
-    assert_eq!(bullet_fg(Theme::Zeroth), Some(Color::Rgb(0x7F, 0xE9, 0xF5)));
+    assert_eq!(bullet_fg(Theme::Zeroth), Some(Color::Rgb(0x6F, 0xD6, 0xE4)));
     assert_eq!(
         bullet_fg(Theme::Dracula),
         Some(Color::Rgb(0x8B, 0xE9, 0xFD))
@@ -371,7 +414,7 @@ fn tool_output_uses_a_distinct_ink_tier_between_muted_and_dim() {
     }
     // 品牌主题选定的这一档在底色上要够清楚，又不能糊进回复正文的墨色里。
     let output = with_theme(Theme::Zeroth, tool_output_color);
-    assert_eq!(output, Color::Rgb(0x9E, 0xA3, 0xC7));
+    assert_eq!(output, Color::Rgb(0x8F, 0x96, 0xA3));
     let ratio = contrast_ratio(output, Color::Rgb(0x1E, 0x1E, 0x2E)).expect("RGB");
     assert!((4.5..9.0).contains(&ratio), "tool ink contrast {ratio}");
 }

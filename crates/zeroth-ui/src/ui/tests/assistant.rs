@@ -66,6 +66,25 @@ mod inline_and_links {
     }
 
     #[test]
+    fn inline_code_is_bold_body_ink_not_the_live_accent() {
+        // Inline code is prose, not a live action: it must not borrow the one
+        // accent reserved for the running turn. Weight carries the distinction.
+        let lines = message_lines(Role::Assistant, "run `cargo test` now", 80);
+        let span = lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .find(|span| span.content.contains("cargo"))
+            .expect("the inline code span");
+        assert_eq!(span.style.fg, Some(inline_code_color()));
+        assert_eq!(span.style.fg, Some(ai_color()));
+        assert_ne!(span.style.fg, Some(menu_selected_color()));
+        assert!(
+            span.style.add_modifier.contains(Modifier::BOLD),
+            "inline code carries weight instead of hue: {span:?}"
+        );
+    }
+
+    #[test]
     fn a_link_shows_its_text_then_its_url() {
         let joined: String = message_lines(Role::Assistant, "see [docs](https://x.com) ok", 80)
             .iter()
@@ -274,7 +293,11 @@ mod inline_and_links {
             // 整段读取颜色，而不是只看一个 span。
             let labelled: String = spans
                 .iter()
-                .filter(|s| s.style.fg == Some(inline_code_color()))
+                .filter(|s| {
+                    s.style.fg == Some(inline_code_color())
+                        && s.style.add_modifier.contains(Modifier::BOLD)
+                        && zeroth_text::links::style_link(&s.style).is_some()
+                })
                 .map(|s| s.content.as_ref())
                 .collect();
             assert_eq!(
@@ -692,10 +715,10 @@ mod block_layout {
     }
 
     #[test]
-    fn a_blockquote_wears_accent_green() {
-        // 把引用——它的 `>` 列与正文——穿成绿色；其中的内联代码保留
-        // 自己的颜色。
-        let green = crate::ui::theme::tool_ok_color();
+    fn a_blockquote_wears_muted_ink() {
+        // 引用是内容，不是成功状态：Focus 让它和正文同属中性墨色，
+        // 内联代码继续靠字重区分。
+        let green = crate::ui::theme::quote_color();
         let lines = message_lines(Role::Assistant, "> quoted `code` text\n> more", 40);
         let spans: Vec<(String, Option<Color>)> = lines
             .iter()
@@ -705,11 +728,11 @@ mod block_layout {
             .collect();
         assert!(
             spans.contains(&(">".to_string(), Some(green))),
-            "the `>` column is green: {spans:?}"
+            "the `>` column is muted: {spans:?}"
         );
         assert!(
             spans.contains(&("quoted".to_string(), Some(green))),
-            "the quoted text is green: {spans:?}"
+            "the quoted text is muted: {spans:?}"
         );
         assert!(
             spans.contains(&("code".to_string(), Some(inline_code_color()))),

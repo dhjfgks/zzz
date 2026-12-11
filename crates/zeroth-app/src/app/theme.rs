@@ -24,7 +24,8 @@ const THEME_PAGE: usize = TOOL_VIEW_PAGE;
 /// [`Theme::ALL`] 按选择器顺序列出。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Theme {
-    /// Zeroth —— 产品自己的调色板：品牌青、紫罗兰与深靛色底。默认值。
+    /// Zeroth —— 注意力先行的中性石墨调色板：一个冷色强调只给正在发生的事，
+    /// 语义色只做小信号，语法只保留三个色相。默认值。
     #[default]
     Zeroth,
     /// Catppuccin Macchiato。
@@ -106,7 +107,7 @@ impl Theme {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Zeroth => "Zeroth — brand cyan, violet and deep indigo (the default)",
+            Self::Zeroth => "Zeroth — focus-first graphite, one live accent (the default)",
             Self::Macchiato => "Catppuccin Macchiato — the medium-dark flavour",
             Self::Frappe => "Catppuccin Frappé — the lightest of the dark flavours",
             Self::Latte => "Catppuccin Latte — the light flavour, for a light terminal",
