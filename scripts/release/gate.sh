@@ -289,15 +289,14 @@ fi
 
 if [ -n "$token_var" ]; then
 	value="${!token_var:-}"
-	if [ -z "$value" ]; then
-		die "gate: \$$token_var is empty — set the token or a file path holding it"
-	fi
-	# 流水线可能把令牌作为值注入（CNB），也可能给出存放它的文件；两者都接受，
-	# 这样发布流水线就不必把令牌写到磁盘上。
-	if [ -f "$value" ]; then
-		token="$(cat "$value")"
-	else
-		token="$value"
+	# CNB 的 tag_push 里这个变量可能没注入；回退到下面对 CNB_TOKEN 的读取。
+	if [ -n "$value" ]; then
+		# 流水线可能把令牌作为值注入（CNB），也可能给出存放它的文件；两者都接受。
+		if [ -f "$value" ]; then
+			token="$(cat "$value")"
+		else
+			token="$value"
+		fi
 	fi
 fi
 [ -n "$token" ] || token="${CNB_TOKEN:-}"
