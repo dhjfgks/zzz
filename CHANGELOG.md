@@ -7,6 +7,13 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- macOS 发布产物改由 GitHub Actions 的 macOS runner 构建并追加到 CNB Release：
+  `publish --append` 复用已有 Release、拒绝同名资产覆盖、合并各平台的
+  `SHA256SUMS`；`.github/workflows/macos-release.yml` 在推 tag 时构建
+  x86_64 与 arm64 两个目标并上传。部署步骤见 `docs/integrations/macos-release.md`。
+
 ## [0.0.0-dev.20261211.7] - 2026-12-11
 
 ### Fixed

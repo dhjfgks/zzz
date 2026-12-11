@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# scripts/release/publish.sh — 用 dist/ 里的产物创建 CNB Release。
+# scripts/release/publish.sh — 用 dist/ 里的产物创建或追加 CNB Release。
 #
 #   scripts/release.sh publish 0.1.0                     # 用 dist/，说明取自 CHANGELOG.md
 #   scripts/release.sh publish 0.1.0 out/ --notes notes.md
 #   scripts/release.sh publish 0.1.0 --dry-run           # 只打印将要调用的接口，不碰任何东西
+#   scripts/release.sh publish 0.1.0 --append            # Release 已存在时追加资产
 #
 # 前提：CNB_TOKEN 或 CNB_TOKEN_FILE 指向一个有 repo-release:rw 的令牌，且
 # tag 已推到远端。流程：先复核产物并写 SHA256SUMS，再创建 Release，然后对每个
 # 归档逐个走 CNB 的预签名上传：GET 上传地址 → PUT 文件 → POST 确认。
-# 已发布的 Release 视为不可变：检测到同 tag 的 Release 就拒绝，修复要发新版本。
+# 默认已发布的 Release 视为不可变：检测到同 tag 的 Release 就拒绝，修复要发新版本。
+# --append 用于跨平台协作：CNB SaaS 上创建一个 Release（只含 Linux 产物），
+# 其他平台的构建机随后用同一 tag 追加自己的归档。追加时先 GET 现有 Release 的
+# 资产列表，同名资产拒绝覆盖；本地 SHA256SUMS 与线上版本合并后再上传，
+# 保证安装器从一个文件里读到全部平台的校验和。
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -18,6 +23,7 @@ rel=""
 out_dir=""
 notes_file=""
 preview=0
+append=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--notes)
@@ -26,6 +32,10 @@ while [ $# -gt 0 ]; do
 		;;
 	--dry-run)
 		preview=1
+		shift
+		;;
+	--append)
+		append=1
 		shift
 		;;
 	-h | --help)
@@ -47,7 +57,7 @@ while [ $# -gt 0 ]; do
 		;;
 	esac
 done
-[ -n "$rel" ] || die "usage: scripts/release.sh publish VERSION [DIST] [--notes FILE] [--dry-run]"
+[ -n "$rel" ] || die "usage: scripts/release.sh publish VERSION [DIST] [--notes FILE] [--append] [--dry-run]"
 is_semver "$rel" || die "publish: '$rel' is not a semver version"
 [ -n "$out_dir" ] || out_dir="$RELEASE_ROOT/dist"
 [ -d "$out_dir" ] || die "publish: no directory at $out_dir"
@@ -66,16 +76,25 @@ if [ -z "$notes_file" ]; then
 fi
 [ -s "$notes_file" ] || die "publish: notes file $notes_file is empty"
 
-uploads=("$out_dir"/*.tar.gz "$out_dir/SHA256SUMS")
+uploads=("$out_dir"/*.tar.gz)
 api="${CNB_API_ENDPOINT:-${CNB_API_URL:-https://api.cnb.cool}}"
+# Release 资产的公开下载地址走主站，和 install.sh 的 BASE_URL 保持一致；
+# selftest 可把它指向替身服务器，不必碰真实网络。
+web="${CNB_WEB_ENDPOINT:-${CNB_WEB_URL:-https://cnb.cool}}"
 
 if [ "$preview" -eq 1 ]; then
-	info "dry run — would create release $tag in $repo with ${#uploads[@]} files via $api"
-	printf 'POST %s/%s/-/releases\n' "$api" "$repo" >&2
+	if [ "$append" -eq 1 ]; then
+		info "dry run — would append to release $tag in $repo with ${#uploads[@]} archives and a merged SHA256SUMS via $api"
+		printf 'GET %s/%s/-/releases/tags/%s\n' "$api" "$repo" "$tag" >&2
+	else
+		info "dry run — would create release $tag in $repo with $((${#uploads[@]} + 1)) files via $api"
+		printf 'POST %s/%s/-/releases\n' "$api" "$repo" >&2
+	fi
 	for asset in "${uploads[@]}"; do
 		printf '  PUT %s  (then confirm)\n' "$(basename "$asset")" >&2
 	done
-	ok "dry run complete: $tag with ${#uploads[@]} files (nothing published)"
+	printf '  PUT SHA256SUMS  (then confirm)\n' >&2
+	ok "dry run complete: $tag (nothing published)"
 	exit 0
 fi
 
@@ -90,17 +109,69 @@ fi
 # JSON 字符串转义：说明文字里可能有引号、反斜杠和换行。
 json_string() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
 
+existing_json=""
+release_meta="$(mktemp)"
 if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/json" \
-	"$api/$repo/-/releases/tags/$tag" >/dev/null 2>&1; then
+	"$api/$repo/-/releases/tags/$tag" >"$release_meta" 2>/dev/null; then
+	existing_json="$(cat "$release_meta")"
+fi
+rm -f "$release_meta"
+
+if [ -n "$existing_json" ] && [ "$append" -eq 0 ]; then
 	die "publish: $repo already has a release $tag — releases are immutable; cut a new version instead"
 fi
 
-# CNB 要求 target_commitish：tag 指向的提交；tag 还没在本地时用 HEAD。
-target_commitish="$(git -C "$RELEASE_ROOT" rev-parse --verify "$tag^{commit}" 2>/dev/null || git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null || true)"
-[ -n "$target_commitish" ] || die "publish: could not resolve the commit for $tag"
+if [ -n "$existing_json" ]; then
+	release_id="$(printf '%s\n' "$existing_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+	[ -n "$release_id" ] || die "publish: existing release $tag has no id"
+	info "reusing existing release $tag ($release_id)"
 
-body_file="$(mktemp)"
-python3 - "$tag" "$tag" "$notes_file" "$rel" "$target_commitish" >"$body_file" <<'PY'
+	# 同名资产一律拒绝：先读线上资产名，再检查本地归档。SHA256SUMS 例外，
+	# 它是所有平台共用的索引，追加时必须合并后覆盖。
+	asset_names="$(printf '%s\n' "$existing_json" | python3 -c '
+import json, sys
+for a in json.load(sys.stdin).get("assets") or []:
+    print(a.get("name", ""))
+')"
+	for asset in "${uploads[@]}"; do
+		name="$(basename "$asset")"
+		if printf '%s\n' "$asset_names" | grep -Fxq "$name"; then
+			die "publish: $name is already on release $tag — refusing to overwrite"
+		fi
+	done
+
+	sums_file="$out_dir/SHA256SUMS"
+	remote_sums="$(mktemp)"
+	if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/octet-stream" \
+		-o "$remote_sums" "$web/$repo/-/releases/download/$tag/SHA256SUMS" 2>/dev/null; then
+		python3 - "$remote_sums" "$sums_file" >"$sums_file.new" <<'PY'
+import sys
+rows = {}
+for path in sys.argv[1:3]:
+    try:
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2 and parts[1] not in rows:
+                    rows[parts[1]] = parts[0]
+    except OSError:
+        pass
+for name in sorted(rows):
+    print('%s  %s' % (rows[name], name))
+PY
+		mv "$sums_file.new" "$sums_file"
+		info "merged SHA256SUMS from $tag and the local build"
+	else
+		warn "no SHA256SUMS on release $tag — uploading the local copy"
+	fi
+	rm -f "$remote_sums" "$sums_file.new"
+else
+	# CNB 要求 target_commitish：tag 指向的提交；tag 还没在本地时用 HEAD。
+	target_commitish="$(git -C "$RELEASE_ROOT" rev-parse --verify "$tag^{commit}" 2>/dev/null || git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null || true)"
+	[ -n "$target_commitish" ] || die "publish: could not resolve the commit for $tag"
+
+	body_file="$(mktemp)"
+	python3 - "$tag" "$tag" "$notes_file" "$rel" "$target_commitish" >"$body_file" <<'PY'
 import json, sys
 tag, title, notes_file, version, target = sys.argv[1:6]
 with open(notes_file, encoding='utf-8') as f:
@@ -116,20 +187,22 @@ print(json.dumps({
 }))
 PY
 
-info "creating release $tag"
-release_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
-	-H 'Content-Type: application/json' -H 'Accept: application/json' \
-	--data-binary "@$body_file" \
-	"$api/$repo/-/releases")" || die "publish: could not create release $tag"
-release_id="$(printf '%s\n' "$release_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+	info "creating release $tag"
+	release_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
+		-H 'Content-Type: application/json' -H 'Accept: application/json' \
+		--data-binary "@$body_file" \
+		"$api/$repo/-/releases")" || die "publish: could not create release $tag"
+	release_id="$(printf '%s\n' "$release_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+fi
 
+uploads=("${uploads[@]}" "$out_dir/SHA256SUMS")
 for asset in "${uploads[@]}"; do
 	name="$(basename "$asset")"
 	size="$(wc -c <"$asset" | tr -d ' ')"
 	info "uploading $name ($size bytes)"
 	url_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
 		-H 'Content-Type: application/json' -H 'Accept: application/json' \
-		--data "{\"asset_name\":\"$name\",\"overwrite\":false,\"size\":$size}" \
+		--data "{\"asset_name\":\"$name\",\"overwrite\":true,\"size\":$size}" \
 		"$api/$repo/-/releases/$release_id/asset-upload-url")" ||
 		die "publish: could not get an upload URL for $name"
 	upload_url="$(printf '%s\n' "$url_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"])')"
@@ -149,4 +222,4 @@ for asset in "${uploads[@]}"; do
 	ok "$name"
 done
 
-ok "published $tag at https://cnb.cool/$repo/-/releases/tag/$tag"
+ok "published $tag at $web/$repo/-/releases/tag/$tag"

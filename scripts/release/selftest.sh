@@ -440,6 +440,39 @@ EOF
 		if [ -f "$T/dist/SHA256SUMS" ]; then pass "…after writing SHA256SUMS"; else flunk "no SHA256SUMS written"; fi
 		expect_ok "the dist still verifies with SHA256SUMS" bash "$STEPS/verify.sh" "$T/dist"
 		expect_fail "publish refuses a dist that fails verify" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-badsum" --dry-run
+		expect_ok "--append dry run is token-free" env -u CNB_TOKEN -u CNB_TOKEN_FILE PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --append --dry-run
+		expect_contains "…printing the release lookup" "$OUT" "GET https://api.cnb.cool/example/zeroth/-/releases/tags/v0.4.2"
+
+		section "publish --append against the stand-in"
+		# 创建 Release 需要 target_commitish；fixture 不在 git 仓库里，给它一个临时仓库。
+		git -C "$T/fx" init -q
+		git -C "$T/fx" -c commit.gpgsign=false -c user.name=test -c user.email=test@example.com commit --allow-empty -qm fixture
+		# 第一次发布只放宿主机归档；追加模式用同一 tag 上传第二个归档，
+		# 合并后的 SHA256SUMS 必须同时覆盖两者——这是安装器查校验的唯一入口。
+		case "$host" in
+		x86_64-*) other="${host/x86_64/aarch64}" ;;
+		*) other="${host/aarch64/x86_64}" ;;
+		esac
+		cp -R "$T/dist" "$T/dist-initial"
+		base="http://127.0.0.1:$(serve_release "$T/dist-initial" v0.4.2)"
+		expect_ok "first publish creates the release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-initial" --notes "$T/fx/CHANGELOG.md"
+		expect_ok "…and the release is visible" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
+		expect_contains "…with one asset" "$OUT" "zeroth-v0.4.2-$host.tar.gz"
+		package_dist "$T/fake-bin" 0.4.2 "x86_64-unknown-linux-musl" "$T/dist-more" >/dev/null
+		mkdir -p "$T/dist-conflict"
+		cp "$T/dist-initial"/*.tar.gz "$T/dist-initial"/*.tar.gz.sha256 "$T/dist-conflict/"
+		expect_ok "append uploads the second target" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --append --notes "$T/fx/CHANGELOG.md"
+		expect_contains "…without recreating the release" "$OUT" "reusing existing release"
+		expect_ok "…both archives are now on the release" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
+		expect_contains "…the second target" "$OUT" "zeroth-v0.4.2-x86_64-unknown-linux-musl.tar.gz"
+		expect_ok "…and the merged index is downloadable" curl -fsS "$base/example/zeroth/-/releases/download/v0.4.2/SHA256SUMS"
+		expect_eq "…listing both archives" "2" "$(printf '%s\n' "$OUT" | grep -c '\.tar\.gz$')"
+		# 用第一次发布的那个 dist 再追加，同名归档必然冲突；本地 SHA256SUMS
+		# 只含它自己，才能在同一目标目录下通过 verify。
+		expect_fail "append refuses to overwrite an existing asset" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-conflict" --append --notes "$T/fx/CHANGELOG.md"
+		expect_contains "…naming the conflict" "$OUT" "refusing to overwrite"
+		expect_fail "create still refuses an existing release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --notes "$T/fx/CHANGELOG.md"
+		stop_release
 
 		section "install.sh"
 		# install.sh must run under whatever `sh` is, and bash 3.2 — the one

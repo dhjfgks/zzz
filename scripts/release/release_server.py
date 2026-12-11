@@ -29,6 +29,13 @@ DIST, TAG = sys.argv[1], sys.argv[2]
 INSTALLER = sys.argv[3] if len(sys.argv) > 3 else None
 ART = sys.argv[4] if len(sys.argv) > 4 else None
 
+# CNB Release 接口的最小替身：GET /-/releases/tags/<tag> 给出 release 及其
+# 资产名，POST asset-upload-url 发预签名地址，PUT 落盘，POST confirmation
+# 把资产名登记进 release。/publish 只做这件事，让追加模式的 selftest
+# 不依赖真实仓库和网络。
+RELEASES = {}
+UPLOADS = {}
+
 
 TARGETS = (
     "x86_64-unknown-linux-gnu",
@@ -101,6 +108,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _route(self, head):
         path = self.path.split("?", 1)[0]
+        if path.endswith(f"/-/releases/tags/{TAG}"):
+            if TAG not in RELEASES:
+                return self._send(404, b"not found", "text/plain", head)
+            return self._send(200, json.dumps(RELEASES[TAG]).encode(), "application/json", head)
+        if path.endswith("/-/releases") and self.command == "POST":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            tag = body.get("tag_name", TAG)
+            release = {"id": "rel-1", "tag_name": tag, "assets": []}
+            RELEASES[tag] = release
+            return self._send(201, json.dumps(release).encode(), "application/json")
+        if "/-/releases/rel-1/asset-upload-url" in path and self.command == "POST":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            name = os.path.basename(body.get("asset_name", ""))
+            token = str(len(UPLOADS) + 1)
+            UPLOADS[token] = {"name": name, "data": b"", "overwrite": bool(body.get("overwrite", False))}
+            base = f"http://{self.headers.get('Host', '127.0.0.1')}"
+            payload = {
+                "upload_url": f"{base}/-/upload/{token}",
+                "verify_url": f"{base}/-/releases/rel-1/asset-upload-confirmation/{token}/{name}",
+            }
+            return self._send(201, json.dumps(payload).encode(), "application/json")
+        if path.startswith("/-/upload/") and self.command == "PUT":
+            token = path[len("/-/upload/"):]
+            length = int(self.headers.get("Content-Length", 0))
+            UPLOADS[token]["data"] = self.rfile.read(length)
+            return self._send(200, b"", "text/plain")
+        if "/-/releases/rel-1/asset-upload-confirmation/" in path and self.command == "POST":
+            token = path.split("/-/releases/rel-1/asset-upload-confirmation/", 1)[1].split("/", 1)[0]
+            item = UPLOADS[token]
+            assets = next(iter(RELEASES.values()))["assets"]
+            if any(a["name"] == item["name"] for a in assets) and not item["overwrite"]:
+                return self._send(409, b"asset exists", "text/plain")
+            target = os.path.join(DIST, item["name"])
+            with open(target, "wb") as fh:
+                fh.write(item["data"])
+            assets = [a for a in assets if a["name"] != item["name"]]
+            assets.append({"name": item["name"], "id": str(len(assets) + 1)})
+            next(iter(RELEASES.values()))["assets"] = assets
+            return self._send(200, b"", "application/json")
         # The repo may be addressed with an owner/repo path (the API route
         # needs one), so every page is matched on its tail, not the whole path.
         if path.endswith("/-/releases/latest") or path.endswith("/releases/latest"):
@@ -128,6 +176,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if os.path.isfile(full):
                     with open(full, "rb") as fh:
                         return self._send(200, fh.read(), head=head)
+        if "/-/releases/download/" in path and self.command == "GET":
+            tail = path.split("/-/releases/download/", 1)[1]
+            _, _, name = tail.partition("/")
+            token = next((t for t, v in UPLOADS.items() if v["name"] == os.path.basename(name)), None)
+            if token is not None:
+                return self._send(200, UPLOADS[token]["data"], head=head)
         return self._send(404, b"not found", "text/plain", head)
 
     def do_GET(self):
@@ -135,6 +189,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self._route(True)
+
+    def do_POST(self):
+        self._route(False)
+
+    def do_PUT(self):
+        self._route(False)
 
 
 class Server(socketserver.TCPServer):
