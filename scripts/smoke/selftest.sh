@@ -222,5 +222,19 @@ check "no braille cells in plain prose" "0" \
 check "braille cells can be read from stdin" "2" \
 	"$(printf '⠋ ⠙\n' | smoke_braille_cells)"
 
+# ---------------------------------------------------------------------------
+# 全屏规则线的识别：`history_page` 靠它把 composer/footer 从 `-S` 的“历史”
+# 里切掉。规则线整行都是 `─`（三字节）。`/^─{20,}$/` 这类量词在 mawk 的
+# byte-wise C locale 下数不清多字节字符，一行也认不出来，于是 composer 混进
+# 历史、十几个相位因“同一行出现两次”而红。CI 容器正是这个 locale+awk 组合。
+# 用 gsub 删净后判空的写法在任何 locale 下都成立。
+# ---------------------------------------------------------------------------
+banner "full-screen rule lines in a byte-wise C locale"
+rule100="$(printf '─%.0s' $(seq 1 100))"
+is_rule() { printf '%s\n' "$1" | LC_ALL=C awk '{ t = $0; if (gsub(/─/, "", t) >= 20 && t == "") print "rule"; else print "text" }'; }
+check "a full rule line is recognised" "rule" "$(is_rule "$rule100")"
+check "the composer is not a rule line" "text" "$(is_rule '❯ hello there')"
+check "a short dash run is not a rule line" "text" "$(is_rule '────')"
+
 printf '\n%d passed, %d failed\n' "$N_OK" "$N_BAD"
 [ "$N_BAD" -eq 0 ]
