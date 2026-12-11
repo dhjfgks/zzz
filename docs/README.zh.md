@@ -29,7 +29,7 @@ python3 scripts/docs/zh_parity.py <page>
 ## 界面语言是另一件事
 
 这里说的是**文档**的双语，不是 TUI 界面语言——后者由 `ZEROTH_LANG` / locale 决定，见
-`docs/research/i18n.md`。安装脚本的收尾文案跟随界面语言（`docs/ops/release.md`）。
+`docs/ui/i18n.md`。安装脚本的收尾文案跟随界面语言（`install.sh`）。
 
 ## 测试对应
 
