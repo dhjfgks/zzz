@@ -986,6 +986,13 @@ fn a_background_session_that_stops_to_ask_is_reported_once() {
     reg.kill(&logging.id);
 }
 
+/// 依赖内核探测的实时测试需要读到自己的 `/proc` 页。受限容器里探测恒为
+/// `Unknown`，屏幕形状会盖过“在忙”的证据，这些测试因此无法判断真实行为。
+#[cfg(target_os = "linux")]
+fn kernel_probe_available() -> bool {
+    crate::pty::probe::proc_probe_works()
+}
+
 /// `gh run watch` 的替身：备用屏幕，每次长时间等待后重绘，
 /// 终端保持整行读取——不读取按键。它的等待是对管道的一次定时读取，
 /// 阻塞在 `pselect6` 中，内核探测无法将其与在终端上的等待区分开。
@@ -1002,6 +1009,11 @@ const MENU_LOOP: &str = "stty -icanon -echo; printf '\\033[?1049h'; while :; do 
 #[cfg(unix)]
 #[test]
 fn a_background_display_that_reads_whole_lines_is_never_told_of() {
+    #[cfg(target_os = "linux")]
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // 保持行模式的显示内容不读取任何按键：模型不会被告知问题——
     // 而同一屏幕若叠加逐键读取的程序，则仍是要告知的
     //（docs/tools/bash-tools.md）。以逐键方式持有终端但在管道上等待的
@@ -1617,6 +1629,10 @@ fn a_relay_holding_the_terminal_raw_makes_no_pause_a_prompt() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_picker_reading_its_terminal_waits_however_its_line_animated() {
+    if !kernel_probe_available() {
+        eprintln!("skipped, kernel probe is unavailable in this environment");
+        return;
+    }
     // 在询问前对行做过动画的选择器有着进度条的屏幕——但内核看到它
     // 阻塞在读取终端上（`pty::probe`），而后者才是算数的依据；
     // 向其中输入后，它会重绘并再次等待。仅限 Linux：其他地方没有探测，
