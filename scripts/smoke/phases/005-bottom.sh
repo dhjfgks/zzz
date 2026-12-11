@@ -17,7 +17,11 @@ submit "$SESS5" "hello there"
 # Settle: wait for the closing paragraph to be committed, and for two
 # consecutive captures to agree, so the bottom rows are measured in the final
 # layout rather than mid-stream.
-pane5="$(wait_settled 12 "$SESS5" -F "$SETTLED_REPLY")"
+# On a 40x12 pane the handoff's opening ("Two commands away") scrolls out of
+# the visible region; its closing clause stays on screen. Use that as the
+# settle marker so the check measures the final layout, not a timeout.
+SETTLE5="picks the model to run"
+pane5="$(wait_settled 12 "$SESS5" -F "$SETTLE5")"
 echo "==== captured pane (box settled at the bottom after the reply) ===="
 printf '%s\n' "$pane5"
 
@@ -38,7 +42,7 @@ blanks5="$(printf '%s\n' "$pane5" | awk '
 	}')"
 tmux kill-session -t "$SESS5" 2>/dev/null
 
-if ! has "$pane5" -F "$SETTLED_REPLY"; then
+if ! has "$pane5" -F "$SETTLE5"; then
 	fail "the reply never finished on the short terminal (Phase 5 could not settle)"
 else
 	# A finished turn swaps the live status line for its committed summary,

@@ -58,7 +58,10 @@ tmux kill-session -t "$S153N" 2>/dev/null
 dump "zeroth \"$USER_MSG\" with stdout away from the pane (stderr)" "$(cat "$hl_nt_err")"
 
 # --- the checks -------------------------------------------------------------
-expect_has "$hl_tui" -E "~/headless +master" "the footer does not show -C's directory beside --permission-mode's mode"
+# The footer is two rows now: the cwd on the first, the model and permission
+# mode on the stats row below it. Check each where it is actually painted.
+expect_has "$hl_tui" -F "~/headless" "the footer does not show -C's directory"
+expect_has "$hl_tui" -E "master *$" "the footer does not show --permission-mode's mode"
 
 expect_has "$hl_pane" -F "HL_EXIT=0" "the headless run did not exit 0"
 expect_has "$hl_pane" -F "HL_TTY_KEPT" "the headless run left the terminal's modes changed"

@@ -47,9 +47,23 @@ for _ in $(seq 1 30); do
 	[ "$without_bullet" -eq 0 ] && [ "$with_bullet" -ge 1 ] && whole_frames=$((whole_frames + 1))
 	[ "$without_bullet" -gt 1 ] && double_frames=$((double_frames + 1))
 
+	# Only the tool headers' bullet is under test. The status line's own pulse
+	# spinner is also a bold `●` whose colour breathes from dim to white; since
+	# pulse became the default it appears on every frame and must not be read as
+	# a second bullet shade. Keep the coloured bullet only on rows whose visible
+	# text names a `Bash(ping …)` call.
 	frame_colours="$(tmux capture-pane -t "$SESS57" -p -e 2>/dev/null |
-		grep -oE $'\x1b\\[1m\x1b\\[38;2;[0-9]+;[0-9]+;[0-9]+m●' |
-		grep -oE '[0-9]+;[0-9]+;[0-9]+m' | tr -d 'm' | paste -sd, -)"
+		python3 -c '
+import re, sys
+data = sys.stdin.buffer.read().decode("utf-8", "replace")
+pat = re.compile(r"\x1b\[1m\x1b\[38;2;([0-9]+;[0-9]+;[0-9]+)m\u25cf")
+found = []
+for line in data.split("\n"):
+    if "ping -c" not in line:
+        continue
+    found.extend(pat.findall(line))
+print(",".join(found))
+')"
 	palette+="$frame_colours
 "
 	sleep 0.07

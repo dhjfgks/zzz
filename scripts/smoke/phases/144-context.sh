@@ -311,15 +311,26 @@ tmux resize-window -t "$SESS144" -x 110 -y 40
 wait_for 5 "$SESS144" -F "Context usage" || fail "the page did not grow back with the pane"
 keys "$SESS144" Escape
 wait_for 5 "$SESS144" -F "✻ stub-model" || fail "Esc did not close the reopened page"
-
+# The footer is painted even while a page is open, so waiting for the model
+# name can return before Esc actually dismissed /context. Wait for the page's
+# own title to leave the screen; otherwise the next prompt is typed into the
+# page's search line and never becomes a turn.
+for _ in $(seq 1 50); do
+	pane_here="$(tmux capture-pane -t "$SESS144" -p)"
+	has "$pane_here" -F "Context usage" || break
+	sleep 0.1
+done
 # The bar reflects the conversation: a long reply must expand the Messages
 # run — its cells in Zeroth's sky accent — to its fair share of the 200k
 # window across the 106-cell bar. The small slices ahead of it (system
 # prompt, project doc, listings) each take one visible cell from free space;
 # previously the conversation paid for all of them and ended up cells short.
 submit "$SESS144" "a long answer please"
-if ! long_shot="$(wait_summaries 45 "$SESS144" 3 -S -2000)"; then
-	note "summary rows after the long answer: $(printf '%s\n' "$long_shot" | grep -cE "^$SUMMARY_RE")"
+# The long reply fills scrollback with its own text, pushing the first two
+# turn summaries out of even a 2000-row window. Wait for this turn's own
+# summary (the third verb in the table) on the recent screen instead of
+# counting every summary the session has ever produced.
+if ! long_shot="$(wait_for 45 "$SESS144" -S -80 -- -E "^$SUMMARY_TURN3 [0-9]+s")"; then
 	dump "the pane when the long answer timed out" "$(printf '%s\n' "$long_shot" | tail -50)"
 	fail "the long answer from the stub never settled"
 fi

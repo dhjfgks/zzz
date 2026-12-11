@@ -8,7 +8,8 @@ smoke_begin
 # line's spinner styles, and LIVE. A title, a dim subtitle, a five-row window
 # with its counter, each row drawing its own spinner, and the highlighted style
 # previewed as a whole status line beside the list at 90 columns — both ticking
-# with no turn running, because opening the picker re-arms the animation.
+# with no turn running, because opening the picker re-arms the animation. The
+# catalog default is pulse, so a fresh config opens on the tail of the list.
 #
 # Then the switch: Enter saves `{config}/spinner.json`, confirms with a toast,
 # and the NEXT turn's status line opens in the new style — caught mid
@@ -23,8 +24,6 @@ app="env ZEROTH_PROJECT_CONFIG=0 ZEROTH_CONFIG_DIR=$cfg ZEROTH_CHECKPOINTS=0 ZER
 at() { tmux capture-pane -t "$S110" -p ${1+"$@"}; }
 # the row naming style STYLE, wherever it sits behind the indent.
 row_of() { grep -E "(^| )$1 " <<<"${2:-$frame}"; }
-# how many braille cells a row draws.
-braille() { smoke_braille_cells "$1"; }
 # the preview line (it is the one that ends in `Working…`).
 preview() { grep -F "Working…" <<<"${1:-$frame}"; }
 # every string listed is somewhere on the page.
@@ -62,56 +61,40 @@ printf '%s\n' "$frame"
 expect_has "$frame" -F "Choose the status spinner style" "/spinner is missing from the slash-command palette"
 
 confirm_palette
-echo "==== Phase 110: the picker open (gravity — the default — highlighted, every row live) ===="
+echo "==== Phase 110: the picker open (pulse — the default — highlighted, every row live) ===="
 printf '%s\n' "$frame"
 expect_page "$frame" "Select spinner" "The status line's animation — saved for this directory" \
-	"→ gravity" "comet" "wave" "sparkle" "dots" "(2/9)" \
-	"Gravity" "Working…" "esc to interrupt" "A ball hopping along the track" \
+	"dots" "blocks" "→ pulse" "bars" "line" "(7/9)" \
+	"Pulse" "Working…" "esc to interrupt" "One dot breathing dim to bright, like a running tool" \
 	"↑/↓ to navigate · Type to search · Enter to choose · Esc to cancel"
-expect_lacks "$frame" -E "(^| )(blocks|pulse|bars|line) " "the five-row window shows the styles past it"
+expect_lacks "$frame" -E "(^| )(comet|gravity|wave|sparkle) " "the five-row window shows the styles past it"
 
-# A fresh config home has no spinner.json, so the catalog's default (gravity)
+# A fresh config home has no spinner.json, so the catalog's default (pulse)
 # holds the seat — and the ✓.
-row_of gravity "$frame" | grep -qF "✓" ||
-	fail "the default style (gravity) does not wear the ✓ on a fresh config home"
+row_of pulse "$frame" | grep -qF "✓" ||
+	fail "the default style (pulse) does not wear the ✓ on a fresh config home"
 # Beside the list, the preview's caption shares the list's first row.
-row_of comet "$frame" | grep -qF "Gravity" || fail "the preview is not laid beside the list on 90 columns"
-# The comet's own row shows its frame: `(` wall, `●` head, `)` wall.
-[ "$(grep -c '(.*●.*)' <<<"$frame")" -ge 1 ] || fail "expected the comet on its own row"
+row_of dots "$frame" | grep -qF "Pulse" || fail "the preview is not laid beside the list on 90 columns"
+# At the open the preview wears the highlighted default: pulse's filled dot.
+pulse_preview="$(preview "$frame")"
+grep -qF "● Working" <<<"$pulse_preview" ||
+	fail "the preview does not open with the pulse glyph: '$pulse_preview'"
 
-# The two braille tracks are LIVE — the ball has already moved on by the time
-# the pane is captured — so the checks are structural. `smoke_braille_cells`
-# decodes the bytes (BSD and toybox grep reject a byte-range class): eight
-# cells, with the gravity track's bare floor `⣀` under at least six of them,
-# since the 2×2-dot ball covers at most two.
-gravity_row="$(row_of gravity "$frame")"
-wave_row="$(row_of wave "$frame")"
-[ "$(braille "$gravity_row")" -eq 8 ] || fail "the gravity row is not an eight-cell braille track: '$gravity_row'"
-[ "$(grep -oF "⣀" <<<"$gravity_row" | wc -l | tr -d ' ')" -ge 6 ] ||
-	fail "the gravity track's floor is missing under the ball: '$gravity_row'"
-[ "$(braille "$wave_row")" -eq 8 ] || fail "the wave row is not an eight-cell braille track: '$wave_row'"
-
-# At the open the preview wears the highlighted default: the braille track,
-# not the comet's wall.
-gravity_preview="$(preview "$frame")"
-grep -q '(.*●.*) Working' <<<"$gravity_preview" && fail "the preview wears the comet rather than the default gravity track"
-[ "$(braille "${gravity_preview%% Working*}")" -eq 8 ] ||
-	fail "the preview does not open with the eight-cell braille track: '$gravity_preview'"
-
-# ↑ to comet: marker, description and preview all follow the selection.
+# ↑ to blocks: marker, description and preview all follow the selection.
 keys "$S110" Up
 sleep 0.4
 frame="$(at)"
-echo "==== Phase 110: ↑ previews comet ===="
+echo "==== Phase 110: ↑ previews blocks ===="
 printf '%s\n' "$frame"
-expect_has "$frame" -F "→ comet" "the marker did not follow the selection"
-expect_has "$frame" -F "A comet sweeping between two dim walls" "the description did not follow the selection"
-preview "$frame" | grep -q '(.*●.*) Working' || fail "the preview does not wear the comet after ↑"
+expect_has "$frame" -F "→ blocks" "the marker did not follow the selection"
+expect_has "$frame" -F "The mascot's block glyphs, turning in its gradient" "the description did not follow the selection"
+# The preview's caption sits beside the first list row (the window's top).
+row_of sparkle "$frame" | grep -qF "Blocks" || fail "the preview caption did not follow the selection to blocks"
 
 # Live with no turn running: the preview must have moved between two captures
-# 0.3 s apart. Measured on the comet, whose ten frames step every 80 ms — 0.3 s
-# is never a whole 800 ms cycle, so the same frame cannot appear twice (the
-# braille tracks are continuous curves and can mirror at their ping-pong).
+# 0.3 s apart. Measured on blocks, whose quadrant glyphs rotate through the
+# gradient continuously — 0.3 s is never a whole cycle, so the same frame
+# cannot appear twice.
 first="$(preview "$frame")"
 sleep 0.3
 second="$(preview "$(at)")"

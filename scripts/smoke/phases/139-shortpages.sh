@@ -75,7 +75,7 @@ spinner_pane="$(wait_pane 5 "$wide_sess" -F "Enter to choose")"
 dump_pane "/spinner on 12 rows" "$wide_sess"
 spinner_pane="$(pane "$wide_sess")"
 expect_has "$spinner_pane" -E '^  ❯ *$' "/spinner lost its search line on 12 rows"
-expect_has "$spinner_pane" -E '^  → gravity' "/spinner lost its highlighted row on 12 rows"
+expect_has "$spinner_pane" -E '^  → pulse' "/spinner lost its highlighted row on 12 rows"
 expect_has "$spinner_pane" -E '^  ↓ [0-9]+ more below$' "/spinner does not name the rows under its window"
 expect_lacks "$spinner_pane" -F "Working" "/spinner still shows its live preview on 12 rows"
 keys "$wide_sess" Escape
@@ -235,7 +235,7 @@ close_picker /theme
 # Picker, highlighted row, hint: one table drives the three search-line
 # pickers, and each gets its caret check and a clean close.
 for spec in "/settings:→ Hide thinking:Enter/Space to change" \
-	"/spinner:→ gravity:Enter to choose" "/skills:→ alpha:Space to toggle"; do
+	"/spinner:→ pulse:Enter to choose" "/skills:→ alpha:Space to toggle"; do
 	cmd="${spec%%:*}"
 	rest="${spec#*:}"
 	row="${rest%%:*}"

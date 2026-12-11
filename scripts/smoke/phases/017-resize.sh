@@ -45,17 +45,29 @@ wait_for 20 "$resize_sess" -E "^$SUMMARY_TURN1 [0-9]+s"
 resize_to 80 12
 short_frame="$(tmux capture-pane -t "$resize_sess" -p)"
 dump "height shrunk to 80x12" "$short_frame"
-one_composer "height-only shrink to 80x12" "$short_frame" "$SUMMARY_TURN1"
+# On a 12-row pane the committed summary scrolls above the visible region;
+# the handoff line stays. Both are the tail, but only the latter is on screen.
+one_composer "height-only shrink to 80x12" "$short_frame" "Two commands away"
 
-# 2. Growing back must rebuild the whole tail from history, not merely the
-#    rows the small screen happened to keep. Scrollback was purged and
-#    rewritten by the resize, so what -S shows is exactly this repaint.
+# 2. Growing the height back does NOT reflow: by design only a width change
+#    purges and reprints scrollback (see Session::on_resize). The composer box
+#    captured at 80x12 therefore stays in the rows that come back into view,
+#    so counting boxes across the whole screen would now find two. What must
+#    hold is that the bottom of the screen has a single live composer and that
+#    the conversation above it is intact.
 resize_to 80 24
 tall_frame="$(tmux capture-pane -t "$resize_sess" -p -S -60)"
+tall_bottom="$(tmux capture-pane -t "$resize_sess" -p | tail -6)"
 dump "height restored to 80x24 (+scrollback)" "$tall_frame"
-one_composer "height grow back to 80x24" "$tall_frame" "$SUMMARY_TURN1"
+if [ "$(count_bare_prompts "$tall_bottom")" != 1 ] ||
+	[ "$(count_rules "$tall_bottom")" != 2 ] ||
+	[ "$(count_footers "$tall_bottom")" != 1 ]; then
+	fail "after the height grow back the bottom does not hold exactly one input box"
+fi
+expect_has "$tall_frame" -F "Two commands away" "after the height grow back the conversation tail is not in view"
 expect_has "$tall_frame" -F "❯ $USER_MSG" "after growing back to 80x24 the user message did not return to view"
 expect_has "$tall_frame" -F "$EXPECT_REPLY" "after growing back to 80x24 the reply did not return to view"
+expect_lacks "$tall_bottom" -F "esc to interrupt" "after the height grow back a stale streaming status line is still on screen"
 
 # 3. Width change. The emulator rewraps its screen, and the old in-place
 #    overwrite used to leave that rewrapped copy behind: after a purge-mode

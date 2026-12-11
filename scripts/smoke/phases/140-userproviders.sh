@@ -144,7 +144,7 @@ UP_APP="env NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 $CFG_ENV_NOHIST ZEROTH_STARTUP
 leave_page() {
 	local tries
 	for tries in 1 2 3 4; do
-		if pane_has "$1" -F "✻ dummy_model_name" || pane_has "$1" -F "✻ coder-large ·"; then
+		if pane_has "$1" -F "✻ dummy_model_name" || pane_has "$1" -F "✻ coder-large"; then
 			return 0
 		fi
 		keys "$1" Escape
@@ -222,7 +222,7 @@ keys "$STUB140" Enter
 # The footer shows only the model's short name (`model_suffix`: the trailing
 # segment) without the provider prefix. The prefix belongs in /model's list,
 # which is where the choice is made.
-wait_for 5 "$STUB140" -F "✻ coder-large ·" || fail "picking a model did not switch the footer to it"
+wait_for 5 "$STUB140" -F "✻ coder-large" || fail "picking a model did not switch the footer to it"
 
 chat_request="$(run_turn "$STUB140" "hello acme" 1)" || fail "the first turn never settled"
 reply="$(pane "$STUB140")"
