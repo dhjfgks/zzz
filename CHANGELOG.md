@@ -7,6 +7,12 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261211.4] - 2026-12-11
+
+### Fixed
+
+- 发布闸门在 CNB tag_push 未注入 `--token-var` 指向的变量时回退到 `CNB_TOKEN`，避免令牌检查误报为空。
+
 ## [0.0.0-dev.20261211.3] - 2026-12-11
 
 ### Fixed
@@ -220,7 +226,8 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.3...HEAD
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.4...HEAD
+[0.0.0-dev.20261211.4]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.3...v0.0.0-dev.20261211.4
 [0.0.0-dev.20261211.3]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.2...v0.0.0-dev.20261211.3
 [0.0.0-dev.20261211.2]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.1...v0.0.0-dev.20261211.2
 [0.0.0-dev.20261211.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev...v0.0.0-dev.20261211.1
