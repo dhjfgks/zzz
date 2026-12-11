@@ -734,7 +734,11 @@ history_page() {
 	printf '%s\n' "$second" |
 		sed 's/▐//g' |
 		awk '
-			/^─{20,}$/ { exit }
+			# mawk 在 POSIX locale 下不支持多字节字符的 `{n,m}` 区间量词：
+			# 写成 `─{20,}` 永不匹配，composer 的规则线与页脚便被当成历史，
+			# 分页拼接时每一页都夹带一份，断言于是看到重复的提示与单元格。
+			# 用显式字符序列，gawk/mawk/BSD awk 都认。
+			/^────────────────────/ { exit }
 			{
 				if (sub(/[[:space:]]*(↓|↑) (Jump to latest message|[0-9]+ new) · Ctrl\+(End|Home)[[:space:]]*$/, "")) hinted = 1
 				sub(/[[:space:]]+$/, "")

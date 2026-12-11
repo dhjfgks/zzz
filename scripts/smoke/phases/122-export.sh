@@ -65,6 +65,9 @@ submit "$exp_sess" "hello there"
 # The dummy streams in 45 ms chunks; on a loaded Mac the scripted reply (text
 # plus Read/Edit/Bash) can take more than 15 s to reach its hand-off.
 exp_settled="$(wait_settled 30 "$exp_sess" -F "$SETTLED_REPLY")"
+# 全屏下收尾句在流式期间就出现在状态条上，`wait_settled` 会在回合仍在跑时命中；
+# 导出与复制都读历史里最后一条助手消息，必须等状态行消失才算真正提交完。
+wait_turn_idle 15 "$exp_sess" || fail "the reply's last segment never committed"
 dump "the reply settled" "$exp_settled"
 expect_has "$exp_settled" -F "$SETTLED_REPLY" "the dummy reply never settled"
 

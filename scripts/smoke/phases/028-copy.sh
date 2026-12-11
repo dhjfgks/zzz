@@ -39,6 +39,9 @@ submit "$copy_sess" "hello there"
 # The closing hand-off must be committed AND the screen at rest, so the final
 # segment has moved into history before /copy looks for it.
 settled="$(wait_settled 15 "$copy_sess" -F "$SETTLED_REPLY")"
+# 全屏下收尾句在流式期间就出现在状态条上，`wait_settled` 会在回合仍在跑时命中；
+# `/copy` 取的是历史里最后一条助手消息，必须等状态行消失才算真正提交完。
+wait_turn_idle 15 "$copy_sess" || fail "the reply's last segment never committed"
 
 # Drop pre-existing buffers so show-buffer can only be showing OUR copy.
 until ! tmux delete-buffer 2>/dev/null; do :; done
@@ -52,9 +55,9 @@ dump "tmux clipboard buffer (the OSC 52 fallback landed here)" "$clipboard"
 tmux kill-session -t "$copy_sess" 2>/dev/null
 
 expect_has "$empty_toast" -F "No agent response to copy" "/copy with no assistant message did not show 'No agent response to copy'"
-# Zeroth, the default theme, paints info toasts with its dim colour #7f849c
-# (rgb 108;112;149) — the same check Phase 120 makes for /diff's info toast.
-if ! has "$(grep -F 'No agent response to copy' <<<"$empty_styled")" -F '38;2;108;112;149'; then
+# 默认主题 Zeroth 把 info toast 画成 dim 色 #808897（rgb 128;136;151）——
+# 与相位 120 对 /diff 信息 toast 的检查一致。
+if ! has "$(grep -F 'No agent response to copy' <<<"$empty_styled")" -F '38;2;128;136;151'; then
 	fail "/copy with nothing to copy is not styled as a dim info toast"
 fi
 expect_has "$copied_toast" -F "Copied last message to clipboard" "/copy did not confirm with 'Copied last message to clipboard'"

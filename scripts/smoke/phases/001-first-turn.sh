@@ -273,7 +273,9 @@ recentered_rows="$(printf '%s\n' "$palette_recentered" | grep -cE "$PALETTE_ENTR
 if [ "$recentered_rows" -ne 5 ]; then
 	fail "the recentered command palette shows $recentered_rows commands, not 5"
 fi
-highlight_row="$(printf '%s\n' "$palette_recentered" | awk -v entry="$PALETTE_ENTRY" '$0 ~ entry { n++; if ($0 ~ /^→ /) { print n; exit } }')"
+# mawk 在 POSIX locale 下不支持 `{n,}` 区间量词，`PALETTE_ENTRY` 在 awk 里
+# 永不匹配。这里把「两个及以上空格」写成 `  +`；grep -E 处的用法保持不变。
+highlight_row="$(printf '%s\n' "$palette_recentered" | awk '$0 ~ /^(→ |  )\/[a-z0-9-]+  +[^ /]/ { n++; if ($0 ~ /^→ /) { print n; exit } }')"
 if [ "$highlight_row" != 3 ]; then
 	fail "three ↑ from /quit left the palette highlight on row ${highlight_row:-none} of 5, not the middle (3rd) row with commands below it"
 fi
