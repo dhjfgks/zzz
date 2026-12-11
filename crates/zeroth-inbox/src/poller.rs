@@ -339,14 +339,14 @@ mod tests {
 
     #[test]
     fn a_success_waits_one_interval_and_replays_the_etag() {
-        let mut poller = Poller::with_timing(["yxxbc/Zeroth".to_owned()], 300, 3_600);
+        let mut poller = Poller::with_timing(["yxxbc/ZZZ".to_owned()], 300, 3_600);
         let fake = Fake::new(vec![
             page("etag-1", vec![issue(4, "@zeroth do it")]),
             Ok(Response::NotModified),
         ]);
         let first = poller.poll(&fake, 0, "zeroth");
         assert_eq!(first.len(), 1);
-        assert_eq!(first[0].0, TaskKey::new("yxxbc/Zeroth", 4));
+        assert_eq!(first[0].0, TaskKey::new("yxxbc/ZZZ", 4));
         assert_eq!(poller.feeds()[0].etag.as_deref(), Some("etag-1"));
         assert!(poller.due(299).is_empty(), "not before the interval");
         let second = poller.poll(&fake, 300, "zeroth");
@@ -354,8 +354,8 @@ mod tests {
         assert_eq!(
             *fake.seen.borrow(),
             vec![
-                ("yxxbc/Zeroth".to_owned(), None),
-                ("yxxbc/Zeroth".to_owned(), Some("etag-1".to_owned())),
+                ("yxxbc/ZZZ".to_owned(), None),
+                ("yxxbc/ZZZ".to_owned(), Some("etag-1".to_owned())),
             ]
         );
         assert_eq!(
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn only_wanted_issues_are_returned() {
-        let mut poller = Poller::with_timing(["yxxbc/Zeroth".to_owned()], 300, 3_600);
+        let mut poller = Poller::with_timing(["yxxbc/ZZZ".to_owned()], 300, 3_600);
         let mut pr = issue(2, "@zeroth please");
         pr.is_pull_request = true;
         let fake = Fake::new(vec![page(
@@ -462,7 +462,7 @@ mod tests {
              "user": {"login": "someone"}, "updated_at": "2026-12-07T03:40:52Z"},
             {"id": 12, "number": 5, "title": "A PR", "body": "@zeroth",
              "user": {"login": "someone"}, "updated_at": "2026-12-07T03:41:00Z",
-             "pull_request": {"url": "https://api.github.com/…"}}
+             "pull_request": {"url": "https://api.cnb.cool/…"}}
         ]"#;
         let issues = parse_issues(json).expect("the payload parses");
         assert_eq!(issues.len(), 2);

@@ -1,0 +1,6 @@
+# 分支详情页的手动按钮：演练发布流程，不实际发布。
+branch:
+  - buttons:
+      - name: 演练发布
+        description: 构建并验证全部发布产物，生成发布说明后 dry-run，不创建 Release
+        event: web_trigger_release_rehearsal

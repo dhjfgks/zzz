@@ -2,7 +2,7 @@
 # scripts/release.sh — cut, package, verify and publish a release
 # (docs/ops/release.md). This file is only a dispatcher: every step lives under
 # scripts/release/ as its own script that sources scripts/release/lib.sh, the
-# same runner-over-steps shape the smoke suite uses. .github/workflows/release.yml
+# same runner-over-steps shape the smoke suite uses. .cnb.yml
 # calls these very commands, which is what lets a release be rehearsed end to end
 # on a laptop before anything is tagged or pushed.
 #

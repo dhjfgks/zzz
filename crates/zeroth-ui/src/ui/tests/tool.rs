@@ -5042,14 +5042,14 @@ mod web_fetch {
         // host keeps the bare URL the test above pins.
         let request = tool(
             "WebFetch",
-            "https://github.com/yxxbc/zeroth",
+            "https://cnb.cool/yxxbc/ZZZ",
             ToolStatus::Ok,
             &fetched_body(&fetched_page()),
         );
         let rendered = collapsed(&request, 80);
         assert_eq!(
             plain(&rendered[0]),
-            "● ⎇ https://github.com/yxxbc/zeroth",
+            "● ⎇ https://cnb.cool/yxxbc/ZZZ",
             "{:?}",
             bare(&rendered)
         );

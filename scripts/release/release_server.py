@@ -103,13 +103,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         # The repo may be addressed with an owner/repo path (the API route
         # needs one), so every page is matched on its tail, not the whole path.
-        if path.endswith("/releases/latest"):
-            return self._send(302, head=head, location=f"/releases/tag/{TAG}")
-        if path.endswith(f"/releases/tag/{TAG}"):
+        if path.endswith("/-/releases/latest") or path.endswith("/releases/latest"):
+            return self._send(302, head=head, location=f"/-/releases/tag/{TAG}")
+        if path.endswith(f"/-/releases/tag/{TAG}") or path.endswith(f"/releases/tag/{TAG}"):
             return self._send(200, b"<html>release</html>", "text/html", head)
-        if path.endswith("/releases.atom"):
+        if path.endswith("/-/releases.atom") or path.endswith("/releases.atom"):
             return self._send(200, _feed_xml(), "application/atom+xml", head)
-        if "/repos/" in path and path.split("?", 1)[0].endswith("/releases"):
+        if (path.endswith("/-/releases") or
+                ("/repos/" in path and path.split("?", 1)[0].endswith("/releases"))):
             return self._send(200, _releases_json(), "application/json", head)
         if path.endswith("/install.sh") and INSTALLER and os.path.isfile(INSTALLER):
             with open(INSTALLER, "rb") as fh:
@@ -120,13 +121,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if os.path.isfile(full):
                 with open(full, "rb") as fh:
                     return self._send(200, fh.read(), "image/png", head)
-        prefix = f"/releases/download/{TAG}/"
-        if prefix in path:
-            name = os.path.basename(path.split(prefix, 1)[1])
-            full = os.path.join(DIST, name)
-            if os.path.isfile(full):
-                with open(full, "rb") as fh:
-                    return self._send(200, fh.read(), head=head)
+        for prefix in (f"/-/releases/download/{TAG}/", f"/releases/download/{TAG}/"):
+            if prefix in path:
+                name = os.path.basename(path.split(prefix, 1)[1])
+                full = os.path.join(DIST, name)
+                if os.path.isfile(full):
+                    with open(full, "rb") as fh:
+                        return self._send(200, fh.read(), head=head)
         return self._send(404, b"not found", "text/plain", head)
 
     def do_GET(self):

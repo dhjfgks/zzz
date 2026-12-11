@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Host-side boundaries of Zeroth: update checks."
 license = "Apache-2.0"
-repository = "https://github.com/yxxbc/zeroth"
+repository = "https://cnb.cool/yxxbc/ZZZ"
 
 [dependencies]
 zeroth-model = { path = "../zeroth-model" }

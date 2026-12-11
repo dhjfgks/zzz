@@ -65,7 +65,7 @@ page="$(pane "$S112")"
 dump "the page open (XKO highlighted)" "$page"
 for want in "♥ Support Zeroth" "Free and open source" \
 	"Afdian" "afdian.com/a/xynrin" "Email" "xynrin@icloud.com" \
-	"WeChat" "github.com/yxxbc/zeroth#sponsorship" \
+	"WeChat" "cnb.cool/yxxbc/ZZZ#sponsorship" \
 	"❯ 1. XKO  X Layer" "$ADDRESS" "Network: X Layer" \
 	"↑↓ navigate  enter/c copy address  esc close"; do
 	expect_has "$page" -F "$want" "the open page is missing '$want'"

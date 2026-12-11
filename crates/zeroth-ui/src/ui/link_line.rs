@@ -1,4 +1,4 @@
-//! A **lone** URL line as a one-row link — `✦ github.com/yxxbc/zeroth` — the
+//! A **lone** URL line as a one-row link — `✦ cnb.cool/yxxbc/ZZZ` — the
 //! brand mark, the host, and the path dim, every cell clickable through the
 //! same OSC 8 carrier the rest of the conversation uses (`docs/ui/links.md`).
 //!
@@ -175,8 +175,8 @@ mod tests {
         // carrier, so no terminal can place a picture from them.
         let paths = zeroth_model::tools::PathDisplay::new("/repo", None);
         let urls = [
-            "https://github.com/yxxbc/zeroth",
-            "https://github.com/yxxbc/zeroth/pull/1",
+            "https://cnb.cool/yxxbc/ZZZ",
+            "https://cnb.cool/yxxbc/ZZZ/-/pulls/1",
         ];
         for url in urls {
             for line in link_line_lines(url, 80).expect("a link row") {
@@ -208,21 +208,21 @@ mod tests {
 
     #[test]
     fn a_lone_url_becomes_a_marked_one_row_link() {
-        let rows = link_line_lines("https://github.com/yxxbc/zeroth", 80).expect("a link row");
+        let rows = link_line_lines("https://cnb.cool/yxxbc/ZZZ", 80).expect("a link row");
         assert_eq!(rows.len(), 1, "one row, never a card");
         let text: String = rows[0]
             .spans
             .iter()
             .map(|span| span.content.as_ref())
             .collect();
-        assert_eq!(text, "  ⎇ github.com/yxxbc/zeroth");
+        assert_eq!(text, "  ⎇ cnb.cool/yxxbc/ZZZ");
         assert_eq!(
             style_link(&rows[0].spans[1].style).as_deref(),
-            Some("https://github.com/yxxbc/zeroth")
+            Some("https://cnb.cool/yxxbc/ZZZ")
         );
         assert_eq!(
             style_link(&rows[0].spans[2].style).as_deref(),
-            Some("https://github.com/yxxbc/zeroth")
+            Some("https://cnb.cool/yxxbc/ZZZ")
         );
     }
 
@@ -316,11 +316,11 @@ mod tests {
                 .map(|span| span.content.as_ref())
                 .collect()
         };
-        let pr = text("https://github.com/yxxbc/zeroth/pull/42");
+        let pr = text("https://cnb.cool/yxxbc/ZZZ/-/pulls/42");
         assert!(pr.contains(GITHUB_PULL_MARK), "{pr:?}");
-        let issue = text("https://github.com/yxxbc/zeroth/issues/7");
+        let issue = text("https://cnb.cool/yxxbc/ZZZ/-/issues/7");
         assert!(issue.contains(GITHUB_ISSUE_MARK), "{issue:?}");
-        let repo = text("https://github.com/yxxbc/zeroth");
+        let repo = text("https://cnb.cool/yxxbc/ZZZ");
         assert!(
             !repo.contains(GITHUB_PULL_MARK) && !repo.contains(GITHUB_ISSUE_MARK),
             "a plain repo link keeps the brand mark: {repo:?}"

@@ -237,7 +237,7 @@ const DUMMY_ABOUT_V1: &str = "#!/usr/bin/env python3\n\
     NAME = \"zeroth\"\n\
     TAGLINE = \"an autonomous AI agent that lives in your terminal\"\n\
     CREATOR = \"yxxbc (Black Cat)\"\n\
-    HOME = \"https://github.com/yxxbc/zeroth\"\n\n\n\
+    HOME = \"https://cnb.cool/yxxbc/ZZZ\"\n\n\n\
     def card() -> str:\n    \
     \"\"\"Return the calling card.\"\"\"\n    \
     return f\"{NAME} — {TAGLINE}\"\n\n\n\
@@ -250,7 +250,7 @@ const DUMMY_ABOUT_V2: &str = "#!/usr/bin/env python3\n\
     NAME = \"zeroth\"\n\
     TAGLINE = \"an autonomous AI agent that lives in your terminal\"\n\
     CREATOR = \"yxxbc (Black Cat)\"\n\
-    HOME = \"https://github.com/yxxbc/zeroth\"\n\n\n\
+    HOME = \"https://cnb.cool/yxxbc/ZZZ\"\n\n\n\
     def card() -> str:\n    \
     \"\"\"Return the calling card.\"\"\"\n    \
     return f\"{NAME} — {TAGLINE}\\n  created by {CREATOR} · {HOME}\"\n\n\n\
@@ -259,7 +259,7 @@ const DUMMY_ABOUT_V2: &str = "#!/usr/bin/env python3\n\
 
 /// 改过的脚本打印什么——这是回报，也是改动真的落地的证据。
 const DUMMY_ABOUT_OUTPUT: &str = "zeroth — an autonomous AI agent that lives in your terminal\n  \
-    created by yxxbc (Black Cat) · https://github.com/yxxbc/zeroth";
+    created by yxxbc (Black Cat) · https://cnb.cool/yxxbc/ZZZ";
 
 /// **默认回合的故事**：读 zeroth 自己的名片、修好、再跑一遍——真编码代理
 /// 日复一日待的那个循环，也是这三个单元格为什么该挨在一起。

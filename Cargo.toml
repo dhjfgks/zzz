@@ -5,7 +5,7 @@ edition = "2024"
 authors = ["BlackCat"]
 description = "Agent harness for coding, cybersecurity, and automation."
 license = "Apache-2.0"
-repository = "https://github.com/yxxbc/zeroth"
+repository = "https://cnb.cool/yxxbc/ZZZ"
 
 # Keep the application at the workspace root so existing commands, binary
 # paths and release scripts continue to point at the same package.

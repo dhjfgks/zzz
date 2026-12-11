@@ -416,7 +416,7 @@ fn an_agent_talking_shows_its_newest_paragraph_on_the_activity_row() {
     run.apply(&StreamEvent::ToolBatch(vec![ToolCallSummary {
         call_id: None,
         name: "Bash".into(),
-        args: "curl -s https://api.github.com/users/devuser/repos".into(),
+        args: "curl -s https://api.cnb.cool/user/groups".into(),
     }]));
     assert_eq!(
         run.activity(),
@@ -425,7 +425,7 @@ fn an_agent_talking_shows_its_newest_paragraph_on_the_activity_row() {
     run.apply(&StreamEvent::ToolStart {
         call_id: None,
         name: "Bash".into(),
-        args: "curl -s https://api.github.com/users/devuser/repos".into(),
+        args: "curl -s https://api.cnb.cool/user/groups".into(),
         detail: Some("Fetch the repositories".into()),
         arguments: None,
     });
@@ -2254,14 +2254,14 @@ fn a_registered_agent_keeps_what_it_was_launched_as() {
 fn a_snapshot_lists_the_calls_made_and_how_the_agent_settled() {
     let registry = test_registry();
     let (id, _cancel) = registry.register_agent(GENERAL_PURPOSE, "d", "p");
-    registry.record_call(&id, "Bash(curl -s https://api.github.com/users/devuser)");
+    registry.record_call(&id, "Bash(curl -s https://api.cnb.cool/user/groups)");
     registry.record_call(&id, "Read(notes.md)");
     let running = registry.snapshot(&id).unwrap();
     assert_eq!(running.tool_uses, 2);
     assert_eq!(
         running.calls,
         [
-            "Bash(curl -s https://api.github.com/users/devuser)",
+            "Bash(curl -s https://api.cnb.cool/user/groups)",
             "Read(notes.md)"
         ]
     );
@@ -3762,15 +3762,15 @@ fn an_output_report_frames_the_state_over_the_calls() {
     let report = output_report(&snapshot(
         AgentState::Running,
         &[
-            "Bash(curl -s https://api.github.com/users/devuser)",
-            "Bash(curl -s https://api.github.com/users/devuser/events/public)",
+            "Bash(curl -s https://api.cnb.cool/user/groups)",
+            "Bash(curl -s https://api.cnb.cool/events/yxxbc/-/2026-01-01)",
         ],
     ));
     assert_eq!(
         report,
         "Running (agent a7k2m9x4q · Fetch GitHub profile · 42s · 2 tool uses)\n\
-             Bash(curl -s https://api.github.com/users/devuser)\n\
-             Bash(curl -s https://api.github.com/users/devuser/events/public)"
+             Bash(curl -s https://api.cnb.cool/user/groups)\n\
+             Bash(curl -s https://api.cnb.cool/events/yxxbc/-/2026-01-01)"
     );
     let quiet = output_report(&snapshot(AgentState::Running, &[]));
     assert_eq!(

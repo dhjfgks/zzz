@@ -30,7 +30,7 @@ in `rust-toolchain.toml`, and rustup installs it for you — don't override it, 
 floating `stable` is exactly what the pin exists to prevent.
 
 ```bash
-git clone https://github.com/yxxbc/zeroth.git
+git clone https://cnb.cool/yxxbc/ZZZ.git
 cd zeroth
 cargo run
 ```
@@ -359,10 +359,10 @@ than in a diff.
 
 Cutting a release is a maintainer task and is fully scripted: `scripts/release.sh
 prepare X.Y.Z`, a commit, an annotated `vX.Y.Z` tag, a push. The tag push runs
-`.github/workflows/release.yml` — the gate, one build per platform (in the
+`.cnb.yml` — the gate, one build per platform (in the
 `dist` profile, whole-program LTO: [`docs/ops/binary-size.md`](docs/ops/binary-size.md)),
-checksums, verification, and a GitHub release whose notes are the changelog's
-section for that version. `workflow_dispatch` rehearses the whole pipeline without publishing
+checksums, verification, and a CNB Release whose notes are the changelog's
+section for that version. The manual `web_trigger_release_rehearsal` pipeline rehearses the whole flow without publishing
 anything, and every step runs locally the same way
 ([`docs/ops/release.md`](docs/ops/release.md)).
 

@@ -1,0 +1,4 @@
+# 仓库页面定制：赞助入口与 Issue 按钮。
+issue:
+  button:
+    description: 遇到问题？先搜一下已有 Issue，再按模板提交。

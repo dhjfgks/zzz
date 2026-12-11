@@ -250,7 +250,7 @@ pub fn command_description(name: &str) -> Option<&'static str> {
         "copy" => "把最后一条回复复制到剪贴板",
         "export" => "把整段对话复制或保存为纯文本",
         "init" => "生成一份 AGENTS.md 贡献指南",
-        "bug" => "报告 bug —— 在 yxxbc/zeroth 开一个脱敏 issue",
+        "bug" => "报告 bug —— 在 yxxbc/ZZZ 开一个脱敏 issue",
         "compact" => "总结对话，释放上下文空间",
         "context" => "查看上下文窗口里有什么",
         "usage" => "查看本次会话的 token 与缓存用量",

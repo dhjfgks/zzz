@@ -7,7 +7,7 @@
 #   scripts/release.sh download 0.12.0 --from URL     # 换一个仓库根，或用替身代替 github.com
 #
 # 一个 release 由它的 SHA256SUMS 定义：先取这个文件，再逐项下载它列出的资产，
-# 地址是 {repository}/releases/download/vX.Y.Z/。repository 默认来自 Cargo.toml，
+# 地址是 {repository}/-/releases/download/vX.Y.Z/。repository 默认来自 Cargo.toml，
 # 除非 --from 指定了别的根。下载工具优先 curl，没有就用 wget：整个过程不需要
 # gh，也不需要 GitHub 账号。SHA256SUMS 里每个资产自己的那一行会写成旁边的
 # .sha256——这正是 `build` 产出、并由 `verify` 用来约束每个归档的文件——然后
@@ -54,7 +54,7 @@ is_semver "$rel" || die "download: '$rel' is not a semver version"
 [ -n "$root_url" ] || root_url="$(manifest_repository)"
 root_url="${root_url%/}"
 tag="$(tag_of "$rel")"
-download_base="$root_url/releases/download/$tag"
+download_base="$root_url/-/releases/download/$tag"
 
 # fetch URL FILE — 把 URL 的内容取到 FILE（`-` 表示 stdout）；HTTP 出错即失败。
 if command -v curl >/dev/null 2>&1; then

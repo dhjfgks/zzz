@@ -237,7 +237,7 @@ mod tests {
     fn a_confirmation_survives_a_round_trip() {
         let dir = TempDir::new("roundtrip");
         let mut store = Store::open(dir.file()).expect("empty");
-        let key = TaskKey::new("yxxbc/Zeroth", 4);
+        let key = TaskKey::new("yxxbc/ZZZ", 4);
         store.ingest(key.clone(), &issue(4, "Inbox", "@zeroth do it"), "t0");
         let task = store.get_mut(&key).expect("ingested");
         task.confirm().expect("received is confirmable");
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn a_body_change_rebuts_and_a_comment_does_not() {
         let mut store = Store::open(TempDir::new("rebut").file()).expect("empty");
-        let key = TaskKey::new("yxxbc/Zeroth", 4);
+        let key = TaskKey::new("yxxbc/ZZZ", 4);
         store.ingest(key.clone(), &issue(4, "Inbox", "old"), "t0");
         store.get_mut(&key).unwrap().confirm().expect("confirmed");
         // Same title/body at a later poll: nothing moves.

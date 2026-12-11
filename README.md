@@ -7,11 +7,11 @@
 **终端里的 AI 编程助手** —— 读代码、改文件、跑命令、验结果。
 
 <p>
-  <a href="https://github.com/yxxbc/Zeroth/actions/workflows/ci.yml"><img src="https://github.com/yxxbc/Zeroth/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://cnb.cool/yxxbc/ZZZ/-/build"><img src="https://cnb.cool/yxxbc/ZZZ/-/badge/git/latest/ci/status/push" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-A6E3A1?style=flat-square&labelColor=181825" alt="License: Apache 2.0"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-89B4FA?style=flat-square&labelColor=181825" alt="Platforms: Linux and macOS"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.100.1-F5A97F?style=flat-square&logo=rust&logoColor=white&labelColor=181825" alt="Rust"></a>
-  <a href="https://github.com/yxxbc/Zeroth/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev"></a>
+  <a href="https://cnb.cool/yxxbc/ZZZ/-/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev"></a>
 </p>
 
 <p>
@@ -134,7 +134,7 @@ zeroth update --channel rc # 显式切到预览版
 需要 [rustup](https://rustup.rs) 与 C 编译器：
 
 ```bash
-git clone https://github.com/yxxbc/Zeroth.git
+git clone https://cnb.cool/yxxbc/ZZZ.git
 cd Zeroth
 cargo install --path .
 ```

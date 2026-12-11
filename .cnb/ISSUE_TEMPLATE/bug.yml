@@ -8,8 +8,8 @@ body:
       value: |
         Before you file: a `zeroth` build that will not start, a provider that
         will not answer, or a question about how something works is usually a
-        [Discussion](https://github.com/yxxbc/Zeroth/discussions), not a bug.
-        A vulnerability goes to [SECURITY.md](https://github.com/yxxbc/Zeroth/blob/main/SECURITY.md),
+        [Discussion](https://cnb.cool/yxxbc/ZZZ/-/issues?label=question), not a bug.
+        A vulnerability goes to [SECURITY.md](https://cnb.cool/yxxbc/ZZZ/-/blob/main/SECURITY.md),
         never here.
   - type: input
     id: version

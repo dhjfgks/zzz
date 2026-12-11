@@ -7,6 +7,11 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- 项目工作流与仓库链接整体迁移到 CNB：`.github/workflows` 由 `.cnb.yml` 取代，Issue/PR 模板迁到 `.cnb/ISSUE_TEMPLATE`，发布、更新检测与安装脚本改用 CNB 的 Release 接口与 raw 地址。
+- Windows/macOS 平台 CI、Cloudflare 站点部署的凭证注入方式按 CNB 流水线语法重写；发布演练通过分支页的手动按钮触发。
+
 ### Fixed
 
 - A `web_fetch` cell's URL is now the link itself, with the target taken
@@ -157,5 +162,5 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://github.com/yxxbc/Zeroth/compare/v0.0.0-dev...HEAD
-[0.0.0-dev]: https://github.com/yxxbc/Zeroth/releases/tag/v0.0.0-dev
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/-/compare/v0.0.0-dev...HEAD
+[0.0.0-dev]: https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.0.0-dev

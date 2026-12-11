@@ -3,7 +3,7 @@
 # passed.
 #
 #   scripts/release.sh gate [REPO] [COMMIT]           # COMMIT defaults to HEAD
-#   scripts/release.sh gate --sha COMMIT --token-var GH_TOKEN_FILE
+#   scripts/release.sh gate --sha COMMIT --token-var CNB_TOKEN_FILE
 #   scripts/release.sh gate --inspect CHECKS.json [RUNS.json]
 #
 # A push to main already runs CI (gate, smoke, macOS, the release tooling).
@@ -24,14 +24,14 @@
 # be given beside it, so a job still queued is `pending`, not `missing`) and
 # prints one `<name><TAB><state>` line per job. The remote form fetches those
 # answers with curl; `--token-var NAME` reads the token from the file NAME
-# holds (a workflow passes `GH_TOKEN_FILE`, so the value never reaches a
+# holds (a workflow passes `CNB_TOKEN_FILE`, so the value never reaches a
 # command line). See docs/ops/release.md.
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-api="${GITHUB_API_URL:-https://api.github.com}"
+api="${CNB_API_ENDPOINT:-${CNB_API_URL:-https://api.cnb.cool}}"
 repo=""
 ref=""
 sha=""
@@ -153,20 +153,37 @@ for name in REPORTED:
 PY
 }
 
-sign_request() {
-	local token="$1"
-	printf 'header = "Authorization: Bearer %s"\n' "$token"
+# 把 CNB 的构建历史记录转成 inspect 能读的 <name><TAB><state> 行。
+# 状态映射在 python 里完成，和 inspect 一样：纯规则要能在没有 curl 的 fixture
+# 测试里单独验证。
+cnb_checks() {
+	python3 - "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as f:
+    data = json.load(f)
+if isinstance(data, dict):
+    data = data.get('builds') or data.get('list') or data.get('data') or []
+SUCCESS = {'success', 'successful', 'passed', 'skipped', 'neutral'}
+RUNNING = {'running', 'queued', 'in_progress', 'pending', 'waiting'}
+def state(run):
+    status = str(run.get('status') or '').lower()
+    outcome = str(run.get('conclusion') or run.get('result') or '').lower()
+    if status in RUNNING:
+        return 'pending'
+    if status == 'success' or outcome in SUCCESS:
+        return 'success'
+    return 'failure'
+for run in data:
+    name = run.get('name') or run.get('title') or ''
+    if name:
+        print(f'{name}\t{state(run)}')
+PY
 }
 
-if [ -n "$inspect" ]; then
-	[ -f "$inspect" ] || die "gate --inspect: no file at $inspect"
-	if [ -n "$runs" ] && [ ! -f "$runs" ]; then
-		die "gate --runs: no file at $runs"
-	fi
-	rows="$(inspect "$inspect" "$runs")"
+# 把 inspect 产生的行读成结论：required 必须 success，reported 只提示。
+decide() {
+	local rows="$1" tab failed=0 waiting=0 first second third
 	tab="$(printf '\t')"
-	failed=0
-	waiting=0
 	while IFS="$tab" read -r first second third; do
 		[ -n "$first" ] || continue
 		if [ "$first" = reported ]; then
@@ -177,87 +194,61 @@ if [ -n "$inspect" ]; then
 			continue
 		fi
 		[ -n "$second" ] || continue
-		state="$second"
-		case "$state" in
+		case "$second" in
 		success) ok "$first" ;;
 		pending) warn "$first: still running"; waiting=1 ;;
 		missing) fail "$first: no CI evidence"; failed=1 ;;
-		*) fail "$first: $(printf '%s' "$state" | tr '[:upper:]' '[:lower:]')"; failed=1 ;;
+		*) fail "$first: $(printf '%s' "$second" | tr '[:upper:]' '[:lower:]')"; failed=1 ;;
 		esac
 	done <<<"$rows"
 	if [ "$waiting" -eq 1 ]; then
 		fail "CI for this commit has not finished — wait for it rather than build on it"
 		failed=1
 	fi
-	# `finish` exits 1 when a check failed and prints the summary either way;
-# a clean pass is this call's own `ok` first, so both modes read alike.
-	finish "release gate passed"
-	[ "$failed" -eq 0 ]
+	[ "$failed" -eq 0 ] || die "release gate: required checks did not pass"
+}
+
+if [ -n "$inspect" ]; then
+	[ -f "$inspect" ] || die "gate --inspect: no file at $inspect"
+	if [ -n "$runs" ] && [ ! -f "$runs" ]; then
+		die "gate --runs: no file at $runs"
+	fi
+	rows="$(inspect "$inspect" "$runs")"
+	decide "$rows"
+	ok "release gate passed"
 	exit
 fi
 
 [ -n "$repo" ] || repo="$(repo_slug)"
-if [ -z "$ref" ]; then
-	ref="$sha"
+if [ -z "$sha" ]; then
+	sha="$ref"
 fi
-if [ -z "$ref" ]; then
-	ref="$(git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null)" ||
+if [ -z "$sha" ]; then
+	sha="$(git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null)" ||
 		die "gate: not in a git checkout — give a COMMIT"
 fi
-if [ -n "$sha" ] && [ "$sha" != "$ref" ]; then
-	die "gate: $sha is not $ref — the release is built from the tag's commit"
-fi
 
-token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 if [ -n "$token_var" ]; then
 	token_file="${!token_var:-}"
 	[ -n "$token_file" ] && [ -f "$token_file" ] ||
-		die "gate: \$$token_var does not name a readable token file"
+		die "gate: \$$token_var does not name a file holding the token"
 	token="$(cat "$token_file")"
 fi
-[ -n "$token" ] ||
-	die "gate: no GitHub token — set GITHUB_TOKEN, or --token-var NAME naming the file that holds it"
+[ -n "$token" ] || token="${CNB_TOKEN:-}"
+[ -n "$token" ] || die "gate: no CNB token — set CNB_TOKEN, or --token-var NAME naming the file that holds it"
 command -v curl >/dev/null 2>&1 || die "gate: curl is not installed"
-[ -n "$api" ] || die "gate: the API address is empty"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-sign_request "$token" >"$work/auth"
-chmod 600 "$work/auth"
-fetch() {
-	curl -fsSL --retry 2 --config "$work/auth" \
-		-H 'Accept: application/vnd.github+json' \
-		-H 'X-GitHub-Api-Version: 2022-11-28' \
-		-H 'User-Agent: zeroth-release' "$1"
-}
-fetch "$api/repos/$repo/commits/$ref/check-runs?per_page=100" >"$work/checks" ||
-	die "gate: could not read the check runs for $repo@$ref"
-fetch "$api/repos/$repo/actions/runs?head_sha=$ref&per_page=100" >"$work/runs" 2>/dev/null ||
-	: >"$work/runs"
-printf '{"workflow_runs":[]}\n' >"$work/no-runs"
-runs_file="$work/runs"
-[ -s "$runs_file" ] || runs_file="$work/no-runs"
+printf 'header = "Authorization: Bearer %s"\n' "$token" >"$work/curlrc"
+chmod 600 "$work/curlrc"
+curl -fsS --config "$work/curlrc" -H 'Accept: application/json' \
+	"$api/$repo/-/build/logs?sha=$sha&page=1&page_size=100" >"$work/builds" ||
+	die "gate: could not read CNB build history for $repo@$sha"
 
-rows="$(inspect "$work/checks" "$runs_file")" || die "gate: the API answer is not the shape this reads"
-tab="$(printf '\t')"
-failed=0
-while IFS="$tab" read -r first second third; do
-	[ -n "$first" ] || continue
-	if [ "$first" = reported ]; then
-		case "$third" in
-		success) ok "$repo@$ref · $second (reported)" ;;
-		*) warn "$repo@$ref · $second (reported): $(printf '%s' "$third" | tr '[:upper:]' '[:lower:]')" ;;
-		esac
-		continue
-	fi
-	[ -n "$second" ] || continue
-	label="$first"
-	state="$second"
-	case "$state" in
-	success) ok "$repo@$ref · $label" ;;
-	missing) fail "$repo@$ref · $label: no CI evidence — push it to main and let CI finish"; failed=1 ;;
-	*) fail "$repo@$ref · $label: $(printf '%s' "$state" | tr '[:upper:]' '[:lower:]')"; failed=1 ;;
-	esac
-done <<<"$rows"
-[ "$failed" -eq 0 ] || finish "release gate failed for $repo@$ref — publish an unproven commit"
-finish "release gate passed for $repo@$ref"
+cnb_checks "$work/builds" >"$work/checks" || die "gate: malformed build history"
+runs_file="$work/runs"
+printf '[]\n' >"$runs_file"
+rows="$(inspect "$work/checks" "$runs_file")"
+decide "$rows"
+ok "release gate passed"
