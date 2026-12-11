@@ -1,4 +1,4 @@
-//! Local release fixture for `zeroth update`; no real install is replaced.
+//! `zeroth update` 的本地发布 fixture，不会替换真实安装。
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -83,13 +83,13 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
                 }
             }
             let (status, headers, body) = match path.as_str() {
-                "/test/zeroth/releases/latest" => (
+                "/test/zeroth/-/releases/latest" => (
                     "302 Found",
-                    "Location: /test/zeroth/releases/tag/v77.0.0\r\n",
+                    "Location: /test/zeroth/-/releases/tag/v77.0.0\r\n",
                     "",
                 ),
-                "/test/zeroth/releases/tag/v77.0.0" => ("200 OK", "", ""),
-                "/api/repos/test/zeroth/releases?per_page=100" => (
+                "/test/zeroth/-/releases/tag/v77.0.0" => ("200 OK", "", ""),
+                "/api/test/zeroth/-/releases?page=1&page_size=100" => (
                     "200 OK",
                     "Content-Type: application/json\r\n",
                     releases.as_str(),
@@ -135,9 +135,8 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
     }
     stop_tx.send(()).unwrap();
     let paths = server.join().expect("fixture stopped");
-    // An unflagged run follows the channel the *installed* version names, so
-    // the expectation is derived rather than pinned to latest: this binary is
-    // an rc during a cycle and a dev build between them.
+    // 不带标志时按已安装版本所处的通道推进，因此期望值由构建版本推导，
+    // 而不是固定为 latest：发布周期中是 rc，周期之间则是 dev。
     let own_channel = zeroth_host::update::UpdateChannel::resolve(zeroth_model::APP_VERSION, None)
         .expect("the build's own version names a channel");
     let unflagged = match own_channel {
@@ -146,11 +145,11 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
         zeroth_host::update::UpdateChannel::Dev => "v79.0.0-dev.20261204.1",
     };
     for (out, expected) in outputs.iter().zip([
-        unflagged,                // no flag: the build's own channel
-        "v78.0.0-rc.20261203.10", // --channel rc beats the env
-        "v79.0.0-dev.20261204.1", // --channel=dev beats the env
+        unflagged,                // 不带标志：跟随构建自身通道
+        "v78.0.0-rc.20261203.10", // --channel rc 覆盖环境变量
+        "v79.0.0-dev.20261204.1", // --channel=dev 覆盖环境变量
         "v77.0.0",                // --channel latest
-        "v78.0.0-rc.20261203.10", // no flag: ZEROTH_UPDATE_CHANNEL=rc
+        "v78.0.0-rc.20261203.10", // 不带标志：ZEROTH_UPDATE_CHANNEL=rc
     ]) {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
@@ -161,9 +160,8 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
     }
     assert_eq!(outputs[5].status.code(), Some(1));
     assert_eq!(outputs[6].status.code(), Some(2));
-    // Latest rides the one HEAD to /releases/latest; rc and dev read the
-    // release list. Both unflagged runs follow the build, so the split moves
-    // with it: the checkout is an rc between cycles.
+    // latest 走一次 HEAD 请求 /releases/latest；rc 与 dev 读取发布列表。
+    // 两次不带标志的运行都跟随构建版本，因此分界随之移动：当前检出在周期之间是 rc。
     let stable_checks = [false, false, false, true, false]
         .iter()
         .filter(|explicit_latest| {
@@ -172,13 +170,13 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
         .count();
     assert_eq!(
         paths.iter().filter(|(method, _)| method == "HEAD").count(),
-        // One HEAD to /releases/latest, one to the tag page it redirects to.
+        // 一次 HEAD 到 /releases/latest，一次到它重定向到的标签页。
         2 * stable_checks
     );
     assert_eq!(
         paths
             .iter()
-            .filter(|(_, path)| path.contains("/api/repos/"))
+            .filter(|(_, path)| path.contains("/-/releases?page="))
             .count(),
         5 - stable_checks
     );

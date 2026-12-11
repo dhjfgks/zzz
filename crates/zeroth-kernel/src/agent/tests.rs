@@ -4,6 +4,10 @@ use std::cell::RefCell;
 use tokio::sync::mpsc::unbounded_channel;
 use zeroth_providers::ToolCallSpec;
 
+/// 注入到并行执行器里的工具回调，抽成别名以免签名被 Clippy 判为复杂类型。
+type ExecuteFn<'a> =
+    dyn Fn(&ToolCallRequest, &mut dyn FnMut(ToolProgress<'_>)) -> ToolOutcome + Sync + 'a;
+
 /// 一个不认识任何会话的循环所用的会话查找：每个
 /// `bash_session` 头部都保留自己的 id。
 fn no_sessions(_: &str) -> Option<String> {
@@ -4295,7 +4299,7 @@ fn run_guarded_with(
     prompt: &str,
     cancel: &CancelToken,
     mut round: impl FnMut(usize, &[ChatMessage]) -> RoundOutcome,
-    execute: &(dyn Fn(&ToolCallRequest, &mut dyn FnMut(ToolProgress<'_>)) -> ToolOutcome + Sync),
+    execute: &ExecuteFn<'_>,
     mut pending: impl FnMut() -> Vec<PendingInput>,
 ) -> (Vec<ChatMessage>, Vec<StreamEvent>, Vec<Vec<String>>) {
     use std::cell::RefCell;

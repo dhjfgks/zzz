@@ -459,7 +459,9 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
 #[must_use]
 pub fn version_from_release_url(url: &str) -> Option<String> {
     let clean = url.split(['?', '#']).next().unwrap_or_default();
-    let (_, raw_tag) = clean.rsplit_once("/-/releases/tag/").or_else(|| clean.rsplit_once("/releases/tag/"))?;
+    let (_, raw_tag) = clean
+        .rsplit_once("/-/releases/tag/")
+        .or_else(|| clean.rsplit_once("/releases/tag/"))?;
     let tag = raw_tag.trim_end_matches('/');
     parse_version(tag)?;
     Some(tag.strip_prefix('v').unwrap_or(tag).to_string())
@@ -596,9 +598,7 @@ pub fn installer_url(repo: &str) -> String {
         return format!("{INSTALLER_HOST}/{INSTALLER_FILE}");
     }
     if let Some(slug) = normalized.strip_prefix("https://cnb.cool/") {
-        return format!(
-            "https://cnb.cool/{slug}/-/git/raw/{INSTALLER_BRANCH}:{INSTALLER_FILE}"
-        );
+        return format!("https://cnb.cool/{slug}/-/git/raw/{INSTALLER_BRANCH}:{INSTALLER_FILE}");
     }
     if let Some(slug) = normalized.strip_prefix("https://github.com/") {
         return format!(
@@ -1094,7 +1094,8 @@ mod tests {
                 Some("http://127.0.0.1:4000/api")
             ),
             Ok(Some(
-                "http://127.0.0.1:4000/api/example/zeroth/-/releases?page=1&page_size=100".to_string()
+                "http://127.0.0.1:4000/api/example/zeroth/-/releases?page=1&page_size=100"
+                    .to_string()
             )),
         );
         assert!(
