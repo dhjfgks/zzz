@@ -90,21 +90,26 @@ fi
 # JSON 字符串转义：说明文字里可能有引号、反斜杠和换行。
 json_string() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
 
-if curl -fsS -H "Authorization: Bearer $token" \
+if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/json" \
 	"$api/$repo/-/releases/tags/$tag" >/dev/null 2>&1; then
 	die "publish: $repo already has a release $tag — releases are immutable; cut a new version instead"
 fi
 
+# CNB 要求 target_commitish：tag 指向的提交；tag 还没在本地时用 HEAD。
+target_commitish="$(git -C "$RELEASE_ROOT" rev-parse --verify "$tag^{commit}" 2>/dev/null || git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null || true)"
+[ -n "$target_commitish" ] || die "publish: could not resolve the commit for $tag"
+
 body_file="$(mktemp)"
-python3 - "$tag" "$tag" "$notes_file" "$rel" >"$body_file" <<'PY'
+python3 - "$tag" "$tag" "$notes_file" "$rel" "$target_commitish" >"$body_file" <<'PY'
 import json, sys
-tag, title, notes_file, version = sys.argv[1:5]
+tag, title, notes_file, version, target = sys.argv[1:6]
 with open(notes_file, encoding='utf-8') as f:
     body = f.read()
 print(json.dumps({
     "tag_name": tag,
     "name": title,
     "body": body,
+    "target_commitish": target,
     "prerelease": "-" in version.lstrip('v'),
     "draft": False,
     "make_latest": "false" if "-" in version.lstrip('v') else "true",
@@ -113,7 +118,8 @@ PY
 
 info "creating release $tag"
 release_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
-	-H 'Content-Type: application/json' --data-binary "@$body_file" \
+	-H 'Content-Type: application/json' -H 'Accept: application/json' \
+	--data-binary "@$body_file" \
 	"$api/$repo/-/releases")" || die "publish: could not create release $tag"
 release_id="$(printf '%s\n' "$release_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
 
@@ -122,7 +128,7 @@ for asset in "${uploads[@]}"; do
 	size="$(wc -c <"$asset" | tr -d ' ')"
 	info "uploading $name ($size bytes)"
 	url_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
-		-H 'Content-Type: application/json' \
+		-H 'Content-Type: application/json' -H 'Accept: application/json' \
 		--data "{\"asset_name\":\"$name\",\"overwrite\":false,\"size\":$size}" \
 		"$api/$repo/-/releases/$release_id/asset-upload-url")" ||
 		die "publish: could not get an upload URL for $name"
@@ -138,7 +144,7 @@ for asset in "${uploads[@]}"; do
 	*) die "publish: malformed verify_url for $name: $verify_url" ;;
 	esac
 	confirm_path="/${verify_url#*://*/}"
-	curl -fsS -X POST -H "Authorization: Bearer $token" "$api$confirm_path" >/dev/null ||
+	curl -fsS -X POST -H "Authorization: Bearer $token" -H "Accept: application/json" "$api$confirm_path" >/dev/null ||
 		die "publish: confirmation of $name failed"
 	ok "$name"
 done
