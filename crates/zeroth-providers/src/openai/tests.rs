@@ -1888,6 +1888,21 @@ fn drain_stream_reads_deepseek_and_kimi_cache_hit_spellings() {
 }
 
 #[test]
+fn a_zero_nested_cached_count_does_not_hide_deepseek_hits() {
+    // 有些 DeepSeek 兼容网关在 `prompt_tokens_details` 里附一个空的
+    // `cached_tokens: 0`，同时又在顶层正确报 `prompt_cache_hit_tokens`。
+    // 零是「这个字段没用」的意思，不是对顶层读数的否定；把它当命中数
+    // 会让一次缓存命中看成全新输入，正是这个 issue 抱怨的「缓存命中不好」。
+    let (out, _deltas) = drain_queued(vec![
+        Ok(br#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":900,"prompt_cache_miss_tokens":100}}
+"#
+        .to_vec()),
+        Ok(b"data: [DONE]\n".to_vec()),
+    ]);
+    assert_eq!(out.unwrap().usage.unwrap().cached, 900);
+}
+
+#[test]
 fn null_or_empty_usage_frames_are_not_a_report() {
     // OpenAI 风格的流在最终帧之前的每个 delta 帧上都带 `"usage": null`；
     // 全零的块同样没有意义。结果对这两种情况都不得报告 usage。

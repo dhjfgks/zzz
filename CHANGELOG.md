@@ -7,6 +7,20 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- DeepSeek 的缓存命中不再被空嵌套读数吞掉：一些兼容网关在
+  `prompt_tokens_details.cached_tokens` 里附一个 0，同时又正确上报顶层的
+  `prompt_cache_hit_tokens`；现在正的嵌套读数优先，为 0 时回退到顶层，命中缓存
+  的回合不再被误算成全新输入。
+- `write` 预览不再落后于快速模型：带流式工具参数的事件批次改走立即帧（120 fps
+  帧下限）而不是纯文本的 32 ms 合并节拍；每个参数片段的 token 估算不再为计数
+  临时拼一个字符串。端到端吞吐测试 `experiments/throughput/lab.py` 以最快速度流
+  5000 行写入，回合在约 0.04–0.13 s 完成且落盘文件逐字节一致。
+- 并行工具批次的 worker 上限不再固定在 8：现在按机器物理核数（上限 64）取，
+  16/32 核机器上独立的 `read`/`grep`/`glob`/不同文件的 `write` 能用满机器；批次
+  仍不会开启多于调用数的线程。
+
 ## [0.0.0-dev.20261211.1] - 2026-12-11
 
 ### Changed

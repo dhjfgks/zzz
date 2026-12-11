@@ -82,6 +82,13 @@
 ## 高吞吐：预览只按帧走
 
 `ToolCallDelta` 是 live-only 事件：事件循环按批折叠它们，一批只请求一帧
-（32 ms 节奏），不为每个参数片段跑一遍环底簿记。于是参数到得再快，`write`
-预览的更新频率仍由帧调度器决定，而不是由 token 数决定；完整内容仍在草稿里，
-只是不每片都重绘。见 `docs/architecture/input-latency.md`。
+（32 ms 节奏），不为每个参数片段跑一遍环底簿记。于是普通文本仍按约 30 fps 合并，但带工具参数增量（也就是 `write` 预览）的批次
+走**立即帧**：在 120 fps 的帧下限上尽快重绘，而不是让快速模型的正文晚至 32 ms
+才上屏。用户抱怨的“write 跟不上模型速度”来自这 32 ms 的宽松节拍——现在只有纯
+文本继续合并，`write` 边到边画。每个片段的 token 估算也从“拼一个临时字符串”
+改成对两段借用切片分别计数，快流下不再制造成千上万次分配。测试：
+`src/tui/stream.rs` 的 `write_preview_and_stream_end_draw_now_other_deltas_coalesce`、
+`crates/zeroth-model/src/events.rs` 的 `tally_tokens_matches…` 与
+`a_fast_write_fragment_storm_counts_in_bounded_time`，
+端到端实测见 `experiments/throughput/lab.py`。见
+`docs/architecture/input-latency.md`。

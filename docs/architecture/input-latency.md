@@ -42,11 +42,14 @@
   `ToolCallDelta`、`ToolOutput`、`ToolScreen`、`ToolTitle`、`ToolNote` 只延长
   实时缓冲，不写历史；下一件非 live 事件（`ToolEnd`、`StreamDone`、新轮次）
   再做环底的 recorder/gauge/transcript 同步。
-- **流式帧 32 ms**：状态行动画仍是 80 ms；正文与 `write` 预览按约 30 fps
-  请求帧，`MIN_FRAME_INTERVAL` 仍是 120 fps 下限。
+- **流式帧 32 ms（仅正文）**：状态行动画仍是 80 ms；纯文本按约 30 fps 请求帧，
+  `MIN_FRAME_INTERVAL` 仍是 120 fps 下限。带工具参数增量（`write` 预览）的批次
+  改走**立即帧**——在 120 fps 下限上尽快重绘，不再让文件正文落后模型一拍。
 - 一批 128 条/2 ms 的上限保证按键和绘制分支在两批之间有机会运行；紧急按键的
   2 ms 下限不会被一批拖过。
 
-`experiments/throughput/lab.py` 用本地 stub 以最快速度流一个 `write`，对照
-单事件循环与批量循环：5000 行写入时事件循环迭代约 33k → 5k，最终回答约
-0.33 s → 0.17 s（同一台机器、同一 stub）。数字会随机器变，方向和数量级稳定。
+`experiments/throughput/lab.py` 是可运行的端到端吞吐测试：本地 stub 以最快速度
+流一个 5000 行的 `write` 给真正的 headless 二进制，量测回合耗时并逐字节校验落盘
+文件。同一台机器上，512 字节切片约 0.04 s、64 字节约 0.07 s、16 字节（约 1.6 万
+片）约 0.13 s 完成整个回合，文件内容与流出的完全一致。数字随机器变，方向和数量级
+稳定。运行：`python3 experiments/throughput/lab.py --lines 5000 --slice 64`。

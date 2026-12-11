@@ -1329,12 +1329,13 @@ fn counts_in_frame(data: &str) -> Option<TokenUsage> {
         return None;
     }
     let details = counts.input_detail.as_ref();
-    let cached = details
-        .and_then(|details| details.read)
-        // DeepSeek and Kimi put the hit count at the top level rather than
-        // under `prompt_tokens_details` (`docs/providers/deepseek.md`);
-        // reading only the nested shape would count their cache reads as
-        // fresh input, making them look slower and dearer than they are.
+    // 零表示「这个字段没有数据」，不是对命中数的否定：几家 DeepSeek 兼容网关
+    // 会附上空的 `prompt_tokens_details.cached_tokens: 0`，同时把真实命中数报在
+    // 顶层的 `prompt_cache_hit_tokens`。若先取嵌套的 0，就会把一次缓存命中算成
+    // 全新输入——正是「缓存命中很差」的症状。优先取正的嵌套读数（OpenAI/
+    // OpenRouter），为 0 时再退到顶层的几种写法（DeepSeek、Kimi、Venice/Anthropic shim）。
+    let nested = details.and_then(|details| details.read).filter(|n| *n > 0);
+    let cached = nested
         .or(counts.hits)
         .or(counts.plain_cached)
         .or(counts.cache_read)

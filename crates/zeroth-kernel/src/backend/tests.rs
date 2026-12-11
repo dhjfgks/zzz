@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn tool_workers_scale_to_the_machine_instead_of_stopping_at_eight() {
+    // 过去固定的 `clamp(2, 8)` 在模型请求一批独立的读取/搜索时，会让 16 核机器
+    // 空转一半。线程池开的线程从不超过调用数，所以跟住物理核数是免费的。
+    assert_eq!(tool_workers(1), 2, "a two-call batch still overlaps");
+    assert_eq!(tool_workers(8), 8);
+    assert_eq!(tool_workers(16), 16);
+    assert_eq!(tool_workers(64), 64);
+    assert_eq!(tool_workers(256), 64, "a hard ceiling still bounds threads");
+}
+
 use crate::context::{ContextMessage, ContextRole, ContextToolCall};
 use zeroth_providers::MessageContent;
 
