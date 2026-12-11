@@ -7,6 +7,12 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261211.6] - 2026-12-11
+
+### Fixed
+
+- CNB 发布流水线只构建 Linux（amd64/arm64）产物：macOS 目标只能在 macOS 宿主机编译，放在只有 Linux 节点的 CNB SaaS 上会硬性失败；需要 macOS 产物时接入自托管 mac 节点。
+
 ## [0.0.0-dev.20261211.5] - 2026-12-11
 
 ### Fixed
@@ -232,7 +238,8 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.5...HEAD
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.6...HEAD
+[0.0.0-dev.20261211.6]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.5...v0.0.0-dev.20261211.6
 [0.0.0-dev.20261211.5]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.4...v0.0.0-dev.20261211.5
 [0.0.0-dev.20261211.4]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.3...v0.0.0-dev.20261211.4
 [0.0.0-dev.20261211.3]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.2...v0.0.0-dev.20261211.3
