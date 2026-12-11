@@ -41,6 +41,7 @@ sha=""
 inspect=""
 runs=""
 token_var=""
+token=""
 cnb=0
 inspect_cnb=""
 while [ $# -gt 0 ]; do
