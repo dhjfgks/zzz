@@ -7,6 +7,8 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261211.1] - 2026-12-11
+
 ### Changed
 
 - 项目工作流与仓库链接整体迁移到 CNB：`.github/workflows` 由 `.cnb.yml` 取代，Issue/PR 模板迁到 `.cnb/ISSUE_TEMPLATE`，发布、更新检测与安装脚本改用 CNB 的 Release 接口与 raw 地址。
@@ -14,6 +16,9 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Fixed
 
+- `show_image` 的图片画在这一轮对话的末尾——最终答复之后、回执之前——而不是挂在
+  可被 C11 折叠掉的工具单元格下面：折叠的回合不再让图片整张消失，图片也不会夹在
+  工具和答复之间。
 - CNB 链接现在和原 GitHub 链接一样可辨：`cnb.cool` 有独立品牌字形，CNB 的
   PR / issue 行显示分支与 issue 字形；受限容器缺少 `/proc` 探测能力时跳过依赖
   内核证据的终端测试；`cargo doc` 不再把公开类型链接到私有字段。
@@ -193,5 +198,6 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/-/compare/v0.0.0-dev...HEAD
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.1...HEAD
+[0.0.0-dev.20261211.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev...v0.0.0-dev.20261211.1
 [0.0.0-dev]: https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.0.0-dev
