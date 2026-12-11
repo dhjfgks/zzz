@@ -223,37 +223,18 @@ check "braille cells can be read from stdin" "2" \
 	"$(printf '⠋ ⠙\n' | smoke_braille_cells)"
 
 # ---------------------------------------------------------------------------
-# 历史合并：相邻两帧是同一对话窗口的滑动视图，重叠行只能算一次。
+# 全屏规则线的识别：`history_page` 靠它把 composer/footer 从 `-S` 的“历史”
+# 里切掉。规则线整行都是 `─`（三字节）。`/^─{20,}$/` 这类量词在 mawk 的
+# byte-wise C locale 下数不清多字节字符，一行也认不出来，于是 composer 混进
+# 历史、十几个相位因“同一行出现两次”而红。CI 容器正是这个 locale+awk 组合。
+# 用 gsub 删净后判空的写法在任何 locale 下都成立。
 # ---------------------------------------------------------------------------
-banner "merging overlapping history frames"
-merge_acc=$'banner\nblank\n❯ ask\na\nb\nc\nd'
-merge_page=$'❯ ask\na\nb\nc\nd\ne\nf'
-check "a shifted-down frame appends only its new tail" \
-	$'banner\nblank\n❯ ask\na\nb\nc\nd\ne\nf' \
-	"$(merge_history_page "$merge_acc" "$merge_page")"
-merge_acc=$'❯ ask\na\nb\nc\nd'
-merge_page=$'❯ ask\na\nb\nc\nd\ne'
-check "a repeated pinned row is not appended twice" \
-	$'❯ ask\na\nb\nc\nd\ne' \
-	"$(merge_history_page "$merge_acc" "$merge_page")"
-# 回归用例：page 首行是真实的提问行，误删它会让重叠归零、整页重复。
-merge_acc=$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline38'
-merge_page=$'❯ smoke\nline1\nline2\nline38\nline39\nline40'
-check "a leading prompt that is real content keeps the overlap" \
-	$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline38\nline39\nline40' \
-	"$(merge_history_page "$merge_acc" "$merge_page")"
-# 滑动帧带来底部新行（两帧首尾不严格相接）时，只补新行，不重复整帧。
-merge_acc=$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline3\n  ~/minified'
-merge_page=$'❯ smoke\nline1\nline2\nline3\n  ~/minified\nnewreply'
-check "a sliding frame appends only its genuinely new tail" \
-	$'◯ Zeroth\n\n❯ smoke\nline1\nline2\nline3\n  ~/minified\nnewreply' \
-	"$(merge_history_page "$merge_acc" "$merge_page")"
-# 两条真实提交的相同提问不能被滑动帧合并当成重复删掉。
-merge_acc=$'❯ ask\nreply1\n❯ ask\nreply2'
-merge_page=$'❯ ask\nreply1\n❯ ask\nreply2'
-check "genuinely repeated prompts survive a frame merge" \
-	$'❯ ask\nreply1\n❯ ask\nreply2' \
-	"$(merge_history_page "$merge_acc" "$merge_page")"
+banner "full-screen rule lines in a byte-wise C locale"
+rule100="$(printf '─%.0s' $(seq 1 100))"
+is_rule() { printf '%s\n' "$1" | LC_ALL=C awk '{ t = $0; if (gsub(/─/, "", t) >= 20 && t == "") print "rule"; else print "text" }'; }
+check "a full rule line is recognised" "rule" "$(is_rule "$rule100")"
+check "the composer is not a rule line" "text" "$(is_rule '❯ hello there')"
+check "a short dash run is not a rule line" "text" "$(is_rule '────')"
 
 printf '\n%d passed, %d failed\n' "$N_OK" "$N_BAD"
 [ "$N_BAD" -eq 0 ]

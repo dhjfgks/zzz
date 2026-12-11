@@ -655,6 +655,18 @@ full_history() {
 			acc="$page"
 			continue
 		fi
+		# 全屏滚动时窗口顶部钉着当前提问的摘要行：它每页都重复，且会让
+		# overlap_lines 以它为前缀而失配。它已经出现在 acc 里（最近一条
+		# `❯ ` 行），比对前去掉。
+		first_line="$(printf '%s\n' "$page" | head -1)"
+		case "$first_line" in
+		'❯ '*)
+			last_prompt="$(printf '%s\n' "$acc" | grep '^❯ ' | tail -1)"
+			if [ -n "$last_prompt" ] && [ "$first_line" = "$last_prompt" ]; then
+				page="$(printf '%s\n' "$page" | tail -n +2)"
+			fi
+			;;
+		esac
 		new="$(comm -13 <(sort -u <<<"$acc") <(sort -u <<<"$page"))"
 		if [ -z "$new" ]; then
 			stale=$((stale + 1))
@@ -662,7 +674,38 @@ full_history() {
 		else
 			stale=0
 		fi
-		acc="$(merge_history_page "$acc" "$page")"
+		cut="$(overlap_lines "$acc" "$page")"
+		precut=0
+		if [ "$cut" -eq 0 ]; then
+			# 上一页的末尾可能是被窗口底边裁出的半行（表格行只画到一半）：
+			# 它使后缀对不上，整页被当成新内容。去掉这行再试。
+			acc_trimmed="$(printf '%s\n' "$acc" | sed '$d')"
+			trim_cut="$(overlap_lines "$acc_trimmed" "$page")"
+			if [ "$trim_cut" -gt 0 ]; then
+				acc="$acc_trimmed"
+				cut="$trim_cut"
+			fi
+		fi
+		if [ "$cut" -eq 0 ] && [ "$(printf '%s\n' "$page" | wc -l)" -gt 1 ]; then
+			# 页首常是窗口钉住的摘要行（或一页被窗口顶部裁出的半行）：它
+			# 让整页前缀对不上 acc 的尾部，overlap 归零、整页重复。去掉页首
+			# 再试一次；页首若已出现在 acc 里就一起丢掉。
+			page_first="$(printf '%s\n' "$page" | head -1)"
+			page_rest="$(printf '%s\n' "$page" | tail -n +2)"
+			cut="$(overlap_lines "$acc" "$page_rest")"
+			if [ "$cut" -gt 0 ]; then
+				if printf '%s\n' "$acc" | grep -qxF -- "$page_first"; then
+					page="$(printf '%s\n' "$page_rest" | awk -v cut="$cut" 'NR > cut')"
+				else
+					page="$(printf '%s\n%s' "$page_first" "$(printf '%s\n' "$page_rest" | awk -v cut="$cut" 'NR > cut')")"
+				fi
+				precut=1
+			fi
+		fi
+		if [ "$precut" -eq 0 ]; then
+			page="$(printf '%s\n' "$page" | awk -v cut="$cut" 'NR > cut')"
+		fi
+		acc="$(printf '%s\n%s' "$acc" "$page")"
 	done
 	printf '%s\n' "$acc"
 }
@@ -691,7 +734,10 @@ history_page() {
 	printf '%s\n' "$second" |
 		sed 's/▐//g' |
 		awk '
-			/^─{20,}$/ { exit }
+			# 规则线整行都是 `─`。不能写 `/^─{20,}$/`：mawk 在 byte-wise
+			# C locale 下数不清多字节字符的量词（CI 容器正是这个环境），
+			# 规则线认不出来，composer 和 footer 就会混进 `-S` 的“历史”。
+			{ t = $0; if (gsub(/─/, "", t) >= 20 && t == "") exit }
 			{
 				if (sub(/[[:space:]]*(↓|↑) (Jump to latest message|[0-9]+ new) · Ctrl\+(End|Home)[[:space:]]*$/, "")) hinted = 1
 				sub(/[[:space:]]+$/, "")
@@ -724,33 +770,6 @@ overlap_lines() {
 	         }
 	         print k
 	     }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
-}
-
-# merge_history_page OLD NEW — 把较新的帧 NEW 合入累积文本 OLD，只补上 NEW
-# 里超出 OLD 的那部分行，且不重复已经出现过的对话。
-#
-# 相邻两帧是同一滚动窗口上下平移的结果。正常翻页时 NEW 比 OLD 靠下，NEW 的
-# 头部与 OLD 的尾部重叠，裁掉重叠后接上即可。当整段对话装得进窗口时，NEW
-# 几乎就是 OLD 减去顶部几行——尾部相同、头部落在 OLD 中间，头部重叠为 0；
-# 这时若照常接上，整段对话会在断言里出现两遍。用多重集计数判断哪些行是新
-# 的：NEW 里某行第 k 次出现，只有 k 超过它在 OLD 里的总数时才补上。这样既能
-# 认出“没有新历史”的滑动帧（全部行都在 OLD 里，不补），也不会像集合去重那
-# 样把两次真实提交产生的相同提问行误删。
-merge_history_page() {
-	local old="$1" new="$2" cut tail
-	cut="$(overlap_lines "$old" "$new")"
-	if [ "$cut" -gt 0 ]; then
-		printf '%s\n%s' "$old" "$(printf '%s\n' "$new" | awk -v cut="$cut" 'NR > cut')"
-		return
-	fi
-	tail="$(awk 'NR == FNR { old[$0]++; next }
-	             { seen[$0]++; if (seen[$0] > old[$0]) print }
-	            ' <(printf '%s\n' "$old") <(printf '%s\n' "$new"))"
-	if [ -n "$tail" ]; then
-		printf '%s\n%s' "$old" "$tail"
-	else
-		printf '%s\n' "$old"
-	fi
 }
 
 # ---------------------------------------------------------------------------
