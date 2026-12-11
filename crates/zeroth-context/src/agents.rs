@@ -563,7 +563,9 @@ impl AgentRun {
             // tally ticks while the agent generates it (the status-line
             // pattern).
             StreamEvent::ToolCallDelta(piece) => {
-                self.tokens += zeroth_model::types::count_tokens(&piece.tally_text()) as u64;
+                // 就地计数——流式 `write` 会产生成千上万片，为每片拼一个拥有
+                // 所有权的字符串是多余的分配（`docs/ui/write-streaming.md`）。
+                self.tokens += piece.tally_tokens() as u64;
                 self.recovered();
                 // A `write` whose cell goes up: the text before it is its own
                 // message first (invariant 4, `will_flush_segment`).

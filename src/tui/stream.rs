@@ -64,6 +64,12 @@ impl ToolSettlement<'_> {
     }
 }
 
+/// 折叠后的一批回复事件是立即绘制，还是等宽松的 32 ms 节拍。带工具参数增量
+/// （流式 `write` 预览）的批次与流结束走立即帧下限；普通文本继续合并。
+const fn reply_draws_immediately(ended: bool, write_preview: bool) -> bool {
+    ended || write_preview
+}
+
 impl Session<'_> {
     /// 折叠单个回复事件。`true` 表示流刚刚**结束**（`StreamDone`/`Error`），
     /// 调用方随后要执行回合结束的分发。
@@ -643,7 +649,7 @@ impl Session<'_> {
     /// (`docs/agents/agent-tool.md`).
     pub(crate) fn on_reply_event(&mut self, event: StreamEvent) {
         let ended = self.on_reply_event_inner(event);
-        self.schedule_after_reply(ended);
+        self.schedule_after_reply(ended, false);
     }
 
     /// Fold a **batch** of reply events drained from the channel, then ask for
@@ -653,19 +659,24 @@ impl Session<'_> {
     /// end-of-stream dispatch, and schedules a single frame at the end.
     pub(crate) fn on_reply_batch(&mut self, events: Vec<StreamEvent>) {
         let mut ended = false;
+        let mut write_preview = false;
         for event in events {
+            // 一片 `write` 参数增量会让预览单元格长大。纯文本批次晚 32 ms 看不出
+            // 问题，但快速模型的文件正文到了却晚一拍才上屏，正是「write 跟不上」
+            // 的卡顿：这类批次走立即帧下限（`docs/ui/write-streaming.md`）。
+            write_preview |= matches!(&event, StreamEvent::ToolCallDelta(_));
             ended |= self.on_reply_event_inner(event);
         }
-        self.schedule_after_reply(ended);
+        self.schedule_after_reply(ended, write_preview);
     }
 
-    /// The frame request after one event or a batch. Coalesce chunks onto the
-    /// status cadence (~30 fps) instead of drawing once per chunk: a model
-    /// streaming 50 chunks/s would otherwise render 50 frames/s of the same
-    /// text. A keystroke can still pull the pending frame forward via the
-    /// scheduler's urgent path, and the turn's last event draws immediately.
-    fn schedule_after_reply(&self, ended: bool) {
-        if ended {
+    /// 单个事件或一批事件之后的帧请求。普通文本合并到状态的约 30 fps 节拍，
+    /// 不为每片各画一帧：否则模型每秒流 50 片就会为同一段文本画 50 帧。带流式
+    /// 工具参数（即 `write` 预览）的批次按 120 fps 下限请求下一帧，让单元格跟住
+    /// 模型，而不是落后至多 32 ms。按键仍可经调度器的紧急路径把待绘制帧提前，
+    /// 回合的最后一个事件则总是立即绘制。
+    fn schedule_after_reply(&self, ended: bool, write_preview: bool) {
+        if reply_draws_immediately(ended, write_preview) {
             self.frame.schedule_frame();
         } else {
             self.frame.schedule_frame_in(STREAM_FRAME_INTERVAL);
@@ -750,6 +761,20 @@ impl super::conversation::Conversation {
 mod tests {
     use super::*;
     use zeroth::app::HistoryItem;
+
+    #[test]
+    fn write_preview_and_stream_end_draw_now_other_deltas_coalesce() {
+        // 「write 跟不上」那个回归：带流式工具参数的批次过去和纯文本一样等
+        // 32 ms，于是快速模型的文件正文总比单元格慢一拍。现在它走立即帧下限，
+        // 纯文本仍按约 30 fps 合并。
+        assert!(
+            reply_draws_immediately(false, true),
+            "write preview draws now"
+        );
+        assert!(reply_draws_immediately(true, false), "last event draws now");
+        assert!(reply_draws_immediately(true, true));
+        assert!(!reply_draws_immediately(false, false), "text coalesces");
+    }
 
     #[test]
     fn tool_results_record_without_a_terminal_and_keep_model_output() {

@@ -8,6 +8,7 @@
 
 use crate::ask::AskRequest;
 use crate::permission::PermissionRequest;
+use crate::types::count_tokens;
 use zeroth_state::tasks::TaskStore;
 
 /// A single tool invocation from one round, described exactly as the model
@@ -200,6 +201,16 @@ impl ToolCallFragment {
         text.push_str(&self.name);
         text.push_str(&self.arguments);
         text
+    }
+
+    /// 估算这片给实时计数增加多少 token：名字与参数文本各作一段借用切片分别
+    /// 计数。通用的 [`tally_text`](Self::tally_text) 每来一片就构造一个拥有
+    /// 所有权的 `String`——流式 `write` 整轮下来是成千上万次分配——只为把两段
+    /// 字符串交给估算器。快速模型能跑赢这种抖动；就地计数让热路径零分配
+    /// （`docs/ui/write-streaming.md`）。
+    #[must_use]
+    pub fn tally_tokens(&self) -> usize {
+        count_tokens(&self.name) + count_tokens(&self.arguments)
     }
 }
 
@@ -743,6 +754,63 @@ impl StreamEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tally_tokens_matches_the_concatenated_estimate_without_the_allocation() {
+        // 过去每片流式 `write` 都要分配一个 `String`，只为把两段借用切片交给
+        // 估算器。对模型会发出的每种形状——只有名字、只有参数、两者都有——
+        // 借用路径必须与拼接后的路径报出相同 token 数。
+        let cases: &[(&str, &str)] = &[
+            ("write", ""),
+            ("", "{\"path\":\"/tmp/a.py\",\"content\":\"# hello\\n"),
+            ("write", "{\"content\":\"line one\\nline two\\n"),
+            ("edit", "\"old_string\":\"a\",,"),
+        ];
+        for &(name, arguments) in cases {
+            let piece = ToolCallFragment {
+                index: 0,
+                name: name.to_string(),
+                arguments: arguments.to_string(),
+            };
+            assert_eq!(
+                piece.tally_tokens(),
+                count_tokens(&piece.tally_text()),
+                "name={name:?} args={arguments:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fast_write_fragment_storm_counts_in_bounded_time() {
+        // 按约 1 KB 一片流完 5000 行文件：即便每片都跑一遍估算，整个计数过程
+        // 也必须保持线性、远低于一帧。这是护栏，防止模型变快时又把逐片计数
+        // 退化成平方复杂度或分配密集的实现。
+        let line = "def compute_value(index): return index * 12345  # comment\n";
+        let body: String = line.repeat(5000);
+        let pieces: Vec<ToolCallFragment> = body
+            .as_bytes()
+            .chunks(1024)
+            .enumerate()
+            .map(|(index, chunk)| ToolCallFragment {
+                index,
+                name: if index == 0 {
+                    "write".to_string()
+                } else {
+                    String::new()
+                },
+                arguments: String::from_utf8_lossy(chunk).into_owned(),
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let total: usize = pieces.iter().map(ToolCallFragment::tally_tokens).sum();
+        let elapsed = start.elapsed();
+        assert!(total > 0);
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "counting {} write fragments took {elapsed:?} — the tally hot path went quadratic",
+            pieces.len()
+        );
+    }
 
     #[test]
     fn live_deltas_are_the_append_only_events() {

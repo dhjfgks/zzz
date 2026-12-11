@@ -35,6 +35,15 @@ mod agents;
 use agents::*;
 pub use agents::{agent_handoff_text, agent_launch_text, run_tool_search};
 
+/// 一台有 `cores` 个可用 CPU 的机器，并行工具批次该开多少 worker。下限保证
+/// 两调用的批次真正并行；上限是物理核数——独立的调用（`read`、`grep`、`glob`、
+/// 不同文件的 `write`）受 CPU/IO 限制，在 16/32 核机器上把它们卡在固定的 8
+/// 就是浪费掉一半机器。批次执行器开的 worker 从不超过调用数
+/// （`agent::run_parallel_batch`），所以给一个宽松的上限在小批次上不花任何代价。
+fn tool_workers(cores: usize) -> usize {
+    cores.clamp(2, 64)
+}
+
 /// 真实后端的默认系统提示词 —— "Zeroth" agent 身份，撰写于
 /// [`prompts/zeroth.md`](../../prompts/zeroth.md)，并通过 `include_str!`
 /// 编译进来，使措辞保存在可维护的 markdown 文件中（放入新的
@@ -997,9 +1006,7 @@ impl ReplySource for LlmBackend {
             let parallel_tools = agent::ParallelTools {
                 execute: &parallel_execute,
                 record: &parallel_record,
-                workers: std::thread::available_parallelism()
-                    .map_or(4, |cores| cores.get())
-                    .clamp(2, 8),
+                workers: tool_workers(std::thread::available_parallelism().map_or(4, |c| c.get())),
             };
             // 行为守卫只属于主对话：compact 的摘要回合与 subagent 不该被
             // 猜着去改文件（docs/architecture/unfinished-replies.md）。

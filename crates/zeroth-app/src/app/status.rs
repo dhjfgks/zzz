@@ -78,7 +78,13 @@ impl App {
         &mut self,
         fragment: &zeroth_kernel::stream::ToolCallFragment,
     ) -> bool {
-        self.push_tool_call_progress(&fragment.tally_text());
+        // 就地计数：快速 `write` 会流出成千上万片，为估算把每片拼成拥有所有权的
+        // 字符串只是纯粹的分配抖动（`docs/ui/write-streaming.md`）。
+        if let Some(status) = self.turn.status.as_mut() {
+            status.tokens += fragment.tally_tokens();
+            status.arrow = TokenArrow::Down;
+            status.recovered();
+        }
         if self.turn.streaming.is_none() || self.is_compacting() {
             return false;
         }
