@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-A6E3A1?style=flat-square&labelColor=181825" alt="License: Apache 2.0"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-89B4FA?style=flat-square&labelColor=181825" alt="Platforms: Linux and macOS"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.100.1-F5A97F?style=flat-square&logo=rust&logoColor=white&labelColor=181825" alt="Rust"></a>
-  <a href="https://cnb.cool/yxxbc/ZZZ/-/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev.20261211.1-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev.20261211.1"></a>
+  <a href="https://cnb.cool/yxxbc/ZZZ/-/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev.20261211.2-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev.20261211.2"></a>
 </p>
 
 <p>

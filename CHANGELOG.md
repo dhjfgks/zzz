@@ -7,6 +7,8 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261211.2] - 2026-12-11
+
 ### Fixed
 
 - DeepSeek 的缓存命中不再被空嵌套读数吞掉：一些兼容网关在
@@ -212,6 +214,7 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.1...HEAD
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.2...HEAD
+[0.0.0-dev.20261211.2]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.1...v0.0.0-dev.20261211.2
 [0.0.0-dev.20261211.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev...v0.0.0-dev.20261211.1
 [0.0.0-dev]: https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.0.0-dev
