@@ -1,4 +1,7 @@
-//! 管理跨会话的项目记忆与用户记忆。
+//! **Agent memory** — the project file and the user file that survive a
+//! session (`docs/state/agent-memory.md`). Two files, always loaded, never
+//! searched:
+//!
 //! - `{project root}/.zeroth/memory.md` — facts about *this* code: a build
 //!   quirk, a decision and its reason, a trap someone already hit;
 //! - `{config_home}/memory.md` — facts about the *person*: a preference, a
@@ -265,36 +268,8 @@ pub fn capped(text: &str, max_bytes: usize) -> String {
 pub const TRUNCATION_NOTE: &str =
     "\n\n… (memory truncated for context; read the file for the rest) …\n\n";
 
-/// 按来源优先级从后向前挑完整事实，再按文件顺序输出。只提取已有标记的列表，
-/// 不把标题、普通段落或被截断的半句话拼接成新的事实。
-#[must_use]
-pub fn fact_excerpt(text: &str, mut budget: usize, confirmed_only: bool) -> String {
-    let mut picked = Vec::new();
-    for user in [true, false] {
-        if !user && confirmed_only {
-            break;
-        }
-        for (offset, line) in text.lines().rev().enumerate() {
-            let line = line.trim();
-            if !line.starts_with("- ")
-                || line.starts_with("- [u] ") != user
-                || line.len() + 1 > budget
-            {
-                continue;
-            }
-            budget -= line.len() + 1;
-            picked.push((offset, line));
-        }
-    }
-    picked.sort_unstable_by_key(|(position, _)| std::cmp::Reverse(*position));
-    picked
-        .into_iter()
-        .map(|(_, fact)| fact)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// 结构化记忆优先保留完整用户事实；无可用条目时保留旧式自由文本的头尾。
+/// 按上下文预算截断记忆文件，但保留头尾两端：顶部是标题与偏好，底部是最新条目。
+/// 单用 [`capped`] 只留头部；条目是追加到文件末尾的，那等于最先丢掉最新的事实。
 #[must_use]
 pub fn capped_for_context(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
@@ -304,15 +279,8 @@ pub fn capped_for_context(text: &str, max_bytes: usize) -> String {
         return TRUNCATION_NOTE.trim_start_matches('\n').to_string();
     }
     let body_budget = max_bytes - TRUNCATION_NOTE.len();
-    let facts = fact_excerpt(text, body_budget, false);
-    if !facts.is_empty() {
-        let title = text
-            .lines()
-            .next()
-            .filter(|line| line.starts_with("# ") && line.len() <= body_budget - facts.len())
-            .unwrap_or_default();
-        return format!("{title}{TRUNCATION_NOTE}{facts}");
-    }
+    // Two thirds of the kept body goes to the tail: recent entries matter
+    // more than old ones, while the head keeps the file's shape.
     let tail_budget = body_budget * 2 / 3;
     let head_budget = body_budget - tail_budget;
     let mut head_end = head_budget;
@@ -330,58 +298,23 @@ pub fn capped_for_context(text: &str, max_bytes: usize) -> String {
     )
 }
 
-/// 整个读改写过程持有独立锁文件，避免原子替换正文后另一个写入者锁住不同文件。
-/// 调用方必须保留返回的文件句柄直到写入结束。只有文件不存在才视为新记忆。
-pub fn read_for_update(
-    path: &std::path::Path,
-    budget: usize,
-) -> std::io::Result<(std::fs::File, String)> {
-    use std::{
-        fs, io,
-        time::{Duration, Instant},
-    };
-    if budget == 0 {
-        return Err(io::Error::other(
-            "memory disabled by ZEROTH_MEMORY_MAX_BYTES=0",
-        ));
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path.with_file_name(".memory.md.lock"))?;
-    let until = Instant::now() + Duration::from_millis(500);
-    loop {
-        match lock.try_lock() {
-            Ok(()) => break,
-            Err(fs::TryLockError::Error(err)) => return Err(err),
-            Err(fs::TryLockError::WouldBlock) if Instant::now() >= until => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "memory is busy; retry later",
-                ));
-            }
-            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    let existing = match fs::read_to_string(path) {
-        Ok(body) => body,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(err),
-    };
-    Ok((lock, existing))
-}
-
-/// 复用同目录唯一临时文件，避免并发写入共用进程号时发生碰撞。
+/// 先写同目录临时文件再 `rename`，崩溃或磁盘写满时旧记忆保持完整，不会留下半个文件。
 pub fn write_atomic(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(parent) = parent {
         std::fs::create_dir_all(parent)?;
     }
-    zeroth_fs::fsutil::write_atomic(path, contents)
+    let file_name = path.file_name().map_or_else(
+        || "memory.md".into(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let tmp = path.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, contents)?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// 压缩替换前把旧文本复制为同目录的 `memory.md.bak`，返回备份路径。
@@ -413,7 +346,7 @@ pub fn skeleton(scope: Scope, subject: &str) -> String {
 pub struct AppendOutcome {
     /// Updated file contents.
     pub text: String,
-    /// 新增或用户确认了已有推断时为真，重复写入同一事实时为假。
+    /// `false` when an identical entry was already present (deduplicated).
     pub added: bool,
 }
 
@@ -424,6 +357,13 @@ fn normalize_entry_key(line: &str) -> Option<&str> {
         .or_else(|| body.strip_prefix(AGENT_STATED_PREFIX))
         .unwrap_or(body);
     Some(body.trim())
+}
+
+fn contains_entry(text: &str, entry: &str) -> bool {
+    let target = entry.trim();
+    text.lines()
+        .filter_map(normalize_entry_key)
+        .any(|existing| existing.eq_ignore_ascii_case(target))
 }
 
 /// 追加一条“用户说的”条目到 `section`，相同事实去重。
@@ -448,26 +388,11 @@ pub fn append_entry_checked_with(
     entry: &str,
     source: EntrySource,
 ) -> AppendOutcome {
-    let mut offset = 0;
-    for raw in text.split_inclusive('\n') {
-        let line = raw.trim();
-        if normalize_entry_key(line).is_some_and(|fact| fact.eq_ignore_ascii_case(entry.trim())) {
-            // 用户确认过的推断提升为用户事实，避免下一次压缩仍优先丢弃它。
-            let mut updated = text.to_string();
-            let promote = source == EntrySource::User && !line.starts_with("- [u] ");
-            if promote {
-                let start = offset + raw.len() - raw.trim_start().len();
-                updated.replace_range(
-                    start..start + line.len(),
-                    &format!("- {}{}", source.prefix(), entry.trim()),
-                );
-            }
-            return AppendOutcome {
-                text: updated,
-                added: promote,
-            };
-        }
-        offset += raw.len();
+    if contains_entry(text, entry) {
+        return AppendOutcome {
+            text: text.to_string(),
+            added: false,
+        };
     }
     let body = if text.trim().is_empty() {
         skeleton(scope, subject)
@@ -570,19 +495,6 @@ pub struct FitOutcome {
     pub text: String,
     /// 压缩丢掉的条目行数（未压缩时为 0）。
     pub dropped: usize,
-}
-
-impl FitOutcome {
-    /// 预算内还必须有完整的目标条目；标题和其他条目中的子串不能作为写入凭据。
-    #[must_use]
-    pub fn retains(&self, entry: &str, budget: usize) -> bool {
-        (budget == 0 || self.text.len() <= budget)
-            && self
-                .text
-                .lines()
-                .filter_map(normalize_entry_key)
-                .any(|fact| fact.eq_ignore_ascii_case(entry.trim()))
-    }
 }
 
 /// 两种写入方共用的“塞进预算”逻辑：越过触发线就按缩放后的目标压缩，
@@ -727,11 +639,7 @@ pub fn run_remember(arguments: &str, work_dir: Option<&std::path::Path>) -> Tool
         .as_deref()
         .filter(|section| scope.sections().contains(section))
         .unwrap_or(scope.free_form_section());
-    let budget = memory_budget(std::env::var("ZEROTH_MEMORY_MAX_BYTES").ok().as_deref());
-    let (_lock, existing) = match read_for_update(&path, budget) {
-        Ok(snapshot) => snapshot,
-        Err(err) => return ToolOutcome::error(format!("cannot update {}: {err}", path.display())),
-    };
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let outcome = append_entry_checked_with(
         &existing,
         scope,
@@ -743,8 +651,9 @@ pub fn run_remember(arguments: &str, work_dir: Option<&std::path::Path>) -> Tool
     if !outcome.added {
         return ToolOutcome::ok(format!("Already in {}: {}", path.display(), fact));
     }
+    let budget = memory_budget(std::env::var("ZEROTH_MEMORY_MAX_BYTES").ok().as_deref());
     let fitted = fit_budget(&outcome.text, scope, &subject, budget);
-    if !fitted.retains(fact, budget) {
+    if budget != 0 && fitted.text.len() > budget {
         return ToolOutcome::error(
             "the memory file is full even after compaction — tell the user to edit it.".to_string(),
         );
@@ -757,11 +666,10 @@ pub fn run_remember(arguments: &str, work_dir: Option<&std::path::Path>) -> Tool
                 fitted.dropped,
                 backup.display()
             ),
-            Err(err) => {
-                return ToolOutcome::error(format!(
-                    "cannot back up memory; nothing changed: {err}"
-                ));
-            }
+            Err(err) => format!(
+                "dropped {} oldest entries (could not save a backup: {err})",
+                fitted.dropped
+            ),
         });
     }
     if let Err(err) = write_atomic(&path, &fitted.text) {
@@ -984,36 +892,6 @@ mod tests {
     }
 
     #[test]
-    fn a_discarded_fact_cannot_match_a_substring_of_a_surviving_fact() {
-        let text = "- [u] prefer Chinese\n- [a] Chinese\n";
-        let fit = fit_budget(text, Scope::User, "", 32);
-        assert_eq!(fit.dropped, 1);
-        assert!(!fit.retains("Chinese", 32));
-        assert!(fit.retains("Prefer Chinese", 32));
-    }
-
-    #[test]
-    fn confirmed_facts_survive_deduplication_as_user_entries() {
-        for old in ["- [a] Chinese", "- Chinese"] {
-            let text = format!("## Notes\r\n{old}\r\n- [a] other\r\n");
-            let confirmed = append_entry_checked(&text, Scope::User, "", "Notes", "Chinese");
-            assert_eq!(
-                confirmed.text,
-                "## Notes\r\n- [u] Chinese\r\n- [a] other\r\n"
-            );
-            let again = append_entry_checked_with(
-                &confirmed.text,
-                Scope::User,
-                "",
-                "Notes",
-                "Chinese",
-                EntrySource::Agent,
-            );
-            assert_eq!(again.text, confirmed.text);
-        }
-    }
-
-    #[test]
     fn compact_memory_drops_agent_entries_before_user_entries() {
         let body = "# Project memory — /repo\n\n## Notes\n- inferred one that is long enough to count\n- [u] keep user rule\n- inferred two\n";
         let compacted = compact_memory(body, Scope::Project, "/repo", 85);
@@ -1066,20 +944,6 @@ mod tests {
     }
 
     #[test]
-    fn oversized_memory_keeps_whole_confirmed_facts_from_the_middle() {
-        let input = format!(
-            "# Notes\n- [a] {}\n- [u] 请用中文回复\n- [a] {}\n- [a] recent\n",
-            "old".repeat(100),
-            "junk".repeat(80)
-        );
-        let excerpt = capped_for_context(&input, 160);
-        assert!(excerpt.contains("- [u] 请用中文回复"), "{excerpt}");
-        assert!(excerpt.contains("- [a] recent"));
-        assert!(!excerpt.contains("junk"));
-        assert!(excerpt.len() <= 160);
-    }
-
-    #[test]
     fn capping_for_context_keeps_the_newest_entries_at_the_tail() {
         let text = format!(
             "# Project memory\n\n## Notes\n- [u] old\n{}\n- [a] newest\n",
@@ -1127,7 +991,7 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         let backup = backup_before_compaction(&path, "one\n").unwrap();

@@ -1,4 +1,5 @@
-//! 验证压缩、自动触发与上下文计量。
+//! `/compact`, auto-compaction, and the context gauge
+//! (`docs/architecture/compact.md`).
 
 use super::*;
 
@@ -143,22 +144,12 @@ fn finish_compact_appends_the_marker_and_ends_the_turn_without_a_summary() {
 }
 
 #[test]
-fn empty_summaries_preserve_history_and_block_immediate_retry() {
-    for (auto, text) in [(true, ""), (false, "  \n ")] {
-        let mut app = compacting("hello", auto);
-        let before = app.conversation.history.clone();
-        stream_summary(&mut app, text);
-        assert!(app.finish_compact(0).is_none());
-        assert!(app.conversation.history.starts_with(&before));
-        assert!(
-            !app.conversation
-                .history
-                .iter()
-                .any(|item| matches!(item, HistoryItem::Compaction(_)))
-        );
-        assert!(!app.is_compacting() && !app.is_streaming());
-        assert!(app.auto_compact_blocked);
-    }
+fn a_compact_turn_with_no_streamed_text_still_appends_an_empty_marker() {
+    // The derivation substitutes "(no summary available)" for the empty one;
+    // the marker still lands, so the state is visible.
+    let mut app = compacting("hello", false);
+    let marker = app.finish_compact(0).expect("a marker");
+    assert_eq!(marker.summary, "");
 }
 
 #[test]

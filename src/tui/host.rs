@@ -415,7 +415,6 @@ pub(crate) fn git_status(dir: &std::path::Path) -> (Option<String>, bool) {
         }
     }
     let dirty = std::process::Command::new("git")
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
         .arg(dir)
         .args(["status", "--porcelain", "--untracked-files=normal"])

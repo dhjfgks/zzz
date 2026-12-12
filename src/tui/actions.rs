@@ -717,8 +717,8 @@ impl Session<'_> {
         // 和侧边栏保留项目的路径（它们命名的是会话，而非
         // 其工具）；只有 footer 跟随移动。
         self.conversation.app.set_working_dir(display.clone());
-        self.conversation.app.set_git_status(None, false);
-        self.refresh_git_status();
+        let (git_branch, git_dirty) = super::host::git_status(&resolved);
+        self.conversation.app.set_git_status(git_branch, git_dirty);
         self.conversation
             .app
             .set_path_display(zeroth::app::PathDisplay::new(resolved.clone(), home));

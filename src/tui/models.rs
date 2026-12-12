@@ -183,7 +183,6 @@ pub(crate) struct ModelSession {
     /// headless 运行的回复预算（`--max-turns`，`docs/cli/headless.md`），
     /// 像 registry 一样在每次重建时重新附加；在 TUI 中为 `None`。
     round_budget: Option<zeroth::llm::agent::RoundBudget>,
-    sleep: bool,
     fallback: Option<llm::backend::FallbackRoute>,
     /// 共享任务列表（docs/tools/task-tools.md）——在每次重建时
     /// 启用四个 task 工具。
@@ -236,15 +235,6 @@ pub(crate) struct ModelSession {
     probe: Option<(String, Option<ModelConfig>)>,
 }
 
-fn unattended_prompt(prompt: &str, sleep: bool) -> String {
-    let mut prompt = llm::backend::augment_with_headless(prompt);
-    if sleep && !prompt.trim().is_empty() {
-        prompt.push_str("\n\n");
-        prompt.push_str(include_str!("../../prompts/sleep.md").trim());
-    }
-    prompt
-}
-
 impl ModelSession {
     /// 从环境变量、已保存的选择和 provider 表中解析整个 model
     /// 配置，并构建它命名的后端。优先级遵循 dotenv：
@@ -266,7 +256,6 @@ impl ModelSession {
         settings: &SessionSettings,
         hooks: Option<HookSetup>,
         round_budget: Option<&zeroth::llm::agent::RoundBudget>,
-        sleep: bool,
         host: Option<&super::host::Host>,
         work_dir: Option<&zeroth::workdir::WorkDir>,
     ) -> Self {
@@ -312,14 +301,14 @@ impl ModelSession {
         // empty registry attaches nothing either way, but keeping it across
         // an off period means flipping the switch back needs no rescan.
         let skills_enabled = settings.skills;
-        let memory_enabled = settings.project_memory && config::memory_budget() != 0;
+        let memory_enabled = settings.project_memory;
         let skills = skills.clone();
         let subagents = subagents.clone();
         let system_prompt = config::system_prompt(cwd).map(|prompt| {
             // Only a headless run (the one carrying a reply budget) needs the
             // prompt to say that nobody is watching (docs/cli/headless.md).
             if round_budget.is_some() {
-                unattended_prompt(&prompt, sleep)
+                llm::backend::augment_with_headless(&prompt)
             } else {
                 prompt
             }
@@ -576,7 +565,6 @@ impl ModelSession {
             wakeup: None,
             work_dir: work_dir.cloned(),
             round_budget: round_budget.cloned(),
-            sleep,
             fallback: None,
             tasks: tasks.clone(),
             subagents,
@@ -1069,7 +1057,7 @@ impl ModelSession {
     pub(crate) fn set_working_dir(&mut self, cwd: &Path) {
         self.system_prompt = config::system_prompt(cwd).map(|prompt| {
             if self.round_budget.is_some() {
-                unattended_prompt(&prompt, self.sleep)
+                llm::backend::augment_with_headless(&prompt)
             } else {
                 prompt
             }
@@ -1247,7 +1235,7 @@ impl ModelSession {
     /// （`docs/state/agent-memory.md`）。执行一次重建，使下一
     /// 回合的请求真正获得（或失去）该 spec。
     pub(crate) fn set_memory(&mut self, enabled: bool) {
-        self.memory_enabled = enabled && config::memory_budget() != 0;
+        self.memory_enabled = enabled;
         self.refresh_backend();
     }
 

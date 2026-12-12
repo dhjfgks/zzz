@@ -645,7 +645,7 @@ mod tests {
         // to the prompt's own voice, so it may occur only on a
         // "Generated with [Zeroth]" line.
         for line in main_prompt.lines() {
-            if line.contains("https://cnb.cool/yxxbc/ZZZ") {
+            if line.contains("https://zeroth.yxxbc.bid") {
                 assert!(
                     line.contains("Generated with [Zeroth]"),
                     "the site URL may only appear in an attribution template: {line}"

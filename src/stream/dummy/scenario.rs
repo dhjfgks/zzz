@@ -130,20 +130,14 @@ pub(in crate::stream) struct Scenario {
     pub(in crate::stream) play: Play,
 }
 
-/// 机器生成的压缩请求先按行首精确匹配，避免正文中的审批等词误触发演示。
-/// 然后匹配用户演示，最后才是兜底回合。
+/// 全部演示，按匹配顺序：先是 gated 的审批往返（它们的 cue 最窄），
+/// 然后是按脚本播放的回合，最后是兜底回合——它匹配一切，选择因此不会
+/// 掉出表尾。
 pub(in crate::stream) const SCENARIOS: &[Scenario] = &[
-    // `/compact` 的总结请求：一份纯文本的交接摘要。
-    Scenario {
-        play: Play::Script(turns::compact_turn),
-        #[cfg(test)]
-        name: "compact",
-        selects: |cue| cue.starts_with(turns::compact_marker()),
-    },
     // 一个会**提问**的子代理：它自己的并行 `bash` 批次从会话视图内部
     // 唤起共享权限提示，这是视图的上下文单元格唯一没有离线覆盖的地方，
     // 也是主代理的 `● Agent(…)` 单元格会漏到另一段对话屏幕上的地方。
-    // 放在用户演示之首：下面每一条 `permission` 记录都会遮住它，紧随其后的
+    // 放在表首：下面每一条 `permission` 记录都会遮住它，紧随其后的
     // `subagent` 演示也会。
     Scenario {
         play: Play::Agent(agent::agent_permission_turn),
@@ -185,6 +179,13 @@ pub(in crate::stream) const SCENARIOS: &[Scenario] = &[
         #[cfg(test)]
         name: "permission-write",
         selects: |cue| cue.mentions("permission"),
+    },
+    // `/compact` 的总结请求：一份纯文本的交接摘要。
+    Scenario {
+        play: Play::Script(turns::compact_turn),
+        #[cfg(test)]
+        name: "compact",
+        selects: |cue| cue.starts_with(turns::compact_marker()),
     },
     // UserPromptSubmit 钩子拒掉这次提交——cue 更具体，所以压过下面
     // 通用的钩子演示。

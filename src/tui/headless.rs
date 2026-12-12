@@ -271,8 +271,6 @@ async fn next_signal(signal: &mut Option<tokio::signal::unix::Signal>) -> Option
 /// (`docs/cli/batch.md`). `--print` ignores everything but `exit_code`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct JobOutcome {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sleep_report: Option<core::SleepReport>,
     pub exit_code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -287,7 +285,6 @@ impl JobOutcome {
     /// A run that never got as far as its prompt.
     pub(crate) fn failed(began: Instant) -> Self {
         Self {
-            sleep_report: None,
             exit_code: 1,
             session_id: None,
             result: None,
@@ -365,7 +362,7 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
     let mut interrupted = None;
     let run_start = session.conversation.app.conversation.history.len();
     let mut emitted = run_start;
-    let mut start = session.conversation.run_start_info(resumed, options.sleep);
+    let mut start = session.conversation.run_start_info(resumed);
     write(&reporter.start(&start.as_start()));
     // A conversation past its window compacts before the prompt goes out —
     // the TUI's idle-boundary rule, run once here (docs/architecture/compact.md).
@@ -498,7 +495,6 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
 
 /// What the run announced itself as, kept for its report.
 struct StartInfo {
-    sleep: bool,
     session_id: String,
     model: String,
     cwd: String,
@@ -720,15 +716,6 @@ impl Session<'_> {
             .get(run_start..)
             .unwrap_or_default();
         let outcome = interrupted.unwrap_or_else(|| RunOutcome::of(run, budget.spent()));
-        let sleep_report = start.sleep.then(|| {
-            core::SleepReport::collect(
-                run,
-                &outcome,
-                denials.len(),
-                stopped.len(),
-                stopped_agents.len(),
-            )
-        });
         let answer = core::final_answer(run);
         let usage = RunUsage::from(self.conversation.app.usage_since_launch());
         // A run that never got as far as its prompt has nothing recorded.
@@ -742,7 +729,6 @@ impl Session<'_> {
         let _ = self.shutdown();
         let duration = began.elapsed();
         write(&reporter.finish(&RunEnd {
-            sleep_report,
             outcome: &outcome,
             answer: answer.as_deref(),
             session_id: recorded.then_some(start.session_id.as_str()),
@@ -755,7 +741,6 @@ impl Session<'_> {
             stopped_agents,
         }));
         JobOutcome {
-            sleep_report,
             exit_code: outcome.exit_code(),
             session_id: recorded.then(|| start.session_id.clone()),
             result: answer,
@@ -819,9 +804,8 @@ impl super::conversation::Conversation {
     }
 
     /// What a headless run announces as it starts.
-    fn run_start_info(&self, resumed: bool, sleep: bool) -> StartInfo {
+    fn run_start_info(&self, resumed: bool) -> StartInfo {
         StartInfo {
-            sleep,
             session_id: self.recorder.conversation_id().to_string(),
             model: self.models.model_name(),
             cwd: self.cwd.display().to_string(),

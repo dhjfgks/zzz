@@ -165,16 +165,7 @@ fn remember_request(
         .as_deref()
         .filter(|section| scope.sections().contains(section))
         .unwrap_or(scope.free_form_section());
-    // 预览与工具执行使用同一来源；模型重复事实不代表用户确认。
-    let updated = crate::agent_memory::append_entry_checked_with(
-        &old,
-        scope,
-        &subject,
-        section,
-        fact,
-        crate::agent_memory::EntrySource::Agent,
-    )
-    .text;
+    let updated = crate::agent_memory::append_entry(&old, scope, &subject, section, fact);
     Some(PermissionRequest {
         id: String::new(),
         call_id: Some(call.id.clone()),

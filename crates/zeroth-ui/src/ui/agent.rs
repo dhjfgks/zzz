@@ -1,4 +1,6 @@
-//! 渲染多代理进度树、历史记录与单代理会话。
+//! How subagents are drawn: the live `● Running {n} agents…` tree, group cells
+//! once recorded, the footer roster, and the inline view of one agent session.
+//! See `docs/agents/agent-tool.md`.
 
 use super::theme::*;
 use super::tool::{bullet_span, result_row, shown_args};
@@ -291,7 +293,9 @@ pub fn agent_group_lines(
     rows
 }
 
-/// 多代理组按实际状态汇总，窄屏先保留异常计数，不改变树中代理顺序。
+/// The live group's strip cell: blinking-grey `● Running {n} agents…
+/// (ctrl+o to expand)` over live tree rows, or a lone agent's tool-cell look.
+/// Ids already swept from the roster simply render nothing.
 #[must_use]
 pub fn live_agent_group_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     let Some(live) = app.agent_group() else {
@@ -304,39 +308,11 @@ pub fn live_agent_group_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         [only] => return lone_live_cell(app, only, live.background, width),
         _ => {}
     }
-    use zeroth_model::types::AgentStatus;
-    let mut counts = [0; 5];
-    for run in &runs {
-        counts[match run.status {
-            AgentStatus::Failed => 0,
-            AgentStatus::Interrupted => 1,
-            AgentStatus::Running => 2,
-            AgentStatus::Pending => 3,
-            AgentStatus::Done => 4,
-        }] += 1;
-    }
-    let [failed, interrupted, running, pending, done] = counts;
-    let heading = if running == runs.len() {
-        agent_running(&plural_agent_count(runs.len()))
-    } else {
-        agent_progress(failed, interrupted, running, pending, done)
-    };
-    let room = usize::from(width).saturating_sub(cols(TOOL_BULLET));
-    let hint = if cols(&heading) + cols(expand_hint()) <= room {
-        expand_hint()
-    } else {
-        ""
-    };
-    let alert = failed + interrupted > 0;
     let mut rows = vec![group_heading(
-        if alert {
-            tool_fail_color()
-        } else {
-            tool_running_color()
-        },
-        (!alert && running + pending > 0).then(|| app.pulse()),
-        clip_activity(&heading, room),
-        hint,
+        tool_running_color(),
+        Some(app.pulse()),
+        agent_running(&plural_agent_count(runs.len())),
+        expand_hint(),
     )];
     let count = runs.len();
     for (offset, run) in runs.iter().enumerate() {
@@ -614,22 +590,16 @@ pub(super) fn agent_group_full_lines(
     rows
 }
 
-/// 平时只画一行标签，聚焦时最多展开五个代理，避免长名册挤走对话。
+/// 页脚名册的高度：没有 agent 时为 0，否则是间隔 + 主行 + 每个 agent 一行。
+/// 只要会话条有话要说——有 agent、正在查看 agent、shell 计数被聚焦或有活动
+/// shell——它就始终显示。
 #[must_use]
 pub fn agent_list_rows(app: &App) -> u16 {
     let agents = app.visible_agents().len();
     // 只有后台 shell 时绝不能打开这一行：计数住在页脚的上下文表旁边，
     // 所以 shell 启动不会把对话向上顶一行（上报过的跳动）。
     let busy = agents > 0 || app.viewed_agent().is_some() || app.session_bar_focused().is_some();
-    if !busy {
-        return 0;
-    }
-    SESSION_BAR_ROWS
-        + if app.session_bar_focused().is_some() {
-            agents.min(5) as u16
-        } else {
-            0
-        }
+    if busy { SESSION_BAR_ROWS } else { 0 }
 }
 
 /// The synthesized strip status for an agent session view: the viewed agent's

@@ -1,4 +1,5 @@
-//! 处理设置菜单及其变更在当前会话中的生效。
+//! The `/settings` menu at the boundary: opening it, and **applying** each
+//! knob the pure core moved (`docs/state/settings.md`).
 //!
 //! The pure side ([`zeroth::app::App::settings`]) only ever holds the
 //! value; everything that has to *happen* when one changes lives here — the
@@ -342,13 +343,16 @@ impl Session<'_> {
                     .flatten();
                 self.conversation.app.set_user_instructions(instructions);
             }
-            // 此开关只控制模型写入，不移除用户已保存的只读事实。
+            // The `remember` tool is registered per backend build, and the
+            // memory section is what the model reads — reload it either way so
+            // Ctrl+D and the next turn agree (docs/state/agent-memory.md).
             SettingKey::ProjectMemory => {
                 self.conversation.models.set_memory(settings.project_memory);
-                let cwd = self.conversation.work_dir.path();
-                self.conversation
-                    .app
-                    .set_memory(super::config::load_memory_on_demand(&cwd));
+                let memory = settings
+                    .project_memory
+                    .then(|| super::config::load_memory_on_demand(&self.conversation.cwd))
+                    .flatten();
+                self.conversation.app.set_memory(memory);
             }
             // The hook sink is attached per backend build, so flipping the
             // row rebuilds — the next turn genuinely stops (or starts)

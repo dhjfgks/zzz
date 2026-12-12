@@ -1,4 +1,4 @@
-//! 验证子代理状态与会话渲染。
+//! How subagents reach the screen (`docs/agents/agent-tool.md`).
 
 use super::*;
 use crate::ui::agent::{AgentCellView, agent_cell_lines, agent_group_full_lines};
@@ -578,25 +578,6 @@ fn a_multi_agent_tree_keeps_the_sticky_tool_activity() {
 }
 
 #[test]
-fn mixed_agent_progress_prioritizes_failures_on_narrow_screens() {
-    use zeroth_model::events::StreamEvent;
-    let mut app = live(&[
-        spec("a", "one", false),
-        spec("b", "two", false),
-        spec("c", "three", false),
-    ]);
-    app.apply_agent_event("a", &StreamEvent::Error("offline".into()));
-    app.apply_agent_event("b", &StreamEvent::StreamDone);
-    assert_eq!(
-        rows(&live_agent_group_lines(&app, 80))[0],
-        "● 1 failed · 1 pending · 1 done (ctrl+o to expand)"
-    );
-    let narrow = live_agent_group_lines(&app, 18);
-    assert!(plain(&narrow[0]).starts_with("● 1 failed"));
-    assert!(narrow[0].width() <= 18);
-}
-
-#[test]
 fn a_live_agent_groups_bullet_blinks_like_a_running_tool() {
     // The tree header is this turn's "something happening" dot, so it blinks
     // on the same clock as a running tool cell — mixed turns show both at
@@ -617,7 +598,7 @@ fn a_live_agent_groups_bullet_blinks_like_a_running_tool() {
     let (glyph, color, text) = bullet(&app);
     assert_eq!(glyph, TOOL_BULLET);
     assert_eq!(color, Some(tool_running_color()));
-    assert!(text.starts_with("● 2 pending"), "{text:?}");
+    assert!(text.starts_with("● Running 2 agents…"), "{text:?}");
     app.set_pulse(TOOL_PULSE_PERIOD / 2);
     let (glyph, color, text) = bullet(&app);
     assert_eq!(glyph, "  ", "the hidden half blanks the bullet");
@@ -626,7 +607,7 @@ fn a_live_agent_groups_bullet_blinks_like_a_running_tool() {
         Some(tool_running_color()),
         "the blank keeps the one grey"
     );
-    assert!(text.starts_with("  2 pending"), "{text:?}");
+    assert!(text.starts_with("  Running 2 agents…"), "{text:?}");
 }
 
 #[test]

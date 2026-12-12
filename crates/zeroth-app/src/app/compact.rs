@@ -1,4 +1,6 @@
-//! 管理摘要缓冲、压缩标记和自动压缩阈值。
+//! `/compact` and auto-compaction: the summarization turn's buffer, the
+//! [`Compaction`](super::Compaction) marker it appends, and the context gauge
+//! that decides when to run it. See `docs/architecture/compact.md`.
 
 use super::*;
 
@@ -75,15 +77,18 @@ impl App {
         self.turn.compact_buffer.is_some()
     }
 
-    /// 只追加有效摘要，保持记录水位和检查点不变。未在压缩或摘要为空时返回空值。
-    /// 标记携带本次耗时，供历史单元格显示。
+    /// End a `/compact` turn: take the streamed summary, append the
+    /// [`HistoryItem::Compaction`] marker (an *append* — the transcript, the
+    /// recorder watermark, and the checkpoint keys all stay valid), and clear
+    /// the turn state with **no** `Done for Ns` summary. Returns the appended
+    /// marker for the boundary to commit the `● Context compacted` cell, or
+    /// `None` when no compact turn was in flight. `elapsed_secs` is the
+    /// summarization turn's wall-clock from the boundary's clock (the
+    /// [`take_turn_summary`](App::take_turn_summary) shape) — recorded on the
+    /// marker so the cell shows how long the compaction worked. The context
+    /// derivation ([`zeroth_context::context_messages`]) applies the
+    /// compacted shape from the marker on. See `docs/architecture/compact.md`.
     pub fn finish_compact(&mut self, elapsed_secs: u64) -> Option<Compaction> {
-        // 空摘要不能替代历史。走失败路径同时阻止空闲时立刻重试。
-        if self.turn.compact_buffer.as_ref()?.trim().is_empty() {
-            let _ = self
-                .fail_stream("Compaction returned an empty summary; previous context retained.");
-            return None;
-        }
         let summary = self.turn.compact_buffer.take()?;
         self.turn.streaming = None;
         self.turn.tool_drafts.clear();

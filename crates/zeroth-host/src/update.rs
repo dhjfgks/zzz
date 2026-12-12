@@ -148,6 +148,11 @@ pub const DEFAULT_REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
 pub const INSTALLER_FILE: &str = "install.sh";
 pub const INSTALLER_BRANCH: &str = "main";
 
+/// Short public address for this project's installer. GitHub's raw host
+/// would make the command scroll off the line; the site's Worker serves the
+/// same file at `zeroth.yxxbc.bid/install.sh`.
+pub const INSTALLER_HOST: &str = "https://zeroth.yxxbc.bid";
+
 /// npm package earlier builds were published under. An npm-owned install
 /// still names it, as does every package manager's update command.
 pub const NPM_PACKAGE: &str = "@yxxbc/zeroth";
@@ -581,17 +586,19 @@ fn preview_candidates(tags: &[&str], current: &str, channel: UpdateChannel) -> V
     candidates.into_iter().map(|(_, bare)| bare).collect()
 }
 
-/// Where the one-line installer comes from: the repository itself, so the
-/// command keeps working without a site to host it. CNB serves the file at
-/// `/-/git/raw/main/` and GitHub at `raw.githubusercontent.com`; any other
-/// base — a stand-in server — serves it beside its releases at
-/// `{base}/install.sh`.
+/// Where the one-line installer comes from. This project's own repository
+/// uses its short public host ([`INSTALLER_HOST`]); a fork keeps GitHub's raw
+/// host because it has no Worker; any other base — a stand-in server — serves
+/// the file beside its releases at `{base}/install.sh`.
 #[must_use]
 pub fn installer_url(repo: &str) -> String {
     let base = trimmed(repo);
     let normalized = strip_git_suffix(base);
+    if normalized.eq_ignore_ascii_case(strip_git_suffix(DEFAULT_REPO_URL)) {
+        return format!("{INSTALLER_HOST}/{INSTALLER_FILE}");
+    }
     if let Some(slug) = normalized.strip_prefix("https://cnb.cool/") {
-        return format!("https://cnb.cool/{slug}/-/git/raw/{INSTALLER_BRANCH}/{INSTALLER_FILE}");
+        return format!("https://cnb.cool/{slug}/-/git/raw/{INSTALLER_BRANCH}:{INSTALLER_FILE}");
     }
     if let Some(slug) = normalized.strip_prefix("https://github.com/") {
         return format!(
@@ -1303,18 +1310,18 @@ mod tests {
         );
         assert_eq!(
             installer_url(repo),
-            "https://cnb.cool/yxxbc/ZZZ/-/git/raw/main/install.sh",
-            "the installer is served from the repository itself"
+            "https://zeroth.yxxbc.bid/install.sh",
+            "the project's own installer has a short public host"
         );
         assert_eq!(
             installer_url("https://cnb.cool/yxxbc/ZZZ/"),
-            "https://cnb.cool/yxxbc/ZZZ/-/git/raw/main/install.sh",
+            "https://zeroth.yxxbc.bid/install.sh",
             "a trailing slash is tolerated"
         );
         assert_eq!(
             installer_url("https://cnb.cool/someone/zeroth"),
-            "https://cnb.cool/someone/zeroth/-/git/raw/main/install.sh",
-            "a CNB fork keeps the raw path"
+            "https://cnb.cool/someone/zeroth/-/git/raw/main:install.sh",
+            "a CNB fork keeps the raw host"
         );
         assert_eq!(
             installer_url("http://127.0.0.1:8000"),
@@ -1609,11 +1616,11 @@ mod tests {
         );
         assert_eq!(
             installer_url("https://cnb.cool/yxxbc/ZZZ.git"),
-            "https://cnb.cool/yxxbc/ZZZ/-/git/raw/main/install.sh"
+            format!("{INSTALLER_HOST}/{INSTALLER_FILE}")
         );
         assert_eq!(
             installer_url("https://cnb.cool/someone/fork.git"),
-            "https://cnb.cool/someone/fork/-/git/raw/main/install.sh"
+            "https://cnb.cool/someone/fork/-/git/raw/main:install.sh"
         );
     }
 }

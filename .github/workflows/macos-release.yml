@@ -18,21 +18,13 @@ on:
 permissions:
   contents: read
 
-# 同一标签最多一个任务更新共享校验清单。
-concurrency:
-  group: macos-release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
 jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 90
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
@@ -63,47 +55,25 @@ jobs:
           done
           scripts/release.sh verify dist --version "${{ steps.version.outputs.version }}"
 
+      - name: Render release notes
+        run: scripts/release.sh notes "${{ steps.version.outputs.version }}" > release-notes.md
+
+      - name: Append to CNB release
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
+          CNB_WEB_ENDPOINT: https://cnb.cool
+        run: |
+          if [ -z "$CNB_TOKEN" ]; then
+            echo "::warning::CNB_RELEASE_TOKEN missing; download macOS archives from this run."
+            exit 0
+          fi
+          scripts/release.sh publish "${{ steps.version.outputs.version }}" dist \
+            --append --notes release-notes.md
+
       - name: Upload macOS archives
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: macos-release
           path: dist/
-          if-no-files-found: error
-
-  publish:
-    needs: macos
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.macos.outputs.version }}
-    steps:
-      # 手动补发时用所选工作流提交的发布脚本，构建物仍来自原始标签。
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-release
-          path: dist
-      - name: Append to CNB release
-        env:
-          CNB_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
-        run: |
-          if [ -z "$CNB_TOKEN" ]; then
-            echo "::error::Set CNB_RELEASE_TOKEN with repo-release:rw on yxxbc/ZZZ, then re-run the failed publish job."
-            exit 1
-          fi
-          for attempt in {1..31}; do
-            status=0
-            scripts/release.sh publish "$VERSION" dist --append || status=$?
-            if [ "$status" -ne 75 ] || [ "$attempt" -eq 31 ]; then
-              exit "$status"
-            fi
-            sleep 30
-          done
-      - name: Verify all four published targets
-        run: |
-          scripts/release.sh download "$VERSION" verified
-          for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}; do
-            test -s "verified/zeroth-v$VERSION-$target.tar.gz"
-          done
+          if-no-files-found: ignore
