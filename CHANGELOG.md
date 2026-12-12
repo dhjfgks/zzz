@@ -7,6 +7,12 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- 安装命令改由仓库自己提供（`cnb.cool/.../-/git/raw/main/install.sh`），不再依赖已停用的 `zeroth.yxxbc.bid`；`zeroth update` 打印的同一行也随之更正。
+- 安装脚本的默认仓库名从 `yxxbc/zeroth` 改为 `yxxbc/ZZZ`，`latest` 在 CNB 上改读发布徽章。
+- CNB Release 追加 macOS 产物时不再用只含本平台的 `SHA256SUMS` 覆盖共享索引。
+
 ## [0.0.0-dev.20261212.1] - 2026-12-12
 
 ### Fixed

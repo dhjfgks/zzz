@@ -1,4 +1,2 @@
 User-agent: *
 Allow: /
-
-Sitemap: https://zeroth.yxxbc.bid/sitemap.xml

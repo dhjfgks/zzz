@@ -15,7 +15,7 @@
 </p>
 
 <p>
-  <a href="https://zeroth.yxxbc.bid">官网</a> &nbsp;·&nbsp;
+  <a href="https://cnb.cool/yxxbc/ZZZ/-/releases">发布</a> &nbsp;·&nbsp;
   <a href="#安装">安装</a> &nbsp;·&nbsp;
   <a href="#快捷键">快捷键</a> &nbsp;·&nbsp;
   <a href="#赞助">赞助</a>
@@ -26,7 +26,7 @@
 ## 安装
 
 ```bash
-curl -fsSL https://zeroth.yxxbc.bid/install.sh | sh
+curl -fsSL https://cnb.cool/yxxbc/ZZZ/-/git/raw/main/install.sh | sh
 ```
 
 

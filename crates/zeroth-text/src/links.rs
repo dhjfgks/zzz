@@ -1013,12 +1013,12 @@ mod tests {
         // 报告：中文句子紧贴地址时（没有空格），整句被吞进链接目标，点开是
         // 一个没人写过的地址。
         assert_eq!(
-            url_slices("见 https://zeroth.yxxbc.bid。然后继续。"),
-            ["https://zeroth.yxxbc.bid"]
+            url_slices("见 https://cnb.cool/yxxbc/ZZZ。然后继续。"),
+            ["https://cnb.cool/yxxbc/ZZZ"]
         );
         assert_eq!(
-            url_slices("见 https://zeroth.yxxbc.bid，再往下"),
-            ["https://zeroth.yxxbc.bid"]
+            url_slices("见 https://cnb.cool/yxxbc/ZZZ，再往下"),
+            ["https://cnb.cool/yxxbc/ZZZ"]
         );
         assert_eq!(url_slices("（见 https://x.com/y）"), ["https://x.com/y"]);
         // IRI 路径里的字母仍是地址的一部分。

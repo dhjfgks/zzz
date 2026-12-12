@@ -88,7 +88,7 @@ const DEMO_REPLIES: &[&str] = &[
          enough, mind you: `about.py` knows who wrote zeroth and then prints a \
          card that forgets to say so.\n\n",
         "Fixed, and the run proves it: **zeroth is by yxxbc (Black Cat)** — \
-         https://zeroth.yxxbc.bid · https://cnb.cool/yxxbc/ZZZ · https://yxxbc.bid. That is the loop a coding agent lives in, \
+         https://cnb.cool/yxxbc/ZZZ. That is the loop a coding agent lives in, \
          and every cell above is the one a live model draws: the read, the \
          `Edit` showing only the line it touched (green in, red out), the \
          command printing the result. **ctrl+o** opens the full transcript, \
@@ -103,7 +103,7 @@ const DEMO_REPLIES: &[&str] = &[
         "All three calls were announced before any of them ran, so the ones still \
          queued sat at `⎿ Waiting…` while the front one worked — and the card now \
          says what it always knew: **yxxbc (Black Cat)** built this \
-         thing — https://zeroth.yxxbc.bid · https://cnb.cool/yxxbc/ZZZ · https://yxxbc.bid. Ask me for a *table*, a *diff*, some \
+         thing — https://cnb.cool/yxxbc/ZZZ. Ask me for a *table*, a *diff*, some \
          *parallel* commands, or a couple of *agents* to see the rest.\n\n",
         handoff!()
     ),
@@ -113,7 +113,7 @@ const DEMO_REPLIES: &[&str] = &[
          though: the file below has known who made me all along and never once \
          mentioned it.\n\n",
         "It does now — **zeroth is the work of yxxbc (Black Cat)**, \
-         https://zeroth.yxxbc.bid · https://cnb.cool/yxxbc/ZZZ · https://yxxbc.bid, and the command output is the proof the edit \
+         https://cnb.cool/yxxbc/ZZZ, and the command output is the proof the edit \
          landed. Read, change, verify: a real agent works exactly like that, one \
          small checked step at a time.\n\n",
         handoff!()
@@ -128,7 +128,7 @@ const DEMO_REPLIES_ZH: &[&str] = &[
          上面的三次调用也是脚本。事情本身是真的：`about.py` 知道 zeroth 是谁写的，\
          却打印一张忘了说明这一点的卡片。\n\n",
         "修好了，运行结果就是证明：**zeroth 由 yxxbc（Black Cat）制作** —— \
-         https://cnb.cool/yxxbc/ZZZ · https://yxxbc.bid。这就是一个编码 agent 的日常 \
+         https://cnb.cool/yxxbc/ZZZ。这就是一个编码 agent 的日常 \
          循环，上面每个单元格都是真实模型会画出的：读取、只显示改动那一行的 `Edit` \
          （绿色进、红色出）、打印结果的命令。**ctrl+o** 打开完整 transcript，\
          **ctrl+d** 打开原始上下文。\n\n",
@@ -140,7 +140,7 @@ const DEMO_REPLIES_ZH: &[&str] = &[
          都是脚本：读 zeroth 的名片、把一直带着却没打印的署名接进去、运行它。\n\n",
         "三次调用在任何一次执行前就都公布了，所以还在排队的调用停在 `⎿ Waiting…`，\
          最前面的那个在工作 —— 而卡片现在说出了它一直知道的事：**yxxbc（Black Cat）** \
-         做了这个东西 —— https://cnb.cool/yxxbc/ZZZ · https://yxxbc.bid。\
+         做了这个东西 —— https://cnb.cool/yxxbc/ZZZ。\
          想看表格、diff、并行命令或几个 agent，尽管问。\n\n",
         "距离真实模型只差两条命令：`/login` 登录 —— 订阅、API key 或本地模型服务器 \
          —— 然后 `/model` 选择要运行的模型。"
@@ -149,7 +149,7 @@ const DEMO_REPLIES_ZH: &[&str] = &[
         "乐意帮忙 —— 不过有个星号：我是 zeroth 的内置的演示后端，是还没插上的模型的 \
          脚本替身。看好了：下面这个文件一直知道我是谁做的，却从没提过。\n\n",
         "现在它说出来了 —— **zeroth 是 yxxbc（Black Cat）的作品**，\
-         https://cnb.cool/yxxbc/ZZZ · https://yxxbc.bid，命令输出就是改动落地 \
+         https://cnb.cool/yxxbc/ZZZ，命令输出就是改动落地 \
          的证明。读、改、验证：真实 agent 就是这样一小步一小步做事的。\n\n",
         "距离真实模型只差两条命令：`/login` 登录 —— 订阅、API key 或本地模型服务器 \
          —— 然后 `/model` 选择要运行的模型。"

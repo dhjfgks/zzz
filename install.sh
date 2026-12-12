@@ -1,7 +1,7 @@
 #!/bin/sh
 # install.sh — the one-line installer for Zeroth (docs/ops/release.md).
 #
-#   curl -fsSL https://zeroth.yxxbc.bid/install.sh | sh
+#   curl -fsSL https://cnb.cool/yxxbc/ZZZ/-/git/raw/main/install.sh | sh
 #
 # Picks the release archive built for this machine (Linux x86_64 or arm64,
 # macOS Intel or Apple silicon), verifies its SHA-256 against the checksum
@@ -10,6 +10,7 @@
 #
 #   ZEROTH_VERSION=v0.1.0 … | sh               # pin a release (default: the latest)
 #   ZEROTH_INSTALL_DIR=/usr/local/bin … | sh   # install somewhere else
+#   ZEROTH_BIN=myfork … | sh                   # a fork whose package isn't named zeroth
 #   … | sh -s -- --version v0.1.0 --dir ~/bin      # the same two, as flags
 #   … | sh -s -- --preview                         # the banner alone, 10 s, installing nothing
 #   … | sh -s -- --preview 20                      # the same, for 20 s (--preview=20 too)
@@ -18,16 +19,15 @@
 # POSIX sh only — no arrays, no `local`, no `[[` — so `sh` on macOS (bash 3.2
 # in POSIX mode), dash and busybox all run it. Everything is a function and
 # the last line calls `main`, so a download cut short executes nothing.
-# ZEROTH_INSTALL_BASE_URL 可把它指向一个本地替身服务器； the
-# release tooling's selftest uses that to install from a local server.
+# ZEROTH_INSTALL_BASE_URL 可把它指向一个本地替身服务器；the release
+# tooling's selftest uses that to install from a local server.
 set -eu
 
-REPO="${ZEROTH_REPO:-yxxbc/zeroth}"
-# The installed binary is named after the repository's slug — Cargo.toml's
-# `name`, which is what a release archive is named after too. One variable,
-# so this repository (`yxxbc/zeroth` → `zeroth`) and a stand-in (the release
-# tooling's fixture is a repository called `example/zeroth`) both resolve.
-BIN="${REPO##*/}"
+REPO="${ZEROTH_REPO:-yxxbc/ZZZ}"
+# The installed binary is named after Cargo.toml's `name`, which is what a
+# release archive is named after too — not after the repository slug (`ZZZ`
+# would be wrong). A fork with another package name sets ZEROTH_BIN.
+BIN="${ZEROTH_BIN:-zeroth}"
 BASE_URL="${ZEROTH_INSTALL_BASE_URL:-https://cnb.cool/$REPO}"
 GLIBC_FLOOR_MINOR=35
 
@@ -247,7 +247,7 @@ prepare_art() {
 		icon_image="$local_assets/logo.png"
 		return 0
 	fi
-	art_base=${ZEROTH_INSTALL_ART_BASE_URL:-https://cnb.cool/$REPO/-/git/raw/main:assets}
+	art_base=${ZEROTH_INSTALL_ART_BASE_URL:-https://cnb.cool/$REPO/-/git/raw/main/assets}
 	banner_image="$tmp/banner-v2.png"
 	icon_image="$tmp/logo.png"
 	# No fetcher, no download: the caller falls back to the text banner.
@@ -428,7 +428,7 @@ usage() {
 	if [ -f "$0" ]; then
 		sed -n '2,/^set -eu/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
 	else
-		printf 'usage: curl -fsSL https://cnb.cool/%s/-/git/raw/main:install.sh | sh -s -- [--version vX.Y.Z] [--dir DIR] [--preview [SECONDS]]\n' "$REPO"
+		printf 'usage: curl -fsSL https://cnb.cool/%s/-/git/raw/main/install.sh | sh -s -- [--version vX.Y.Z] [--dir DIR] [--preview [SECONDS]]\n' "$REPO"
 	fi
 }
 
@@ -625,20 +625,35 @@ fetch_live() {
 	return 1
 }
 
-# 从仓库「最新发布」的重定向里读出 tag——两种下载工具都只看重定向本身，
-# 不调用任何平台的 API：API 有按 IP 的限流，也不知道 ZEROTH_INSTALL_BASE_URL，
-# 分叉仓库去问 API 只会拿到源仓库的最新版本。
+# 从「最新发布」读出 tag。两种取值方式都只看网页，不调用任何平台的 API：
+# API 要登录，也不知道 ZEROTH_INSTALL_BASE_URL。
+#
+# 先是重定向（GitHub、以及自测里的替身服务器）：`/-/releases/latest` 一路
+# 302 到 tag 页。CNB 不这么做——它把 `latest` 也重定向到发布列表——所以重
+# 定向没给出一个像 tag 的结果时，改读 CNB 自己的「Latest Release」徽标。
 latest_tag() {
 	if [ "$fetcher" = curl ]; then
-		final=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE_URL/-/releases/latest") || return 1
+		final=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE_URL/-/releases/latest") || final=""
 	else
 		# -S prints each hop's headers on stderr; the last Location is where
 		# the chain ended. GitHub sends it absolute and a stand-in may send it
 		# relative, so only the last path component is read, as with curl.
 		final=$(wget -q -S --spider --max-redirect=10 "$BASE_URL/-/releases/latest" 2>&1 |
-			awk 'tolower($1) == "location:" { url = $2 } END { if (url == "") exit 1; print url }') || return 1
+			awk 'tolower($1) == "location:" { url = $2 } END { if (url != "") print url }') || final=""
 	fi
-	printf '%s\n' "${final##*/}"
+	tag=${final##*/}
+	case "$tag" in v[0-9]*) printf '%s\n' "$tag"; return 0 ;; esac
+
+	if [ "$fetcher" = curl ]; then
+		badge=$(curl -fsSL "$BASE_URL/-/badge/release") || return 1
+	else
+		badge=$(wget -q -O - "$BASE_URL/-/badge/release") || return 1
+	fi
+	# The badge is an SVG: the tag is the text node, once for the shadow and
+	# once for the label, so the last match wins.
+	tag=$(printf '%s\n' "$badge" | tr '>' '\n' | sed -n 's|^\(v[0-9][0-9A-Za-z.-]*\)<.*|\1|p' | tail -n 1)
+	[ -n "$tag" ] || return 1
+	printf '%s\n' "$tag"
 }
 
 sha256_of() {
@@ -731,8 +746,8 @@ main() {
 		case "$want" in v*) tag="$want" ;; *) tag="v$want" ;; esac
 		how="pinned"
 	else
-		tag=$(latest_tag) || fail "could not reach $BASE_URL/-/releases/latest" "Check your connection, or pin a release with ZEROTH_VERSION=vX.Y.Z."
-		case "$tag" in v[0-9]*) ;; *) fail "could not work out the latest release" "The redirect ended at '$tag'. Pin one with ZEROTH_VERSION=vX.Y.Z." ;; esac
+		tag=$(latest_tag) || fail "could not work out the latest release" "Looked at $BASE_URL/-/releases/latest and $BASE_URL/-/badge/release. Check your connection, or pin a release with ZEROTH_VERSION=vX.Y.Z."
+		case "$tag" in v[0-9]*) ;; *) fail "could not work out the latest release" "Read '$tag'. Pin one with ZEROTH_VERSION=vX.Y.Z." ;; esac
 		how="latest"
 	fi
 	version="${tag#v}"

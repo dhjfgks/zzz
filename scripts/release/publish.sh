@@ -135,14 +135,17 @@ for a in json.load(sys.stdin).get("assets") or []:
 ')"
 	for asset in "${uploads[@]}"; do
 		name="$(basename "$asset")"
-		if printf '%s\n' "$asset_names" | grep -Fxq "$name"; then
+		if grep -Fxq "$name" <<<"$asset_names"; then
 			die "publish: $name is already on release $tag — refusing to overwrite"
 		fi
 	done
 
+	# 不要给 CNB 的下载路径发 Accept: application/octet-stream——它只认
+	# JSON，会回 406，这里就会静默退回“本地索引”把别的平台的条目抹掉。
+	# 2026-12-12 的 macOS 追加就这样只剩了两条 darwin 记录。
 	sums_file="$out_dir/SHA256SUMS"
 	remote_sums="$(mktemp)"
-	if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/octet-stream" \
+	if curl -fsS -H "Authorization: Bearer $token" \
 		-o "$remote_sums" "$web/$repo/-/releases/download/$tag/SHA256SUMS" 2>/dev/null; then
 		python3 - "$remote_sums" "$sums_file" >"$sums_file.new" <<'PY'
 import sys
@@ -161,6 +164,9 @@ for name in sorted(rows):
 PY
 		mv "$sums_file.new" "$sums_file"
 		info "merged SHA256SUMS from $tag and the local build"
+	elif grep -Fxq SHA256SUMS <<<"$asset_names"; then
+		# 线上已有索引却读不回来：宁可失败，也不能用只含本平台的索引覆盖它。
+		die "publish: could not read SHA256SUMS from $tag — refusing to overwrite the shared index"
 	else
 		warn "no SHA256SUMS on release $tag — uploading the local copy"
 	fi

@@ -1,14 +1,11 @@
-# The public site — zeroth.yxxbc.bid — as a Workers static-assets project.
-# `scripts/site/stage.sh` builds ./dist/site; `.cnb.yml`
-# deploys it. See docs/ops/site.md.
+# The public site, as a Workers static-assets project. The old custom domain
+# (zeroth.yxxbc.bid) is gone — install.sh lives in the repository now — so this
+# deploys to workers.dev only until a domain is picked again.
+# `scripts/site/stage.sh` builds ./dist/site; `.cnb.yml` deploys it. See
+# docs/ops/site.md.
 name = "zeroth-site"
 compatibility_date = "2026-11-01"
 workers_dev = true
-
-# A custom domain also creates its DNS record when the zone is in this account.
-routes = [
-  { pattern = "zeroth.yxxbc.bid", custom_domain = true }
-]
 
 [assets]
 directory = "./dist/site"
