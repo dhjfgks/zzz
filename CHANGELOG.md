@@ -9,6 +9,9 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Added
 
+- 新增仓库专属 NPC 角色 CodeBuddy：在 Issue / PR 评论里用
+  `@yxxbc/ZZZ(CodeBuddy)` 呼唤，自带本项目人设与规矩；`.cnb.yml` 配好评论事件，
+  Issue 按钮与 `docs/integrations/repo-npc.md` 写明呼唤格式与用法。
 - macOS 发布产物改由 GitHub Actions 的 macOS runner 构建并追加到 CNB Release：
   `publish --append` 复用已有 Release、拒绝同名资产覆盖、合并各平台的
   `SHA256SUMS`；`.github/workflows/macos-release.yml` 在推 tag 时构建
