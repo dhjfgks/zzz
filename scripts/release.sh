@@ -12,7 +12,7 @@
 #   scripts/release.sh build [TARGET]            # a packaged binary + checksum into dist/ (default: the host target)
 #   scripts/release.sh verify [DIST]             # every asset in dist/: checksums, layout, CPU, `--version`
 #   scripts/release.sh notes VERSION             # the release notes: CHANGELOG.md's section + the compare link
-#   scripts/release.sh publish VERSION [DIST]    # the GitHub release (gh), or --dry-run to see the commands
+#   scripts/release.sh publish VERSION [DIST]    # create a CNB release, --append to an existing one, or --dry-run
 #   scripts/release.sh download VERSION [DIST]   # a published release's assets back into dist/, verified (no gh)
 #   scripts/release.sh prepare VERSION           # bump the version everywhere, roll the changelog, ready to tag
 #   scripts/release.sh selftest                  # the tooling's own fixture-driven tests

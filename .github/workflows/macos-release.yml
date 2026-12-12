@@ -67,8 +67,15 @@ jobs:
             echo "::warning::CNB_RELEASE_TOKEN missing; download macOS archives from this run."
             exit 0
           fi
-          scripts/release.sh publish "${{ steps.version.outputs.version }}" dist \
-            --append --notes release-notes.md
+          for attempt in {1..31}; do
+            status=0
+            scripts/release.sh publish "${{ steps.version.outputs.version }}" dist \
+              --append --notes release-notes.md || status=$?
+            if [ "$status" -ne 75 ] || [ "$attempt" -eq 31 ]; then
+              exit "$status"
+            fi
+            sleep 30
+          done
 
       - name: Upload macOS archives
         if: always()

@@ -1,12 +1,12 @@
 # macOS 发布产物：GitHub runner → CNB Release
 
-CNB 的 SaaS 构建节点只有 Linux（amd64/arm64），macOS 产物必须在 macOS 机器上编译。本项目的处理方式是：CNB 照常创建 Release 并上传两个 Linux 产物，GitHub Actions 借免费 macOS runner 编译两个 macOS 目标，再把它们**追加**到同一个 Release。
+CNB 的 SaaS 构建节点只有 Linux（amd64/arm64），macOS 产物必须在 macOS 机器上编译。本项目的处理方式是：CNB 照常创建 Release 并上传两个 Linux 产物，GitHub Actions 使用 macOS runner 编译两个 macOS 目标，再把它们**追加**到同一个 Release。
 
 ## 前提
 
-1. GitHub 上有一个与 CNB `yxxbc/ZZZ` 同步的镜像仓库（Git Sync 插件或 `git push --mirror`）。这个仓库只用于借 macOS runner，代码和 tag 必须与 CNB 一致。
+1. GitHub 上有一个与 CNB `yxxbc/ZZZ` 同步的镜像仓库（同步指定的分支和标签即可）。这个仓库只用于借 macOS runner，代码和 tag 必须与 CNB 一致。
 2. 在 CNB 创建一个访问令牌，授权范围只给目标仓库的 `repo-release:rw`，到期时间按需设置。见 [CNB 访问令牌](https://docs.cnb.cool/zh/guide/access-token.html)。
-3. 把令牌存为 GitHub 仓库的 Actions secret，名字 `CNB_RELEASE_TOKEN`（Settings → Secrets and variables → Actions）。GitHub 仓库建议设为私有：secret 不会泄露，但私有仓能进一步减少暴露面。
+3. 把令牌存为 GitHub 仓库的 Actions secret，名字 `CNB_RELEASE_TOKEN`（Settings → Secrets and variables → Actions）。建议使用私有仓库，只允许可信维护者推送发布标签。
 4. 两个流水线用同一个 tag 触发：CNB 的 `tag_push` 发布流水线与 GitHub 镜像仓的 tag push。
 
 ## 流程
@@ -28,4 +28,5 @@ CNB 的 SaaS 构建节点只有 Linux（amd64/arm64），macOS 产物必须在 m
 ## 未做/注意
 
 - CNB 侧流水线不变，仍是发布权威；GitHub 只补两个 macOS 归档。
-- 若 CNB Release 创建失败，GitHub 的 `--append` 会新建一个仅含 macOS 产物的 Release——这是退化路径，正常情况下 CNB 先跑完。手动补传前请确认 Release 已存在。
+- `--append` 不会创建 Release。CNB 尚未创建 Release 或尚未上传索引时，脚本退出码为 75，工作流每 30 秒重试一次，最多等待 15 分钟。超时后先检查 CNB 发布进度，再手动补传。
+- 鉴权失败、索引损坏、归档冲突或上传失败不会自动重试。重跑前检查现有附件；脚本只允许替换共享索引，不覆盖已有归档。

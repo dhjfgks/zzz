@@ -463,12 +463,21 @@ EOF
 		esac
 		cp -R "$T/dist" "$T/dist-initial"
 		base="http://127.0.0.1:$(serve_release "$T/dist-initial" v0.4.2)"
+		expect_fail "append cannot create a missing release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-initial" --append --notes "$T/fx/CHANGELOG.md"
+		expect_contains "…reports the initial release is pending" "$OUT" "not ready on CNB"
 		expect_ok "first publish creates the release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-initial" --notes "$T/fx/CHANGELOG.md"
 		expect_ok "…and the release is visible" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
 		expect_contains "…with one asset" "$OUT" "zeroth-v0.4.2-$host.tar.gz"
 		package_dist "$second_bin" 0.4.2 "$other" "$T/dist-more" >/dev/null
 		mkdir -p "$T/dist-conflict"
 		cp "$T/dist-initial"/*.tar.gz "$T/dist-initial"/*.tar.gz.sha256 "$T/dist-conflict/"
+		cp "$T/dist-initial/SHA256SUMS" "$T/original-sums"
+		for invalid in "" "<html>redirect</html>" "$(printf '%064d  wrong.tar.gz' 0)"; do
+			printf '%s\n' "$invalid" >"$T/dist-initial/SHA256SUMS"
+			expect_fail "append refuses invalid remote index: $invalid" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --append --notes "$T/fx/CHANGELOG.md"
+			expect_contains "…rejects the index before uploading" "$OUT" "SHA256SUMS"
+		done
+		cp "$T/original-sums" "$T/dist-initial/SHA256SUMS"
 		expect_ok "append uploads the second target" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --append --notes "$T/fx/CHANGELOG.md"
 		expect_contains "…without recreating the release" "$OUT" "reusing existing release"
 		expect_ok "…both archives are now on the release" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
