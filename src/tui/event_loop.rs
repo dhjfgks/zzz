@@ -1,4 +1,4 @@
-//! The async event loop: a `select!` over every source that can wake the app.
+//! 异步事件循环：等待输入、模型回复和后台任务唤醒界面。
 //!
 //! Event sources fan onto one thread — terminal input, the streamed reply,
 //! coalesced draw ticks, `@` file-search results, finished Ctrl+V clipboard
@@ -94,6 +94,8 @@ pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Optio
     // first frame (`docs/ops/performance.md`).
     session.flush_startup_checkpoints()?;
     let mut wakeups = super::wakeups::Trace::from_env();
+    // 批次消费完后复用空间，稀疏流不必为每片预留整批容量。
+    let mut events = Vec::new();
     loop {
         wakeups.tick();
         // A streamed text chunk only appends to the live buffer. It does not
@@ -123,7 +125,6 @@ pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Optio
             //    bookkeeping then runs once per batch instead of once per
             //    delta.
             Some(event) = session.conversation.reply_rx.recv() => {
-                let mut events = Vec::with_capacity(REPLY_BATCH_MAX);
                 events.push(event);
                 let deadline = Instant::now() + REPLY_BATCH_BUDGET;
                 while events.len() < REPLY_BATCH_MAX && Instant::now() < deadline {
@@ -135,7 +136,7 @@ pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Optio
                 live_only = events
                     .iter()
                     .all(zeroth::stream::StreamEvent::is_live_delta);
-                session.on_reply_batch(events);
+                session.on_reply_batch(events.drain(..));
             }
 
             // 3. A coalesced draw tick: refresh the injected times, then paint.

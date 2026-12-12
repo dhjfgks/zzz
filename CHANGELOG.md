@@ -7,6 +7,11 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- 并行批处理在标准错误提示共享工作目录，默认并发仍为 4。限制结果队列容量，按需流式写入日志。
+- 终端复用回复批次缓冲区，绘制与命中测试不再分别复制可见窗口。
+
 ### Added
 
 - 新增仓库专属 NPC 角色 CodeBuddy：在 Issue / PR 评论里用

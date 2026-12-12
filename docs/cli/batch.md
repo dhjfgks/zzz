@@ -9,7 +9,14 @@ JSONL 文件，每行是一次独立会话；`--concurrency` 限制同时在飞�
 每个 job 跑的是同一个 `headless::run`（`docs/cli/headless.md`），在自己的 OS 线程、
 自己的 current-thread runtime 上。它管自己的线程与 runtime，从不进入 async mains。
 
-job 之间共享的只有两样：
+默认最多并发 4 个任务。会话彼此独立，但共享启动时的工作目录，并不隔离文件改动。
+实际并发数大于 1 时，启动前向标准错误提示一次；标准输出仍然只有逐行结果。
+若任务可能修改同一文件，请使用 `--concurrency 1`。
+
+未指定 `--out-dir` 时不积累每个任务的日志。指定时先缓冲写入同目录临时文件，
+成功后再替换正式日志。结果队列容量与实际工作线程数相同，输出消费慢时生产端等待。
+
+其他共享资源：
 
 - **config home**：读多写少，首次运行的种子原子写入；
 - **stdout**：每个 job 通过自己的 thread-local reporter sink 到达 stdout，所以进程

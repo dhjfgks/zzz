@@ -1,18 +1,4 @@
-//! `zeroth -p --jobs FILE`: several headless sessions in one process
-//! (`docs/cli/batch.md`).
-//!
-//! The first client of the multi-threaded core
-//! (`docs/architecture/multithread-core.md`). Each job is the same
-//! [`headless::run`] a `-p` invocation runs, on its own OS thread with its own
-//! current-thread runtime. What the jobs share is the config home — read-mostly,
-//! with the first-run seeds written atomically — and stdout, which each job
-//! reaches through its own thread-local reporter sink, so the process never
-//! interleaves two sessions' output.
-//!
-//! Admission is the explicit `--concurrency` budget, not the job count: a fixed
-//! number of workers pull from one queue. That is the knob the measurements in
-//! the design note recommend, and it keeps the file-descriptor ceiling
-//! predictable under the default 256-fd soft limit.
+//! 在固定数量的工作线程上运行无屏批处理，逐项输出结果。
 
 use std::collections::{HashSet, VecDeque};
 use std::io::Write as _;
@@ -115,8 +101,11 @@ pub(crate) fn run(startup: Startup) -> i32 {
         .map_or(DEFAULT_CONCURRENCY, std::num::NonZeroUsize::get)
         .max(1)
         .min(jobs.len());
+    if workers > 1 {
+        eprintln!("{}", zeroth::i18n::tui::jobs_shared_directory());
+    }
     let queue = Mutex::new(VecDeque::from(jobs));
-    let (tx, rx) = std::sync::mpsc::channel::<JobReport>();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<JobReport>(workers);
     let mut exit = 0;
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -137,12 +126,11 @@ pub(crate) fn run(startup: Startup) -> i32 {
                     };
                     let report = run_job(job, options, out_dir, permission_mode, host);
                     let interrupted = matches!(report.exit_code, 130 | 143);
-                    let _ = tx.send(report);
-                    // The batch shares one process-level signal with every
-                    // session; once one run has stopped on SIGINT/SIGTERM,
-                    // starting another job would just be interrupted too.
+                    // 结果队列满时发送会等待，先阻止其他线程领取未开始的任务。
                     if interrupted {
                         queue.lock().expect("the job queue").clear();
+                    }
+                    if tx.send(report).is_err() || interrupted {
                         break;
                     }
                 }
@@ -180,19 +168,8 @@ fn run_job(
     permission_mode: Option<PermissionMode>,
     host: &super::host::Host,
 ) -> JobReport {
-    let captured = std::sync::Arc::new(Mutex::new(String::new()));
-    let sink_capture = captured.clone();
-    let sink: headless::OutputSink = Box::new(move |emits: &[Emit]| {
-        let mut text = sink_capture.lock().expect("the job's output buffer");
-        for emit in emits {
-            let line = match emit {
-                Emit::Stdout(line) | Emit::Stderr(line) => line,
-            };
-            text.push_str(line);
-            text.push('\n');
-        }
-    });
-    let guard = headless::capture_output(sink);
+    let path = out_dir.map(|dir| dir.join(log_name(job.index, &job.id)));
+    let finish = capture_log(path.as_deref());
     let job_options = PrintOptions {
         jobs: None,
         concurrency: None,
@@ -219,24 +196,55 @@ fn run_job(
             JobOutcome::failed(began)
         }
     };
-    drop(guard);
-    let log = out_dir.and_then(|dir| {
-        let path = dir.join(log_name(job.index, &job.id));
-        match std::fs::write(&path, captured.lock().expect("the job's output").as_str()) {
-            Ok(()) => Some(path),
-            Err(err) => {
-                eprintln!(
-                    "{}",
-                    zeroth::i18n::tui::job_log_write_failed(
-                        &path.display().to_string(),
-                        &err.to_string(),
-                    )
-                );
-                None
-            }
+    let result = finish();
+    let log = path.filter(|path| match result {
+        Ok(()) => true,
+        Err(err) => {
+            eprintln!(
+                "{}",
+                zeroth::i18n::tui::job_log_write_failed(
+                    &path.display().to_string(),
+                    &err.to_string(),
+                )
+            );
+            false
         }
     });
     JobReport::new(&job, outcome, log)
+}
+
+/// 未要求日志时也要接管输出，否则不同任务的内容会混入结果流。
+/// 启用日志时只缓存一小段，全部写入成功后才替换目标文件。
+fn capture_log(path: Option<&Path>) -> impl FnOnce() -> std::io::Result<()> + '_ {
+    use std::{cell::RefCell, io::BufWriter, rc::Rc};
+    let log = path.and_then(Path::parent).map(|dir| {
+        Rc::new(RefCell::new(
+            tempfile::NamedTempFile::new_in(dir).map(BufWriter::new),
+        ))
+    });
+    let writer = log.clone();
+    let guard = headless::capture_output(Box::new(move |emits| {
+        let Some(writer) = &writer else { return };
+        let mut state = writer.borrow_mut();
+        let Ok(file) = state.as_mut() else { return };
+        for emit in emits {
+            let (Emit::Stdout(line) | Emit::Stderr(line)) = emit;
+            if let Err(err) = writeln!(file, "{line}") {
+                *state = Err(err);
+                break;
+            }
+        }
+    }));
+    move || {
+        drop(guard);
+        if let (Some(log), Some(path)) = (log, path) {
+            let file = Rc::into_inner(log).expect("capture closed").into_inner()?;
+            file.into_inner()
+                .map_err(|err| err.into_error())?
+                .persist(path)?;
+        }
+        Ok(())
+    }
 }
 
 /// Read and validate the JSONL jobs file: one object per line, `prompt`
@@ -316,6 +324,22 @@ fn log_name(index: usize, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_replaces_previous_output_only_after_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("job.log");
+        std::fs::write(&path, "old").unwrap();
+        let finish = capture_log(Some(&path));
+        let large = "x".repeat(65536);
+        headless::write(&[Emit::Stdout(large.clone()), Emit::Stderr("last".into())]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        finish().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!("{large}\nlast\n")
+        );
+    }
 
     fn jobs_file(contents: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

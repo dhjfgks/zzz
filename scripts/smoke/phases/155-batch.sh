@@ -27,7 +27,7 @@ expect_eq "$(wc -l < "$B_OUT" | tr -d ' ')" "2" "the batch did not print one res
 expect_has "$(cat "$B_OUT")" -F '"id":"one"' "the first job is missing from the results"
 expect_has "$(cat "$B_OUT")" -F '"id":"two"' "the second job is missing from the results"
 expect_eq "$(grep -c '"exit_code":0' "$B_OUT" | tr -d ' ')" "2" "a job did not report exit_code 0"
-expect_eq "$(cat "$B_ERR")" "" "the batch wrote to stderr"
+expect_eq "$(cat "$B_ERR")" "zeroth: parallel jobs share the working directory; use --concurrency 1 if edits may overlap" "expected exactly one shared-directory warning"
 for b_log in "$B_WORK"/logs/001-one.log "$B_WORK"/logs/002-two.log; do
 	[ -s "$b_log" ] || fail "the job log $b_log is missing or empty"
 	expect_has "$(cat "$b_log")" -F "Two commands away" "the job log $b_log does not hold the run's answer"

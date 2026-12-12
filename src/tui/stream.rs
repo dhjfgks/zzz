@@ -657,7 +657,7 @@ impl Session<'_> {
     /// event per `select!` arm paid the per-event frame request and loop-bottom
     /// bookkeeping for every delta. The batch keeps the same order and the same
     /// end-of-stream dispatch, and schedules a single frame at the end.
-    pub(crate) fn on_reply_batch(&mut self, events: Vec<StreamEvent>) {
+    pub(crate) fn on_reply_batch(&mut self, events: impl Iterator<Item = StreamEvent>) {
         let mut ended = false;
         let mut write_preview = false;
         for event in events {

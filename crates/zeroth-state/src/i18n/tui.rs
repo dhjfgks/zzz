@@ -1247,6 +1247,18 @@ pub fn update_run_installer_failed(bin: &str, err: &str) -> String {
     }
 }
 
+/// 多个任务并行时只提醒一次，避免污染标准输出的结果流。
+pub fn jobs_shared_directory() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "zeroth: parallel jobs share the working directory; use --concurrency 1 if edits may overlap"
+        }
+        Lang::Zh => {
+            "zeroth：并行任务共享工作目录。若可能修改同一文件，请使用 --concurrency 1 串行运行。"
+        }
+    }
+}
+
 /// 批处理未设置 --jobs。
 pub fn jobs_flag_missing() -> &'static str {
     match lang() {
@@ -1335,6 +1347,10 @@ mod tests {
             (hook_trusted, "Hook trusted — it runs from now on"),
             (export_copied, "Copied the conversation to clipboard"),
             (not_a_git_repo, "Not a Git repository."),
+            (
+                jobs_shared_directory,
+                "zeroth: parallel jobs share the working directory; use --concurrency 1 if edits may overlap",
+            ),
             (jobs_flag_missing, "zeroth: --jobs was not set"),
         ];
         for &(func, english) in checks {

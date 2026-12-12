@@ -662,17 +662,14 @@ impl Session<'_> {
                 // 消失的条带会带走它的悬停状态：指针现在位于会话行上。
                 self.view.full_pin_hover = false;
             }
-            // 命中图是用户能看到的内容窗口——即 viewport 在固定行下方绘制的相同行（`full_window`）。
-            self.view.full_window = window.clone();
-            let mut painted = Vec::with_capacity(window.len() + self.view.full_sticky_rows);
+            // 绘制和命中测试复用同一份可见行，固定行仅参与绘制。
             if let Some(pin) = pin {
-                painted.push(pin.line);
+                window.insert(0, pin.line);
             }
-            painted.extend(window);
             let app = &self.conversation.app;
             let mut hits = ui::SessionBarHits::default();
             self.screen.draw_frame(
-                &painted,
+                &window,
                 live_h,
                 &bar,
                 |area, buf| {
@@ -690,6 +687,10 @@ impl Session<'_> {
                     unseen: self.view.full_unseen,
                 },
             )?;
+            if self.view.full_sticky_rows != 0 {
+                window.remove(0);
+            }
+            self.view.full_window = window;
             self.view.full_tab_hits = hits;
         }
         Ok(())
@@ -1293,7 +1294,8 @@ fn slice_full_tail_window(
         return Vec::new();
     }
     let h_len = history.len();
-    let mut out = Vec::with_capacity(end - start);
+    // 留出固定行的位置，避免插入时扩容。
+    let mut out = Vec::with_capacity(end - start + 1);
     if start < h_len {
         let h_end = end.min(h_len);
         out.extend_from_slice(&history[start..h_end]);
