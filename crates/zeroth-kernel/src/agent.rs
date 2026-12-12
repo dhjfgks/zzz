@@ -1480,14 +1480,7 @@ fn run_agent_inner(
                         // （对每个普通调用，它等于显示文本）。
                         results.push((call.id.clone(), outcome.context_text().to_string()));
                         if let Some(url) = outcome.image {
-                            let path = summarize_call(&call.name, &call.arguments);
-                            attachments.push(ChatMessage::with_parts(
-                                "user",
-                                vec![
-                                    ContentPart::text(image_attachment_note(&path)),
-                                    ContentPart::image(url),
-                                ],
-                            ));
+                            attachments.push(tool_image_message(&call.name, &call.arguments, url));
                         }
                     }
                 }
@@ -1901,19 +1894,30 @@ fn run_parallel_batch(
                 }
                 results.push((call.id.clone(), outcome.context_text().to_string()));
                 if let Some(url) = outcome.image {
-                    let path = summarize_call(&call.name, &call.arguments);
-                    attachments.push(ChatMessage::with_parts(
-                        "user",
-                        vec![
-                            ContentPart::text(image_attachment_note(&path)),
-                            ContentPart::image(url),
-                        ],
-                    ));
+                    attachments.push(tool_image_message(&call.name, &call.arguments, url));
                 }
             }
         }
     }
     cancel.is_cancelled()
+}
+
+/// 写入预览不能标成读取工具的输出，串行与并行分支共用同一附件说明。
+fn tool_image_message(
+    name: &str,
+    arguments: &str,
+    url: zeroth_model::types::AttachmentUrl,
+) -> ChatMessage {
+    let path = summarize_call(name, arguments);
+    let note = if matches!(name, "write" | "edit") {
+        format!("[image] Static SVG preview after {name}: {path}")
+    } else {
+        image_attachment_note(&path)
+    };
+    ChatMessage::with_parts(
+        "user",
+        vec![ContentPart::text(note), ContentPart::image(url)],
+    )
 }
 
 /// 依据 `call` 的 `PreToolUse` 钩子 block 拒绝它，并交回模型读到的内容。

@@ -1,4 +1,4 @@
-//! The file tools: `read`, `write`, `edit` and `remember`.
+//! 处理文件读取、展示、写入和编辑。
 //!
 //! Path resolution, the credential-store refusal, the numbered read format and
 //! the exact-replacement edit engine. Everything here is pure filesystem work
@@ -10,6 +10,7 @@ use zeroth_tools::ToolOutcome;
 use zeroth_tools::{EditArgs, ReadArgs, ShowImageArgs, TOOL_OUTPUT_MAX_BYTES, WriteArgs};
 
 pub mod outline;
+mod svg;
 pub use outline::outline;
 
 /// `read`: an image file (`zeroth_tools::is_image_path`) is returned visually — see
@@ -96,7 +97,13 @@ pub fn run_read_in(
         let (output, truncated) = zeroth_tools::truncate_output(out, TOOL_OUTPUT_MAX_BYTES);
         return ToolOutcome::ok(output).with_truncated(truncated);
     }
-    read_text_window(path, &args.path, args.offset, args.limit)
+    let preview = vision == Some(true)
+        && args.offset.is_none()
+        && args.limit.is_none()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
+    read_window(path, &args.path, args.offset, args.limit, preview)
 }
 
 /// The image branch of `read` (`docs/tools/tools.md`): bound the size, sniff the
@@ -244,6 +251,15 @@ pub fn run_write(arguments: &str) -> ToolOutcome {
 }
 
 pub fn run_write_in(arguments: &str, work_dir: Option<&Path>) -> ToolOutcome {
+    run_write_with_preview(arguments, work_dir, false)
+}
+
+/// 仅向已经声明能接收图片的模型附带矢量图预览。
+pub fn run_write_with_preview(
+    arguments: &str,
+    work_dir: Option<&Path>,
+    vision: bool,
+) -> ToolOutcome {
     let args: WriteArgs = match zeroth_tools::parse_args(arguments) {
         Ok(a) => a,
         Err(e) => return arg_error(e),
@@ -279,13 +295,28 @@ pub fn run_write_in(arguments: &str, work_dir: Option<&Path>) -> ToolOutcome {
     if old == args.content {
         return ToolOutcome::ok(display);
     }
-    ToolOutcome::ok(display).with_context(zeroth_tools::write_ack(&args.path, !existed))
+    svg::feedback(
+        path,
+        &args.content,
+        zeroth_tools::write_ack(&args.path, !existed),
+        display,
+        vision,
+    )
 }
 
 /// `edit`: exact-string replacement (the pure [`zeroth_tools::apply_edit`]), written
 /// back to disk, reported as a diff — against the session's `/cd` directory
 /// (`docs/state/change-directory.md`).
 pub fn run_edit_in(arguments: &str, work_dir: Option<&Path>) -> ToolOutcome {
+    run_edit_with_preview(arguments, work_dir, false)
+}
+
+/// 仅向已经声明能接收图片的模型附带矢量图预览。
+pub fn run_edit_with_preview(
+    arguments: &str,
+    work_dir: Option<&Path>,
+    vision: bool,
+) -> ToolOutcome {
     let args: EditArgs = match zeroth_tools::parse_args(arguments) {
         Ok(a) => a,
         Err(e) => return arg_error(e),
@@ -314,14 +345,14 @@ pub fn run_edit_in(arguments: &str, work_dir: Option<&Path>) -> ToolOutcome {
     }
     // [`run_write`]'s split: the diff hunks are the cell, the ack is the
     // conversation. `apply_edit` refuses a no-op, so there is always a change.
-    ToolOutcome::ok(describe_change_in(
-        &args.path,
-        &old,
+    let display = describe_change_in(&args.path, &old, &result.new_content, false, work_dir);
+    svg::feedback(
+        path,
         &result.new_content,
-        false,
-        work_dir,
-    ))
-    .with_context(zeroth_tools::edit_ack(&args.path, result.replacements))
+        zeroth_tools::edit_ack(&args.path, result.replacements),
+        display,
+        vision,
+    )
 }
 
 /// The filesystem path a tool argument names: an absolute path is itself, a
@@ -383,6 +414,16 @@ pub fn read_text_window(
     display_path: &str,
     offset: Option<usize>,
     limit: Option<usize>,
+) -> ToolOutcome {
+    read_window(path, display_path, offset, limit, false)
+}
+
+fn read_window(
+    path: &Path,
+    display_path: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    preview: bool,
 ) -> ToolOutcome {
     let file = match std::fs::File::open(path) {
         Ok(f) => f,
@@ -448,7 +489,21 @@ pub fn read_text_window(
         out.pop();
     }
     let (output, truncated) = zeroth_tools::truncate_output(out, TOOL_OUTPUT_MAX_BYTES);
-    ToolOutcome::ok(output).with_truncated(truncated || byte_capped)
+    let result = ToolOutcome::ok(output).with_truncated(truncated || byte_capped);
+    // 验收代理复用同一次读取的文本。截断、分页和提纲都不代表完整的图。
+    if preview && !result.truncated && total == lines.len() {
+        let body = lines.join("\n");
+        if svg::check(&body).is_ok()
+            && let Some(png) = svg::preview(&body)
+        {
+            return result.with_image(zeroth_media::images::remember_attachment(
+                path,
+                &png,
+                "image/png",
+            ));
+        }
+    }
+    result
 }
 
 /// The `(MIME, display label)` for a sniffed format — `None` for anything a

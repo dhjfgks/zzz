@@ -219,8 +219,16 @@ impl ToolExecutor for RealToolExecutor {
             crate::agent_memory::REMEMBER_TOOL_NAME => {
                 zeroth_tools_memory::run_remember(&call.arguments, Some(&work_dir))
             }
-            "write" => zeroth_tools_file::run_write_in(&call.arguments, Some(&work_dir)),
-            "edit" => zeroth_tools_file::run_edit_in(&call.arguments, Some(&work_dir)),
+            "write" => zeroth_tools_file::run_write_with_preview(
+                &call.arguments,
+                Some(&work_dir),
+                self.vision == Some(true),
+            ),
+            "edit" => zeroth_tools_file::run_edit_with_preview(
+                &call.arguments,
+                Some(&work_dir),
+                self.vision == Some(true),
+            ),
             zeroth_tools::GREP_TOOL => {
                 zeroth_tools_search::run_grep(&call.arguments, &work_dir, cancel)
             }
