@@ -766,7 +766,7 @@ fn a_subagents_request_keeps_the_live_agent_tree_above_it() {
     req.agent = Some("general-purpose".to_string());
     ui.open_permission(req);
     let rows = frame_text(&ui, 80, 44);
-    assert!(rows[0].contains("Running 2 agents…"), "{rows:?}");
+    assert!(rows[0].contains("2 pending"), "{rows:?}");
     assert!(
         rows.iter()
             .any(|l| l.contains("Agent 1 to run ls -la in /tmp")),

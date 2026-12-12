@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 164 — full-screen session tabs route focus, switches and mouse clicks.
+# 验证全屏会话标签、聚焦工作台和鼠标切换。
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 smoke_begin
 
@@ -11,6 +11,7 @@ submit "$T" 'launch a subagent that streams a table'
 wait_for 15 "$T" -F '◯ Stream a comparison table'
 tmux send-keys -t "$T" Down Right
 sleep 0.2
+expect_has "$(tmux capture-pane -p -t "$T" | tail -2 | head -1)" -F '› 1 ' 'focused agent workbench did not expand above tabs'
 expect_has "$(tmux capture-pane -p -t "$T" | tail -1)" -F '● main' 'focus switched the conversation'
 tmux send-keys -t "$T" Enter
 wait_for 10 "$T" -F 'Compare four languages'

@@ -1561,6 +1561,31 @@ pub fn agent_running(phrase: &str) -> String {
     }
 }
 
+/// 状态顺序与进度条的优先级一致，工作台复用这些短标签。
+pub fn agent_status_labels() -> [&'static str; 5] {
+    match lang() {
+        Lang::En => ["failed", "interrupted", "running", "pending", "done"],
+        Lang::Zh => ["失败", "中断", "运行中", "等待中", "完成"],
+    }
+}
+
+pub fn agent_progress(
+    failed: usize,
+    interrupted: usize,
+    running: usize,
+    pending: usize,
+    done: usize,
+) -> String {
+    let labels = agent_status_labels();
+    [failed, interrupted, running, pending, done]
+        .into_iter()
+        .zip(labels)
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, label)| format!("{n} {label}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 pub fn agent_initializing() -> &'static str {
     match lang() {
         Lang::En => "Initializing…",

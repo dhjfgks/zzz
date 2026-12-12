@@ -1,4 +1,4 @@
-//! Full-screen session tabs and the hit map of the cells actually painted.
+//! 全屏会话标签、聚焦时展开的代理工作台和对应的点击区域。
 use super::theme::*;
 use super::wrap::{cols, ellipsize};
 use super::*;
@@ -15,6 +15,7 @@ use super::*;
 #[derive(Default)]
 pub struct SessionBarHits {
     row: u16,
+    board: Vec<(u16, Range<u16>, String)>,
     tabs: Vec<(Range<u16>, Option<String>)>,
     /// The permission prompt's option rows: each option's screen row range
     /// and its index, as painted.
@@ -26,7 +27,11 @@ impl SessionBarHits {
     #[must_use]
     pub fn tab_at(&self, col: u16, row: u16) -> Option<Option<&str>> {
         if self.row != row {
-            return None;
+            return self
+                .board
+                .iter()
+                .find(|(y, range, _)| *y == row && range.contains(&col))
+                .map(|(_, _, id)| Some(id.as_str()));
         }
         self.tabs
             .iter()
@@ -53,7 +58,7 @@ impl SessionBarHits {
 /// Paint the bar and return the click targets from the same layout.
 pub fn render_session_bar(area: Rect, buf: &mut Buffer, app: &App) -> SessionBarHits {
     let mut hits = SessionBarHits {
-        row: area.y,
+        row: area.bottom().saturating_sub(1),
         ..SessionBarHits::default()
     };
     if area.height == 0 || area.width == 0 {
@@ -131,6 +136,78 @@ pub fn render_session_bar(area: Rect, buf: &mut Buffer, app: &App) -> SessionBar
         ));
         x = end;
     }
-    Paragraph::new(Line::from(spans)).render(area, buf);
+    Paragraph::new(Line::from(spans)).render(Rect::new(area.x, hits.row, area.width, 1), buf);
+    // 仅在会话栏聚焦时展开；跟随选中代理滚动，不改变原来的左右导航顺序。
+    if let Some(focus) = focused {
+        let capacity = usize::from(area.height.saturating_sub(1)).min(5);
+        let start = focus.saturating_sub(capacity);
+        for (offset, run) in agents.iter().skip(start).take(capacity).enumerate() {
+            let index = start + offset + 1;
+            let row = area.y + offset as u16;
+            let selected = focus == index;
+            let color = match run.status {
+                zeroth_model::types::AgentStatus::Done => tool_ok_color(),
+                status if status.is_final() => error_color(),
+                _ => footer_color(),
+            };
+            let style = if selected {
+                Style::new().fg(footer_focus_fg()).bg(footer_focus_bg())
+            } else {
+                Style::new().fg(color)
+            };
+            let marker = if selected { "›" } else { " " };
+            use zeroth_model::types::AgentStatus;
+            let [failed, interrupted, running, pending, done] = agent_status_labels();
+            let state = match run.status {
+                AgentStatus::Failed => failed,
+                AgentStatus::Interrupted => interrupted,
+                AgentStatus::Running => running,
+                AgentStatus::Pending => pending,
+                AgentStatus::Done => done,
+            };
+            let label = run
+                .description
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let stats = if width >= 64 {
+                let tokens = format_token_count(usize::try_from(run.tokens).unwrap_or(usize::MAX));
+                format!(
+                    " · {}{}{}",
+                    format_elapsed(run.runtime.as_secs()),
+                    agent_tool_uses(run.tool_uses),
+                    agent_tokens(&tokens)
+                )
+            } else {
+                String::new()
+            };
+            let pad = if width >= 64 {
+                11usize.saturating_sub(cols(state))
+            } else {
+                0
+            };
+            let prefix = format!("{marker} {index} {state}{}  ", " ".repeat(pad));
+            let remaining = width.saturating_sub(cols(&prefix) + cols(&stats));
+            let mut detail = label;
+            if remaining > 36 {
+                detail.push_str(&format!(" · {}", run.agent_type));
+                if !run.status.is_final() && run.status != zeroth_model::types::AgentStatus::Pending
+                {
+                    let activity = run.activity_shown(|name, args| {
+                        super::tool::shown_args(name, args, app.path_display())
+                    });
+                    detail.push_str(&format!(
+                        " · {}",
+                        activity.split_whitespace().collect::<Vec<_>>().join(" ")
+                    ));
+                }
+            }
+            let detail = ellipsize(&detail, remaining);
+            let gap = " ".repeat(remaining.saturating_sub(cols(&detail)));
+            let line = ellipsize(&format!("{prefix}{detail}{gap}{stats}"), width);
+            buf.set_stringn(area.x, row, line, width, style);
+            hits.board.push((row, area.x..area.right(), run.id.clone()));
+        }
+    }
     hits
 }

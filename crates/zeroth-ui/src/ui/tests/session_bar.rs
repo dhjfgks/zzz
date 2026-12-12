@@ -1,3 +1,4 @@
+//! 验证会话栏与展开工作台的显示和点击映射。
 use super::*;
 use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -36,4 +37,40 @@ fn session_bar_hides_without_subagents() {
     let mut buf = Buffer::empty(area);
     let hits = super::super::session_bar::render_session_bar(area, &mut buf, &app);
     assert_eq!(hits.tab_at(2, 0), None);
+}
+
+#[test]
+fn focused_board_scrolls_with_selection_and_collapses_on_escape() {
+    let mut app = App::new();
+    let specs: Vec<_> = (1..=7)
+        .map(|n| zeroth_model::events::AgentSpec {
+            id: format!("a{n}"),
+            description: format!("Task {n}"),
+            agent_type: "acceptance".into(),
+            prompt: "review".into(),
+            background: false,
+            call_id: None,
+            arguments: None,
+        })
+        .collect();
+    app.start_agent_group(false, &specs);
+    assert_eq!(agent_list_rows(&app), 1);
+    app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    for _ in 0..7 {
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    }
+    assert_eq!(agent_list_rows(&app), 6);
+    let area = Rect::new(3, 2, 110, 6);
+    let mut buf = Buffer::empty(area);
+    let hits = super::super::session_bar::render_session_bar(area, &mut buf, &app);
+    assert_eq!(hits.tab_at(3, 2), Some(Some("a3")));
+    assert_eq!(hits.tab_at(3, 6), Some(Some("a7")));
+    assert_eq!(hits.tab_at(2, 6), None);
+    let row: String = (3..113).map(|x| buf[(x, 6)].symbol()).collect();
+    assert!(
+        row.contains("Task 7") && row.contains("acceptance"),
+        "{row}"
+    );
+    app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(agent_list_rows(&app), 1);
 }

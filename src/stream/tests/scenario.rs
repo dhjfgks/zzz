@@ -11,13 +11,13 @@ use super::*;
 /// 例子被*更靠前*的记录抢走——旧的手写 `if`/`else` 链曾掩盖这种情况——则
 /// 会在名字比对时暴露。
 const EXAMPLES: &[&str] = &[
+    crate::context::SUMMARIZATION_PROMPT,
     "launch a subagent that needs permission",
     "ask me some questions",
     "auto permission demo",
     "parallel permission demo",
     "staggered permission demo",
     "permission demo",
-    crate::context::SUMMARIZATION_PROMPT,
     "hook demo: block my prompt",
     "show me the hooks demo",
     "send an agent a follow-up",
