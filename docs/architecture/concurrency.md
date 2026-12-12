@@ -15,6 +15,17 @@ checkpoint、一次 recorder 同步、一帧，都先量出耗时，再决定要
 `TimingGuard` 包住被测的区段，退出时写一行。它环境变量门控，默认零开销，
 所以能留在热路径上按需打开。
 
+## 第二条消息为什么会等
+
+先看上一轮的 `turn-end` 和 `checkpoint.dispatch-wait`，再看下一轮的
+`request.messages` 时间戳。后者标记上下文构建完成，不是网络发包或模型首字。
+检查点仍会在派发前保护工作树；状态栏的 `footer.git-status` 只负责显示，
+在后台查询，不再挡住输入。同一会话最多跑一个查询，中途又结束一轮或切换
+目录时，丢弃旧结果并按最新目录补查一次。
+
+`scripts/smoke.sh --serial 171` 模拟耗时 7 秒的 Git 查询，验证第二轮
+在查询返回前已经构建好上下文，并且后续状态刷新仍会完成。
+
 ## 相关的并发面
 
 - 多线程核心（一个进程多个会话）：`docs/architecture/multithread-core.md`；

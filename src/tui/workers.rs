@@ -400,12 +400,43 @@ pub(crate) fn spawn_open(
 }
 
 impl Session<'_> {
+    /// 状态栏不参与回合派发，慢仓库也不能占用输入事件循环。
+    pub(crate) fn refresh_git_status(&mut self) {
+        use super::conversation::GitRefresh;
+        if self.screen.is_headless() {
+            return;
+        }
+        if !matches!(self.conversation.git_refresh, GitRefresh::Idle) {
+            self.conversation.git_refresh = GitRefresh::Rerun;
+            return;
+        }
+        let dir = self.conversation.work_dir.path();
+        let tx = self.conversation.worker_tx.clone();
+        self.conversation.git_refresh = GitRefresh::Running;
+        std::thread::spawn(move || {
+            let _timing = super::timing::TimingGuard::new("footer.git-status");
+            let (branch, dirty) = super::host::git_status(&dir);
+            let _ = tx.send(super::conversation::WorkerEvent::GitStatus(branch, dirty));
+        });
+    }
+
     /// Route a finished background job to its handler.
     pub(crate) fn on_worker_event(
         &mut self,
         event: super::conversation::WorkerEvent,
     ) -> std::io::Result<()> {
         match event {
+            super::conversation::WorkerEvent::GitStatus(branch, dirty) => {
+                use super::conversation::GitRefresh;
+                let state = std::mem::replace(&mut self.conversation.git_refresh, GitRefresh::Idle);
+                // 切换目录或又完成一轮后，丢弃旧结果，按当前目录重新查询。
+                if matches!(state, GitRefresh::Rerun) {
+                    self.refresh_git_status();
+                } else {
+                    self.conversation.app.set_git_status(branch, dirty);
+                    self.frame.schedule_frame();
+                }
+            }
             super::conversation::WorkerEvent::FileMatches(result) => self.on_file_matches(result),
             super::conversation::WorkerEvent::ImagePaste(result) => self.on_image_paste(result),
             super::conversation::WorkerEvent::DiffResult(result) => {

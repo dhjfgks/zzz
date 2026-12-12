@@ -635,6 +635,7 @@ impl<'t> Session<'t> {
                 worker_tx,
                 worker_rx,
                 diff_generation: 0,
+                git_refresh: super::conversation::GitRefresh::Idle,
                 paste_dir,
                 device_tx,
                 device_rx,
@@ -810,8 +811,7 @@ impl<'t> Session<'t> {
         // set_clock pattern: the pure core never reads the environment) —
         // docs/ui/footer.md — together with the system prompts and the gauge.
         self.sync_backend_info();
-        let (git_branch, git_dirty) = super::host::git_status(&self.conversation.work_dir.path());
-        self.conversation.app.set_git_status(git_branch, git_dirty);
+        self.refresh_git_status();
         // The thinking state `config.json` recorded for this exact selection, so
         // the Ctrl+T cycle starts where it left off (docs/providers/reasoning.md).
         let thinking = self.conversation.models.take_thinking_seed();

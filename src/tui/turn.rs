@@ -336,8 +336,7 @@ impl Session<'_> {
         // editing before the just-ended state is captured, and the loop never
         // waits on `git` (docs/state/checkpoint.md).
         let snapshotting = self.conversation.start_checkpoint_snapshot();
-        let (git_branch, git_dirty) = super::host::git_status(&self.conversation.work_dir.path());
-        self.conversation.app.set_git_status(git_branch, git_dirty);
+        self.refresh_git_status();
         self.settle_bg_completions();
         // A plan whose every task is completed retires here — the turn that
         // finished it showed the all-green rows, and from now on the list is
