@@ -449,22 +449,30 @@ EOF
 		git -C "$T/fx" -c commit.gpgsign=false -c user.name=test -c user.email=test@example.com commit --allow-empty -qm fixture
 		# 第一次发布只放宿主机归档；追加模式用同一 tag 上传第二个归档，
 		# 合并后的 SHA256SUMS 必须同时覆盖两者——这是安装器查校验的唯一入口。
+		second_bin="$T/fake-bin"
 		case "$host" in
-		x86_64-*) other="${host/x86_64/aarch64}" ;;
-		*) other="${host/aarch64/x86_64}" ;;
+		*-apple-darwin)
+			case "$host" in
+			x86_64-*) other=aarch64-apple-darwin; arch=arm64 ;;
+			*) other=x86_64-apple-darwin; arch=x86_64 ;;
+			esac
+			second_bin="$T/fake-other"
+			cc -arch "$arch" -o "$second_bin" "$T/fake.c"
+			;;
+		*) other="${host%-gnu}-musl" ;;
 		esac
 		cp -R "$T/dist" "$T/dist-initial"
 		base="http://127.0.0.1:$(serve_release "$T/dist-initial" v0.4.2)"
 		expect_ok "first publish creates the release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-initial" --notes "$T/fx/CHANGELOG.md"
 		expect_ok "…and the release is visible" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
 		expect_contains "…with one asset" "$OUT" "zeroth-v0.4.2-$host.tar.gz"
-		package_dist "$T/fake-bin" 0.4.2 "x86_64-unknown-linux-musl" "$T/dist-more" >/dev/null
+		package_dist "$second_bin" 0.4.2 "$other" "$T/dist-more" >/dev/null
 		mkdir -p "$T/dist-conflict"
 		cp "$T/dist-initial"/*.tar.gz "$T/dist-initial"/*.tar.gz.sha256 "$T/dist-conflict/"
 		expect_ok "append uploads the second target" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --append --notes "$T/fx/CHANGELOG.md"
 		expect_contains "…without recreating the release" "$OUT" "reusing existing release"
 		expect_ok "…both archives are now on the release" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
-		expect_contains "…the second target" "$OUT" "zeroth-v0.4.2-x86_64-unknown-linux-musl.tar.gz"
+		expect_contains "…the second target" "$OUT" "zeroth-v0.4.2-$other.tar.gz"
 		expect_ok "…and the merged index is downloadable" curl -fsS "$base/example/zeroth/-/releases/download/v0.4.2/SHA256SUMS"
 		expect_eq "…listing both archives" "2" "$(printf '%s\n' "$OUT" | grep -c '\.tar\.gz$')"
 		# 用第一次发布的那个 dist 再追加，同名归档必然冲突；本地 SHA256SUMS

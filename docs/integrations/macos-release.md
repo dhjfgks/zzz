@@ -12,8 +12,10 @@ CNB 的 SaaS 构建节点只有 Linux（amd64/arm64），macOS 产物必须在 m
 ## 流程
 
 1. 推 tag `vX.Y.Z` 到 CNB。`tag_push` 流水线校验版本、跑 CI gate、构建 `x86_64-unknown-linux-gnu` 与 `aarch64-unknown-linux-gnu`、创建 Release 并上传，同时写入覆盖这两个产物的 `SHA256SUMS`。
-2. 同一 tag 推到 GitHub 镜像仓。`.github/workflows/macos-release.yml` 在 `macos-13` 上跑一个 job：rustup 装好两个 Apple target，`scripts/release.sh build` 分别构建，`verify` 检查架构、布局和 checksum，最后 `publish --append` 把两个 macOS 归档上传到同一个 Release。
+2. 同一 tag 推到 GitHub 镜像仓。`.github/workflows/macos-release.yml` 在 `macos-15` 上跑一个 job：rustup 装好两个 Apple target，`scripts/release.sh build` 分别构建，`verify` 检查架构、布局和 checksum，最后 `publish --append` 把两个 macOS 归档上传到同一个 Release。
 3. 追加过程会下载线上已有的 `SHA256SUMS`，与本地的合并后重新上传。于是安装器从单一文件读到四个平台的校验和，用户只看到一个完整 Release。同名归档一律拒绝覆盖——修 bug 要发新版本。
+
+未配置 `CNB_RELEASE_TOKEN` 时，工作流只构建和校验，在 Actions 运行页面提供 `macos-release` 产物，不写入 CNB。
 
 也可以手动补传：GitHub 仓库 Actions 页选 `macOS release` → Run workflow，填入已存在的 CNB tag。
 

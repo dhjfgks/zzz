@@ -20,17 +20,21 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-13
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
       - name: Resolve version
         id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$RELEASE_TAG"
+          scripts/release.sh check "$tag"
           case "$tag" in
             v*) ;;
             *) echo "tag must start with v: $tag" >&2; exit 1 ;;
@@ -59,13 +63,17 @@ jobs:
           CNB_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
           CNB_WEB_ENDPOINT: https://cnb.cool
         run: |
+          if [ -z "$CNB_TOKEN" ]; then
+            echo "::warning::CNB_RELEASE_TOKEN missing; download macOS archives from this run."
+            exit 0
+          fi
           scripts/release.sh publish "${{ steps.version.outputs.version }}" dist \
             --append --notes release-notes.md
 
-      - name: Upload build log
-        if: failure()
+      - name: Upload macOS archives
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: macos-release-log
+          name: macos-release
           path: dist/
           if-no-files-found: ignore
