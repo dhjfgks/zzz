@@ -183,6 +183,7 @@ pub(crate) struct ModelSession {
     /// headless 运行的回复预算（`--max-turns`，`docs/cli/headless.md`），
     /// 像 registry 一样在每次重建时重新附加；在 TUI 中为 `None`。
     round_budget: Option<zeroth::llm::agent::RoundBudget>,
+    fallback: Option<llm::backend::FallbackRoute>,
     /// 共享任务列表（docs/tools/task-tools.md）——在每次重建时
     /// 启用四个 task 工具。
     tasks: zeroth::tasks::TaskRegistry,
@@ -564,6 +565,7 @@ impl ModelSession {
             wakeup: None,
             work_dir: work_dir.cloned(),
             round_budget: round_budget.cloned(),
+            fallback: None,
             tasks: tasks.clone(),
             subagents,
             // What the backend built above was handed: the same three gates,
@@ -956,7 +958,7 @@ impl ModelSession {
         // `set_tools`、`/model` 切换和 skill 开关都会落到它上面，
         // 其中任何一项都可能改变结论。
         self.skills_attached = self.skill_spec_offered();
-        self.backend = Box::new(session_backend(
+        let backend = session_backend(
             cfg,
             self.system_prompt.clone(),
             self.prompt_context.clone(),
@@ -977,7 +979,38 @@ impl ModelSession {
             self.wakeup.as_ref(),
             self.work_dir.as_ref(),
             self.memory_enabled,
-        ));
+        );
+        self.backend = Box::new(backend.with_fallback(self.fallback.clone()));
+    }
+
+    /// 备用端只使用自己的凭证，绝不将主端通用密钥转交给另一个地址。
+    pub(crate) fn configure_fallback(&mut self, provider: &str, model: &str) -> Result<(), String> {
+        let key = config::key_env_name(&self.providers, provider);
+        if !self.real_backend
+            || self.env_file.is_disabled(provider)
+            || self.env_file.key_disabled(&key)
+        {
+            return Err("Unavailable --fallback-model provider or primary model".into());
+        }
+        if self.active_provider.as_deref() == Some(provider) && self.active_model == model {
+            return Err("--fallback-model must differ from the primary model".into());
+        }
+        let mut cfg = self
+            .config_for(provider, model, None, None, None, None, None)
+            .ok_or_else(|| format!("Unknown --fallback-model provider: {provider}"))?;
+        cfg.api_key = config::resolve_env(&self.env_file, &key);
+        if !cfg.is_usable() {
+            return Err(format!(
+                "Unavailable --fallback-model: configure {provider} with its own credentials"
+            ));
+        }
+        self.fallback = Some(llm::backend::FallbackRoute::new(cfg));
+        self.refresh_backend();
+        Ok(())
+    }
+
+    pub(crate) fn active_fallback(&self) -> Option<String> {
+        self.fallback.as_ref()?.active_name()
     }
 
     pub(crate) fn set_wakeup(&mut self, sink: zeroth::llm::tools::WakeupSink) {

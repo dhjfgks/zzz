@@ -164,6 +164,7 @@ pub struct LlmBackend {
     /// （`docs/cli/headless.md`）。其他所有后端上为 `None`：TUI 从不计数，
     /// subagent 和压缩也不计。
     round_budget: Option<agent::RoundBudget>,
+    fallback: Option<FallbackRoute>,
     /// 会话的**回合中途消息队列**（`docs/input/queue.md`）：用户在本回合
     /// 已运行时输入的内容。每个回合边界都会排空，使消息在它被提交进入的
     /// 回合内送达模型，而无需等待下一回合。默认空而非 `Option`，因为
@@ -236,6 +237,7 @@ impl LlmBackend {
             max_retries: MAX_RETRIES,
             max_tool_calls: agent::MAX_TOOL_ITERATIONS,
             round_budget: None,
+            fallback: None,
             steer: SteerQueue::new(),
         }
     }
@@ -491,6 +493,13 @@ impl LlmBackend {
     #[must_use]
     pub const fn with_max_tool_calls(mut self, max_tool_calls: usize) -> Self {
         self.max_tool_calls = max_tool_calls;
+        self
+    }
+
+    /// 备用路由只用于主代理；重建后端时沿用同一份切换状态。
+    #[must_use]
+    pub fn with_fallback(mut self, fallback: Option<FallbackRoute>) -> Self {
+        self.fallback = fallback;
         self
     }
 
@@ -859,6 +868,7 @@ impl ReplySource for LlmBackend {
         let compact = self.compact;
         // 本次运行的回复预算（若有）（docs/cli/headless.md）。
         let round_budget = self.round_budget.clone();
+        let fallback = self.fallback.clone();
         let hooks = Arc::clone(&self.runtime.hooks);
         let secrets = self.runtime.secrets.clone();
         // 本回合所响应的回合中途队列（docs/input/queue.md）：循环在回合运行
@@ -1044,7 +1054,15 @@ impl ReplySource for LlmBackend {
                     if let Ok(mut previous) = wire_history.lock() {
                         previous.remember(msgs);
                     }
-                    let outcome = stream_round(&round_client, msgs, &tx, &cancel, max_retries);
+                    let outcome = stream_routed_round(
+                        &round_client,
+                        msgs,
+                        &tx,
+                        &cancel,
+                        max_retries,
+                        fallback.as_ref(),
+                    )
+                    .0;
                     if let agent::RoundOutcome::ToolCalls { calls, .. } = &outcome
                         && calls.len() >= 2
                     {
@@ -1414,6 +1432,42 @@ impl ReplySource for LlmBackend {
 
     fn reclaim_agent_input(&self, id: &str) -> Option<String> {
         self.runtime.agents.as_ref()?.take_last_input(id)
+    }
+}
+
+/// 仅一次运行有效。首个主请求的尝试决定本次路由，后续轮次不切换，
+/// 防止把已经开始执行的任务转交给另一提供商。
+#[derive(Clone)]
+pub struct FallbackRoute {
+    config: Arc<ModelConfig>,
+    tried: Arc<std::sync::atomic::AtomicBool>,
+    active: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FallbackRoute {
+    #[must_use]
+    pub fn new(config: ModelConfig) -> Self {
+        Self {
+            config: Arc::new(config),
+            tried: Arc::default(),
+            active: Arc::default(),
+        }
+    }
+
+    /// 仅实际切换后向无屏报告暴露目标名，不展示地址、请求头或凭据。
+    #[must_use]
+    pub fn active_name(&self) -> Option<String> {
+        self.active
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then(|| format!("{}:{}", self.config.provider_id, self.config.model))
+    }
+}
+
+impl std::fmt::Debug for FallbackRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FallbackRoute")
+            .field("active", &self.active_name())
+            .finish_non_exhaustive()
     }
 }
 

@@ -1,5 +1,27 @@
+//! 后台任务的输出、交接与生命周期回归测试。
 use super::*;
 use std::process::Stdio;
+
+#[test]
+fn full_pipe_queue_preserves_the_tail_and_releases_disconnected_readers() {
+    let payload = vec![42u8; 64 * 1024 * (PIPE_QUEUE_CHUNKS + 3) + 1];
+    let (tx, rx) = mpsc::sync_channel(PIPE_QUEUE_CHUNKS);
+    std::thread::scope(|scope| {
+        let bytes = payload.as_slice();
+        scope.spawn(move || drain_pipe(bytes, &tx));
+        assert_eq!(rx.into_iter().flatten().collect::<Vec<_>>(), payload);
+    });
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.send(vec![1]).unwrap();
+    assert!(matches!(
+        tx.try_send(vec![2]),
+        Err(mpsc::TrySendError::Full(_))
+    ));
+    drop(rx);
+    let mut source = payload.as_slice();
+    drain_pipe(&mut source, &tx);
+    assert!(!source.is_empty());
+}
 
 fn registry() -> (
     BackgroundRegistry,
@@ -760,7 +782,7 @@ fn adopt_replays_prior_output_then_keeps_streaming() {
         cmd.process_group(0);
     }
     let mut child = cmd.spawn().expect("spawns");
-    let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>();
+    let (chunk_tx, chunk_rx) = mpsc::sync_channel::<Vec<u8>>(PIPE_QUEUE_CHUNKS);
     if let Some(pipe) = child.stdout.take() {
         let tx = chunk_tx.clone();
         std::thread::spawn(move || drain_pipe(pipe, &tx));
@@ -853,7 +875,7 @@ fn an_adopted_commands_replay_and_the_rest_fold_as_one_stream() {
         cmd.process_group(0);
     }
     let mut child = cmd.spawn().expect("spawns");
-    let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>();
+    let (chunk_tx, chunk_rx) = mpsc::sync_channel::<Vec<u8>>(PIPE_QUEUE_CHUNKS);
     if let Some(pipe) = child.stdout.take() {
         let tx = chunk_tx.clone();
         std::thread::spawn(move || drain_pipe(pipe, &tx));

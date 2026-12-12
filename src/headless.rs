@@ -256,6 +256,8 @@ pub enum RunOutcome {
     Interrupted(i32),
     /// 模型还没做完，`--max-turns` 就用完了。
     MaxTurns(String),
+    /// 无屏运行达到用户指定的时间上限。
+    MaxSeconds,
     /// 最后一轮失败了：provider，或拦下 prompt 的钩子。
     Failed(String),
     /// 最后一轮完成了。
@@ -290,8 +292,7 @@ impl RunOutcome {
         }
     }
 
-    /// The process status: `0` completed, `1` failed, `128 + signal` when
-    /// interrupted.
+    /// 进程状态：成功为 0，失败为 1，超时为 124，信号中断为 128 加信号编号。
     #[must_use]
     pub const fn exit_code(&self) -> i32 {
         if let Self::Interrupted(signal) = self {
@@ -299,6 +300,7 @@ impl RunOutcome {
         }
         match self {
             Self::Success => 0,
+            Self::MaxSeconds => 124,
             Self::Failed(_) | Self::MaxTurns(_) | Self::Interrupted(_) => 1,
         }
     }
@@ -309,6 +311,7 @@ impl RunOutcome {
         match self {
             Self::Interrupted(_) => "error_interrupted",
             Self::MaxTurns(_) => "error_max_turns",
+            Self::MaxSeconds => "error_max_seconds",
             Self::Failed(_) => "error_during_execution",
             Self::Success => "success",
         }
@@ -319,6 +322,7 @@ impl RunOutcome {
     pub fn error(&self) -> Option<&str> {
         match self {
             Self::Success => None,
+            Self::MaxSeconds => Some("Run exceeded --max-seconds"),
             Self::Failed(text) | Self::MaxTurns(text) => Some(text),
             Self::Interrupted(1) => Some("interrupted by SIGHUP"),
             Self::Interrupted(2) => Some("interrupted by SIGINT"),
@@ -1216,6 +1220,7 @@ fn end_footer(end: &RunEnd<'_>) -> String {
     let verb = match end.outcome {
         RunOutcome::Interrupted(_) => "Interrupted after",
         RunOutcome::MaxTurns(_) => "Stopped by --max-turns after",
+        RunOutcome::MaxSeconds => "Stopped by --max-seconds after",
         RunOutcome::Failed(_) => "Failed after",
         RunOutcome::Success => "Done in",
     };
@@ -1842,6 +1847,12 @@ mod tests {
             1,
             "error_during_execution",
             Some("boom"),
+        );
+        check(
+            RunOutcome::MaxSeconds,
+            124,
+            "error_max_seconds",
+            Some("Run exceeded --max-seconds"),
         );
         check(RunOutcome::Success, 0, "success", None);
     }

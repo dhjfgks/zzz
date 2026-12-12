@@ -6,7 +6,7 @@
 //! 消费响应的边界。各 wire 的差异由 [`crate::wires::Wire`] 实现持有，见
 //! `docs/providers/llm.md`。
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 use std::{borrow::Cow, io::Read};
 
@@ -171,6 +171,16 @@ impl OpenAiClient {
         outcome: &mut StreamOutcome,
     ) -> Option<crate::wire::ProviderReasoning> {
         self.cfg.wire_api.wire().replay(&self.cfg, outcome)
+    }
+
+    /// 切换提供商时完整替换连接、凭证和协议，只保留工具集合与字节计量器。
+    #[must_use]
+    pub fn routed_to(&self, cfg: ModelConfig) -> Self {
+        Self {
+            cfg,
+            tools: self.tools.clone(),
+            observer: self.observer.clone(),
+        }
     }
 
     /// Offer these tool definitions to the model (added to the payload as
@@ -491,7 +501,7 @@ impl OpenAiClient {
         // or when its current operation trips NET_OP_TIMEOUT on a silent
         // socket. Detached and bounded, never joined (the loop's
         // detach-don't-join discipline, docs/input/interrupt.md).
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(RESPONSE_QUEUE_DEPTH);
         std::thread::spawn(move || run_transport(request, &tx, &reach));
         let outcome = self.wire().drain(&rx, cancel, &mut on_delta);
         outcome.map_err(|error| self.explain(error))
@@ -636,17 +646,13 @@ impl Reachability {
     }
 }
 
-/// The transport thread: performs the blocking send, then forwards body
-/// chunks to the drain over the channel. Every channel event is a `Result` —
-/// bytes, or a failure that ends the stream (a transport error, or a
-/// non-2xx status with its body); a clean EOF is just the sender being
-/// dropped, and that disconnection is itself the signal. Every blocking
-/// operation is bounded by [`NET_OP_TIMEOUT`]; a failed channel send (the
-/// drain dropped the receiver after cancellation) exits early. Boundary
-/// code — real HTTP.
+/// 四种协议共用一个有界接收窗口，最多排队十六块响应正文。
+const RESPONSE_QUEUE_DEPTH: usize = 16;
+
+/// 传输线程在队列满时等待；取消后接收端释放，立即解除发送阻塞。
 fn run_transport(
     req: reqwest::blocking::RequestBuilder,
-    tx: &Sender<Result<Vec<u8>>>,
+    tx: &SyncSender<Result<Vec<u8>>>,
     reach: &Reachability,
 ) {
     let mut response = match req.send() {
@@ -662,10 +668,20 @@ fn run_transport(
     };
     if !response.status().is_success() {
         let status = response.status().as_u16();
-        let body = response.text().unwrap_or_default();
+        // 错误页也可能很大，不能绕过正常响应的分块限制。
+        let mut bytes = Vec::new();
+        let _ = response.take(65537).read_to_end(&mut bytes);
+        let mut body = String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]).into_owned();
+        if bytes.len() > 65536 {
+            body.push_str("… [truncated]");
+        }
         let _ = tx.send(Err(LlmError::Api { status, body }));
         return;
     }
+    forward_response(&mut response, tx);
+}
+
+fn forward_response(response: &mut impl Read, tx: &SyncSender<Result<Vec<u8>>>) {
     let mut chunk = [0u8; 8192];
     loop {
         let read = match response.read(&mut chunk) {

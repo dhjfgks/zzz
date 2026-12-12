@@ -39,7 +39,7 @@ const SHELL_OUTPUT_MAX_BYTES: usize = 100_000;
 
 /// 抽一次管道读到 EOF，把原始字节块交给等待循环按到达顺序合并。
 /// 接收端已断开时提前收手。
-fn pump_pipe(mut pipe: impl io::Read, sink: &std::sync::mpsc::Sender<Vec<u8>>) {
+fn pump_pipe(mut pipe: impl io::Read, sink: &std::sync::mpsc::SyncSender<Vec<u8>>) {
     let mut scratch = vec![0u8; 64 * 1024];
     loop {
         match pipe.read(&mut scratch) {
@@ -194,7 +194,8 @@ pub(crate) fn spawn_shell_command(
 
         // 两条管道各在自己的线程上抽干：写得多的命令不会因为缓冲区满而阻塞
         // （从而永远退不出去）；下面的循环只**保留**有上限的量。
-        let (chunk_tx, chunk_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let (chunk_tx, chunk_rx) =
+            std::sync::mpsc::sync_channel::<Vec<u8>>(zeroth::background::PIPE_QUEUE_CHUNKS);
         // 两条管道类型不同，各起一个抽干线程；句柄丢掉即分离，线程读到 EOF
         // 自然结束。
         let mut drains = Vec::new();
@@ -216,7 +217,10 @@ pub(crate) fn spawn_shell_command(
 
         // 等子进程；轮询是为了让 Esc（cancel）与 Ctrl+B 能及时生效。
         let status = loop {
-            while let Ok(chunk) = chunk_rx.try_recv() {
+            for chunk in chunk_rx
+                .try_iter()
+                .take(zeroth::background::PIPE_QUEUE_CHUNKS)
+            {
                 output.push(&chunk);
             }
             if cancel.is_cancelled() {
@@ -395,14 +399,15 @@ mod tests {
     }
 
     /// 让 `reader` 走一遍执行器等待循环用的「抽干 + 截断」。
-    fn drained(reader: impl io::Read, limit: usize) -> (Vec<u8>, bool) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        pump_pipe(reader, &tx);
-        drop(tx);
+    fn drained(reader: impl io::Read + Send, limit: usize) -> (Vec<u8>, bool) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let mut capped = Capped::new(limit);
-        while let Ok(chunk) = rx.try_recv() {
-            capped.push(&chunk);
-        }
+        std::thread::scope(|scope| {
+            scope.spawn(move || pump_pipe(reader, &tx));
+            for chunk in rx {
+                capped.push(&chunk);
+            }
+        });
         let overflowed = capped.overflowed;
         (capped.into_bytes(), overflowed)
     }

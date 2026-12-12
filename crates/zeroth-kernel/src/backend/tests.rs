@@ -1620,3 +1620,28 @@ fn promoted_companions_land_in_the_next_tools_array() {
         "the promoted companion must be offered next round: {offered:?}"
     );
 }
+
+#[test]
+fn fallback_never_switches_after_a_partial_reply() {
+    for field in ["content", "reasoning_content"] {
+        let port = sse_server(vec![SseAnswer {
+            frames: vec![delta_frame(field, "partial")],
+            cut: true,
+        }]);
+        let mut cfg = ModelConfig::fallback();
+        cfg.api_base = format!("http://127.0.0.1:{port}/v1");
+        cfg.api_key = Some("fixture".into());
+        let route = FallbackRoute::new(cfg.clone());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (outcome, _) = stream_routed_round(
+            &OpenAiClient::new(cfg),
+            &[ChatMessage::user("hi")],
+            &tx,
+            &CancelToken::new(),
+            0,
+            Some(&route),
+        );
+        assert!(matches!(outcome, RoundOutcome::Failed(_)));
+        assert_eq!(route.active_name(), None);
+    }
+}

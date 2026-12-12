@@ -347,17 +347,31 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
         ));
         return JobOutcome::failed(began);
     }
+    if let Some((provider, model)) = &options.fallback_model
+        && let Err(error) = session
+            .conversation
+            .models
+            .configure_fallback(provider, model)
+    {
+        let _ = session.shutdown();
+        write(&core::not_started(format, &error, began.elapsed()));
+        return JobOutcome::failed(began);
+    }
     session.report_held_for_review();
     let mut reporter = Reporter::new(format, options.verbose);
     let mut interrupted = None;
     let run_start = session.conversation.app.conversation.history.len();
     let mut emitted = run_start;
-    let start = session.conversation.run_start_info(resumed);
+    let mut start = session.conversation.run_start_info(resumed);
     write(&reporter.start(&start.as_start()));
     // A conversation past its window compacts before the prompt goes out —
     // the TUI's idle-boundary rule, run once here (docs/architecture/compact.md).
     session.after_headless_iteration(true);
-    let mut prompt = interrupted.is_none().then_some(prompt);
+    let mut prompt = Some(prompt);
+    // 只在任务自己的执行循环计时。收到任何片段或重试都不会重置截止时间。
+    let deadline = options
+        .max_seconds
+        .map(|seconds| Instant::now() + Duration::from_secs(u64::from(seconds.get())));
     // How long the run may sit with nothing left but background subagents
     // at work, and since when it has (docs/cli/headless.md).
     let agent_wait = core::agent_wait(std::env::var(core::AGENT_WAIT_ENV).ok().as_deref());
@@ -366,6 +380,10 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
     let mut replies = Vec::new();
     let mut background = Vec::new();
     while interrupted.is_none() {
+        if deadline.is_some_and(|limit| Instant::now() >= limit) {
+            interrupted = Some(RunOutcome::MaxSeconds);
+            break;
+        }
         if session.conversation.inflight.is_none()
             && let Some(prompt) = prompt.take()
         {
@@ -424,7 +442,10 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
             // The frame scheduler still ticks for a session that paints
             // nothing; its ticks are taken and dropped.
             Some(()) = session.draw_rx.recv() => {}
-            signal = signals.recv() => interrupted = Some(signal),
+            signal = signals.recv() => interrupted = Some(RunOutcome::Interrupted(signal)),
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(
+                deadline.unwrap_or_else(Instant::now),
+            )), if deadline.is_some() => interrupted = Some(RunOutcome::MaxSeconds),
             () = tokio::time::sleep_until(tokio::time::Instant::from_std(
                 agents_deadline.unwrap_or_else(Instant::now),
             )), if agents_deadline.is_some() => {}
@@ -435,7 +456,7 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
         // subagents — the idle boundary a follow-up turn will come out of.
         // A chunk only grows the live buffer; the next real event does the
         // recorder/gauge work (`docs/ops/performance.md`).
-        if !chunk_only {
+        if !chunk_only && interrupted.is_none() {
             let waiting = session.conversation.waiting_on_agents();
             session.after_headless_iteration(waiting);
         }
@@ -456,6 +477,12 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
     session
         .conversation
         .emit_settled(&mut reporter, run_start, &mut emitted);
+    if let Some(name) = session.conversation.models.active_fallback() {
+        write(&[core::warning(&format!(
+            "Primary request failed; switched to {name}"
+        ))]);
+        start.model = name;
+    }
     session.finish(
         &mut reporter,
         run_start,
@@ -661,7 +688,7 @@ impl Session<'_> {
         run_start: usize,
         start: &StartInfo,
         began: Instant,
-        interrupted: Option<i32>,
+        interrupted: Option<RunOutcome>,
         stopped_agents: &[String],
     ) -> JobOutcome {
         let denials: Vec<Denial> = self
@@ -688,10 +715,7 @@ impl Session<'_> {
             .history
             .get(run_start..)
             .unwrap_or_default();
-        let outcome = match interrupted {
-            Some(signal) => RunOutcome::Interrupted(signal),
-            None => RunOutcome::of(run, budget.spent()),
-        };
+        let outcome = interrupted.unwrap_or_else(|| RunOutcome::of(run, budget.spent()));
         let answer = core::final_answer(run);
         let usage = RunUsage::from(self.conversation.app.usage_since_launch());
         // A run that never got as far as its prompt has nothing recorded.

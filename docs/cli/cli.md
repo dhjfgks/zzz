@@ -14,7 +14,7 @@
 （`src/main.rs`）。这样 `--help` / `--version` 以及任何解析失败都在普通 cooked 模式
 的 stdio 上打印并退出：没有 TUI 闪一下，也没有 raw mode 需要回滚。
 
-其他常用参数：`--max-turns`（整轮里主代理回复的上限，`None` 无上限）、`--verbose`
+其他常用参数：`--max-turns`（整轮里主代理回复的上限，`None` 无上限）、`--max-seconds`（每项任务的执行秒数上限）、`--verbose`
 （每步写 stderr；安静的 stderr 只写失败与需要注意的事）、`-p` 无屏运行
 （`docs/cli/headless.md`）、`-p --jobs`（`docs/cli/batch.md`）。
 

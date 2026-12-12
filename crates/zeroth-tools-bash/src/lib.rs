@@ -1,4 +1,4 @@
-//! The `bash` tool family — the command runner and its running sessions.
+//! 命令工具族：执行前台命令并管理运行中的会话。
 //!
 //! `bash` starts a command in a terminal of its own and waits for it to settle;
 //! `bashsend` / `bashwait` / `bashkill` / `bashlist` work the sessions that
@@ -246,7 +246,7 @@ fn run_piped(
     // folds them in arrival order ([`PipeOutput`]) and streams the running
     // cell through `on_output`.
     let cap = TOOL_OUTPUT_MAX_BYTES;
-    let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>();
+    let (chunk_tx, chunk_rx) = mpsc::sync_channel::<Vec<u8>>(background::PIPE_QUEUE_CHUNKS);
     let out_pipe = child.stdout.take();
     let out_tx = chunk_tx.clone();
     let out_reader = std::thread::spawn(move || {
@@ -267,8 +267,8 @@ fn run_piped(
     let start = Instant::now();
     let mut timed_out = false;
     let status = loop {
-        // Absorb whatever output is available right now.
-        while let Ok(chunk) = chunk_rx.try_recv() {
+        // 持续输出时也要回到取消、超时和转后台检查。
+        for chunk in chunk_rx.try_iter().take(background::PIPE_QUEUE_CHUNKS) {
             output.absorb(&chunk, on_output);
         }
         if cancel.is_cancelled() {
@@ -357,14 +357,13 @@ fn run_piped(
     // looking for what it started (docs/tools/bash-tools.md).
     let stranded = !timed_out && subprocess::group_outlives(&child);
     subprocess::kill_process_group(&mut child);
-    let _ = out_reader.join();
-    let _ = err_reader.join();
-    // Drain any output buffered after the last poll, then settle the line
-    // still being drawn (never newline-terminated) so `on_output` has seen it
-    // all.
-    while let Ok(chunk) = chunk_rx.try_recv() {
+    // 队列满时读取线程仍在等待发送。先收完两路输出再等待线程退出，
+    // 否则最后一批数据可能让双方互相等待。
+    for chunk in chunk_rx {
         output.absorb(&chunk, on_output);
     }
+    let _ = out_reader.join();
+    let _ = err_reader.join();
     let combined = output.finish(on_output);
 
     if timed_out {
@@ -964,7 +963,7 @@ fn unknown_session_text(
 /// caller can merge and stream it. Draining to EOF (rather than stopping at a
 /// cap) keeps a chatty command from blocking on a full pipe; the caller bounds
 /// what it *retains*. Stops early if the receiver has hung up.
-fn drain_pipe(mut pipe: impl Read, tx: &mpsc::Sender<Vec<u8>>) {
+fn drain_pipe(mut pipe: impl Read, tx: &mpsc::SyncSender<Vec<u8>>) {
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         match pipe.read(&mut chunk) {

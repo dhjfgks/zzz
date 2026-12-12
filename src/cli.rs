@@ -1,5 +1,4 @@
-//! Command-line parsing: the half of the CLI that can be tested without a
-//! terminal (`docs/cli/cli.md`).
+//! 命令行参数的纯解析逻辑，无需启动终端即可测试。
 //!
 //! The session flags select what a launch opens: `--continue` the newest
 //! conversation under the current directory, `--resume <id>` a named one,
@@ -73,6 +72,10 @@ pub struct PrintOptions {
     /// `--max-turns`: cap on the lead agent's model replies for the whole
     /// run; `None` means unlimited.
     pub max_turns: Option<NonZeroUsize>,
+    /// 无屏任务的执行时间上限（秒），批处理逐项计时。
+    pub max_seconds: Option<std::num::NonZeroU32>,
+    /// 仅本次无屏执行允许使用的备用提供商和模型。
+    pub fallback_model: Option<(String, String)>,
     /// `--verbose`: write each step to stderr. Quiet stderr carries only
     /// failures and things needing attention.
     pub verbose: bool,
@@ -282,6 +285,16 @@ const MAIN_PAGE_DATA: PageData = PageData {
                     note: "Stop after N model replies",
                 },
                 Entry {
+                    word: "    --fallback-model",
+                    tail: " <P:M>",
+                    note: "Allow first-request failover to provider:model",
+                },
+                Entry {
+                    word: "    --max-seconds",
+                    tail: " <N>",
+                    note: "Stop each job after N seconds",
+                },
+                Entry {
                     word: "    --verbose",
                     tail: "",
                     note: "Log each step of the run to stderr",
@@ -454,6 +467,8 @@ where
     // Print-mode switches and their companions, each accepted once.
     let mut wants_print: Option<()> = None;
     let mut format: Option<OutputFormat> = None;
+    let mut seconds_cap = None;
+    let mut fallback_model = None;
     let mut turn_cap: Option<NonZeroUsize> = None;
     let mut log_steps: Option<()> = None;
     let mut batch: Option<PathBuf> = None;
@@ -527,6 +542,31 @@ where
                     format!("invalid --output-format \"{raw}\" (use text, json or stream-json)")
                 })?;
                 single_use(&mut format, parsed, "--output-format")?;
+                continue;
+            }
+            "--fallback-model" => {
+                let raw = value_of(&flag, attached, &mut args)?;
+                let (provider, model) = raw
+                    .split_once(':')
+                    .filter(|(p, m)| {
+                        !p.is_empty()
+                            && !m.is_empty()
+                            && !raw.chars().any(|c| c.is_whitespace() || c.is_control())
+                    })
+                    .ok_or_else(|| "--fallback-model needs provider:model".to_string())?;
+                single_use(
+                    &mut fallback_model,
+                    (provider.to_owned(), model.to_owned()),
+                    "--fallback-model",
+                )?;
+                continue;
+            }
+            "--max-seconds" => {
+                let raw = value_of(&flag, attached, &mut args)?;
+                let seconds = raw.parse::<std::num::NonZeroU32>().map_err(|_| {
+                    format!("--max-seconds needs a positive number of seconds, not \"{raw}\"")
+                })?;
+                single_use(&mut seconds_cap, seconds, "--max-seconds")?;
                 continue;
             }
             "--max-turns" => {
@@ -613,6 +653,8 @@ where
         Some(PrintOptions {
             output_format: format.unwrap_or_default(),
             max_turns: turn_cap,
+            max_seconds: seconds_cap,
+            fallback_model,
             verbose: log_steps.is_some(),
             jobs: batch,
             concurrency: workers,
@@ -622,6 +664,12 @@ where
         // Print-only flags are refused on a screen run rather than ignored.
         if format.is_some() {
             return Err("--output-format needs --print (-p)".to_string());
+        }
+        if fallback_model.is_some() {
+            return Err("--fallback-model needs --print (-p)".to_string());
+        }
+        if seconds_cap.is_some() {
+            return Err("--max-seconds needs --print (-p)".to_string());
         }
         if turn_cap.is_some() {
             return Err("--max-turns needs --print (-p)".to_string());
@@ -1151,6 +1199,52 @@ mod tests {
     }
 
     #[test]
+    fn fallback_is_explicit_and_preserves_model_tags() {
+        let want = headless(
+            Some("x"),
+            PrintOptions {
+                fallback_model: Some(("local".into(), "org/model:7b".into())),
+                ..PrintOptions::default()
+            },
+        );
+        assert_eq!(
+            cli(&["-p", "--fallback-model=local:org/model:7b", "x"]),
+            want
+        );
+        for args in [
+            &["--fallback-model=p:m", "x"][..],
+            &["-p", "--fallback-model=no-provider"],
+            &["-p", "--fallback-model=p:"],
+            &["-p", "--fallback-model=:m"],
+            &["-p", "--fallback-model=p:m", "--fallback-model=q:n"],
+        ] {
+            assert!(cli(args).unwrap_err().contains("--fallback-model"));
+        }
+    }
+
+    #[test]
+    fn seconds_budget_is_positive_unique_and_headless_only() {
+        let want = headless(
+            Some("x"),
+            PrintOptions {
+                max_seconds: std::num::NonZeroU32::new(10),
+                ..PrintOptions::default()
+            },
+        );
+        assert_eq!(cli(&["-p", "--max-seconds", "10", "x"]), want);
+        assert_eq!(cli(&["-p", "--max-seconds=10", "x"]), want);
+        for args in [
+            &["--max-seconds=2", "x"][..],
+            &["-p", "--max-seconds=0"],
+            &["-p", "--max-seconds=1.5"],
+            &["-p", "--max-seconds=4294967296"],
+            &["-p", "--max-seconds=1", "--max-seconds=2"],
+        ] {
+            assert!(cli(args).unwrap_err().contains("--max-seconds"));
+        }
+    }
+
+    #[test]
     fn max_turns_accepts_a_positive_count() {
         let want = |n: usize| {
             headless(
@@ -1362,6 +1456,8 @@ Print mode:
       --output-format <FORMAT>   text (the answer), json (one result object) or
                                  stream-json (one event per line)
       --max-turns <N>            Stop after N model replies
+      --fallback-model <P:M>     Allow first-request failover to provider:model
+      --max-seconds <N>          Stop each job after N seconds
       --verbose                  Log each step of the run to stderr
       --jobs <FILE>              Run FILE's JSONL jobs as concurrent sessions,
                                  one result object per job on stdout

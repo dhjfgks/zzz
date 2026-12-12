@@ -39,6 +39,10 @@ use zeroth_model::cancel::CancelToken;
 /// 这项功能出现之前的样子。详见 `docs/tools/background.md`。
 pub use zeroth_model::background::BgOrigin;
 
+/// 每条命令的两路输出共用八个槽位。读取器单块上限为 64 KiB，
+/// 因此队列最多暂存 512 KiB，满时只阻塞专用读取线程。
+pub const PIPE_QUEUE_CHUNKS: usize = 8;
+
 mod events;
 pub use events::{
     BgEvent, ClaimedExit, EndedSession, LaunchedTask, PendingNotice, SessionHandle, ShellNotice,
@@ -536,7 +540,7 @@ impl BackgroundRegistry {
 
         // 两个管道各用一条线程排空，防止能说会道的命令被写满的管道阻塞；原始
         // chunk 交给监控线程按到达顺序合并，形状与 `llm::exec::run_bash` 一致。
-        let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>();
+        let (chunk_tx, chunk_rx) = mpsc::sync_channel::<Vec<u8>>(PIPE_QUEUE_CHUNKS);
         if let Some(stdout) = child.stdout.take() {
             let tx = chunk_tx.clone();
             std::thread::spawn(move || drain_pipe(stdout, &tx));
@@ -631,7 +635,7 @@ impl BackgroundRegistry {
             let (reader, probe) = prepare_pty_handles(&mut session, File::try_clone)?;
             // 终端输出是单一流（stdout 与 stderr 共用），读到会话放开它（EIO）
             // 为止。
-            let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>();
+            let (chunk_tx, chunk_rx) = mpsc::sync_channel::<Vec<u8>>(PIPE_QUEUE_CHUNKS);
             std::thread::spawn(move || drain_pipe(reader, &chunk_tx));
             // 输入交给写入线程：程序不读时终端写入会阻塞，而调用方绝不能在持有
             // 状态时卡住。

@@ -1,4 +1,4 @@
-//! Drives `zeroth -p` as the real built binary with no terminal attached
+//! 在无终端环境中驱动真实二进制，验证无屏模式的输入、输出和退出状态。
 //! (`docs/cli/headless.md`): standard input, output and error are all pipes,
 //! exactly how cron, a CI runner or an n8n node invokes it. The regression
 //! behind this suite is the binary dying with `Device not configured` before it
@@ -502,6 +502,27 @@ fn answer_request(mut stream: TcpStream, log: &Mutex<Vec<String>>) {
     let Some((head, payload)) = read_http_request(&mut stream) else {
         return;
     };
+    // 本地双端实验：用独立密钥确认切换没有携带主端凭证。
+    if head.starts_with("POST") {
+        let request: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        let auth = head.to_lowercase();
+        let status = match request["model"].as_str() {
+            Some("fail-503") => Some("503 Service Unavailable"),
+            Some("fail-401") => Some("401 Unauthorized"),
+            Some("standby:v2") if !auth.contains("authorization: bearer backup-only") => {
+                Some("403 Forbidden")
+            }
+            _ => None,
+        };
+        if let Some(status) = status {
+            log.lock().unwrap().push(payload);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            return;
+        }
+    }
     let (kind, reply) = if head.starts_with("GET") {
         (
             "application/json",
@@ -1435,4 +1456,116 @@ fn the_rollout_explains_why_a_call_was_skipped() {
     assert_eq!(call["error_kind"], "approval_required", "{call}");
     assert!(call.get("exit_code").is_none(), "{call}");
     assert!(call.get("duration_ms").is_none(), "{call}");
+}
+
+#[test]
+fn seconds_budget_interrupts_a_silent_backend_and_reports_timeout() {
+    let sandbox = Sandbox::new("time-limit");
+    let began = Instant::now();
+    let out = sandbox
+        .command(&["-p", "--max-seconds=1", "--output-format=json", "wait"])
+        .env("ZEROTH_STALL_MS", "15000")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(124), "{}", stderr_text(&out));
+    assert!(began.elapsed() < Duration::from_secs(10));
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["subtype"], "error_max_seconds");
+    assert_eq!(result["is_error"], true);
+    assert!(result["error"].as_str().unwrap().contains("--max-seconds"));
+}
+
+#[test]
+fn each_batch_job_gets_its_own_seconds_budget() {
+    let sandbox = Sandbox::new("batch-time-limit");
+    let jobs = sandbox.dir("jobs.jsonl");
+    std::fs::write(&jobs, "{\"prompt\":\"one\"}\n{\"prompt\":\"two\"}\n").unwrap();
+    let output = sandbox
+        .command(&[
+            "-p",
+            "--jobs",
+            jobs.to_str().unwrap(),
+            "--concurrency",
+            "1",
+            "--max-seconds",
+            "1",
+        ])
+        .env("ZEROTH_STALL_MS", "10000")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(124), "{}", stderr_text(&output));
+    let reports: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(reports.len(), 2);
+    for report in reports {
+        assert_eq!(report["exit_code"], 124);
+        assert!(report["duration_ms"].as_u64().unwrap() >= 1000);
+    }
+}
+
+#[test]
+fn fallback_is_explicit_sticky_and_uses_its_own_credentials() {
+    for (model, keyed, switched) in [
+        ("fail-503", true, true),
+        ("fail-401", true, false),
+        ("stub-model", true, false),
+        ("fail-503", false, false),
+    ] {
+        let sandbox = Sandbox::new("fallback");
+        let primary = StubProvider::start();
+        let backup = StubProvider::start();
+        let mut cmd = sandbox.command(&[
+            "-p",
+            "--output-format=json",
+            "--permission-mode=manual",
+            "--max-turns=2",
+            "--max-seconds=8",
+            "--fallback-model=backup:standby:v2",
+            "make it",
+        ]);
+        primary.configure(&sandbox, &mut cmd);
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(sandbox.dir("providers.toml"))
+            .unwrap();
+        writeln!(
+            file,
+            "\n[providers.backup]\nname = \"Backup\"\n[providers.backup.kwargs]\napi_base = \"{}\"",
+            backup.base
+        )
+        .unwrap();
+        cmd.env("ZEROTH_MODEL", model)
+            .env("ZEROTH_API_KEY", "primary-only");
+        if keyed {
+            cmd.env("BACKUP_API_KEY", "backup-only");
+        }
+        let result = cmd.stdin(Stdio::null()).output().unwrap();
+        let report = &json_events(&result)[0];
+        assert_eq!(
+            result.status.success(),
+            switched || model == "stub-model",
+            "{model}: {report} {}",
+            stderr_text(&result)
+        );
+        assert_eq!(
+            backup.chat_requests().len(),
+            if switched { 2 } else { 0 },
+            "{model}"
+        );
+        if switched {
+            assert_eq!(primary.chat_requests().len(), 1);
+            assert_eq!(report["num_turns"], 2);
+            assert_eq!(report["model"], "backup:standby:v2");
+            assert_eq!(report["result"], "Done.");
+            assert!(!marker_exists(&sandbox));
+        }
+        if !keyed {
+            assert!(primary.chat_requests().is_empty());
+        }
+    }
 }

@@ -13,6 +13,8 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Changed
 
+- 模型响应的网络接收队列限制为 16 块，错误正文只保留前 64 KiB。
+- 限制命令原始输出队列容量，持续输出时仍按批检查中断、超时和后台交接。
 - 只读工具的重复提醒同时比对参数和文本结果，不再把不同段落或内容变化后的复验当成原地打转。
 - 后台输出和无屏模型文本按批消费，保留事件顺序，在控制事件后交还调度权。
 - 默认系统提示词按交付结果验收，视觉任务优先检查渲染效果；无屏运行在结束前收集验证结果。
@@ -21,6 +23,8 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Added
 
+- 无屏任务可显式指定 `--fallback-model provider:model`，首请求尚未输出时允许跨提供商切换。
+- 无屏运行新增 `--max-seconds`，支持每个批处理任务独立限时。超时取消并清理，返回退出码 124。
 - 重启时列出当前目录的中断会话和最后阶段，由用户选择是否接续。载入中断会话不回滚文件、不重放命令。
 - 新增仓库专属 NPC 角色 CodeBuddy：在 Issue / PR 评论里用
   `@yxxbc/ZZZ(CodeBuddy)` 呼唤，自带本项目人设与规矩；`.cnb.yml` 配好评论事件，

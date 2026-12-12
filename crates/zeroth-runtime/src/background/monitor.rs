@@ -43,7 +43,7 @@ impl MonitorHandle {
             self.replay(&prior, &mut fold, file.as_mut());
         }
         let status = loop {
-            while let Ok(chunk) = chunk_rx.try_recv() {
+            for chunk in chunk_rx.try_iter().take(PIPE_QUEUE_CHUNKS) {
                 self.absorb(&chunk, &mut fold, file.as_mut(), &mut screen);
             }
             if kill.is_cancelled() {
@@ -421,7 +421,7 @@ pub(super) fn read_in_time(queue: &crate::pty::spawn::InputQueue) -> bool {
 
 /// 将 `pipe` 读到 EOF，转发原始数据块（`llm::exec` 形态）。
 /// 接收方挂断时提前停止。
-pub(super) fn drain_pipe(mut pipe: impl Read, tx: &mpsc::Sender<Vec<u8>>) {
+pub(super) fn drain_pipe(mut pipe: impl Read, tx: &mpsc::SyncSender<Vec<u8>>) {
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         match pipe.read(&mut chunk) {

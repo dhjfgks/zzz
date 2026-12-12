@@ -876,6 +876,23 @@ pub(super) fn stream_round_with_provenance(
     cancel: &CancelToken,
     max_retries: u32,
 ) -> (RoundOutcome, bool) {
+    stream_routed_round(client, messages, tx, cancel, max_retries, None)
+}
+
+/// 主请求只有在第一次尝试尚未产生任何增量且遇到临时故障时才允许换路。
+pub(super) fn stream_routed_round(
+    primary: &OpenAiClient,
+    messages: &[ChatMessage],
+    tx: &UnboundedSender<StreamEvent>,
+    cancel: &CancelToken,
+    max_retries: u32,
+    fallback: Option<&FallbackRoute>,
+) -> (RoundOutcome, bool) {
+    use std::sync::atomic::Ordering;
+    let mut routed = fallback
+        .filter(|route| route.active.load(Ordering::Acquire))
+        .map(|route| primary.routed_to((*route.config).clone()));
+    let mut first = fallback.filter(|route| !route.tried.swap(true, Ordering::AcqRel));
     let mut pre_output_provider_error = false;
     // 成功尝试的结果（文本 + 工具调用）暂存在此，以便
     // 它在重试驱动器之后仍保留，后者只报告处置结果。
@@ -886,14 +903,13 @@ pub(super) fn stream_round_with_provenance(
     // 的可重试失败，以及在其发出内容后连接中断的情况：
     // `Retrying` 会作废失败的尝试，其消费者会撤回它
     // 流式发出的内容，因此重试绝不会重复已流出的文本 (docs/providers/offline.md)。
-    let attempt = || {
+    let mut request = |client: &OpenAiClient, sent: &mut bool| {
         let mut emitted = false;
         // 跟踪 thinking 阶段，使一段推理恰好打开一个
         // ThinkingStart，而其后的首段响应文本以一个
         // ThinkingEnd 关闭——状态行所期望的配对。
         let mut thinking = false;
         let result = {
-            let mut sent = false;
             let result = client.stream_chat_attempt(
                 messages.to_vec(),
                 cancel,
@@ -930,13 +946,13 @@ pub(super) fn stream_round_with_provenance(
                         }
                     }
                 },
-                &mut sent,
+                sent,
             );
             // `sent` 仅在请求认证后设置；成功的 HTTP
             // 流也可能从带内帧产生 LlmError::Api
             // （即便带有数字状态码），所以仅凭状态并不安全。
             pre_output_provider_error =
-                sent && !emitted && matches!(&result, Err(LlmError::Api { .. }));
+                *sent && !emitted && matches!(&result, Err(LlmError::Api { .. }));
             result
         };
         // 在仍处于 "thinking" 时完成的流（仅有推理、无
@@ -961,6 +977,21 @@ pub(super) fn stream_round_with_provenance(
             Err(e) => (AttemptResult::Failed(e), emitted),
         }
     };
+    let attempt = || {
+        let mut sent = false;
+        let result = request(routed.as_ref().unwrap_or(primary), &mut sent);
+        if let Some(route) = first.take()
+            && sent
+            && !cancel.is_cancelled()
+            && let (AttemptResult::Failed(error), false) = &result
+            && retry::is_retryable(error)
+        {
+            let backup = routed.insert(primary.routed_to((*route.config).clone()));
+            route.active.store(true, Ordering::Release);
+            return request(backup, &mut sent);
+        }
+        result
+    };
     match retry::run_attempts(tx, cancel, max_retries, attempt, retry::sleep_cancellable) {
         AttemptResult::Ok => {
             let mut outcome = captured.unwrap_or_default();
@@ -971,7 +1002,10 @@ pub(super) fn stream_round_with_provenance(
             if let Some(usage) = outcome.usage {
                 let _ = tx.send(StreamEvent::Usage(usage));
             }
-            let mut reasoning = client.provider_reasoning(&mut outcome);
+            let mut reasoning = routed
+                .as_ref()
+                .unwrap_or(primary)
+                .provider_reasoning(&mut outcome);
             let mut round = round_outcome(outcome);
             match &mut round {
                 RoundOutcome::ToolCalls { assistant, .. } => {

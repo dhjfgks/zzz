@@ -827,7 +827,7 @@ fn a_streamed_request_to_a_refused_port_is_unreachable() {
         std::io::Cursor::new(body),
         len,
     ));
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(RESPONSE_QUEUE_DEPTH);
     run_transport(req, &tx, &Reachability::new(client, &url));
     match rx.recv() {
         Ok(Err(LlmError::Unreachable { host, .. })) => {
@@ -2013,4 +2013,22 @@ fn a_pinned_model_drops_the_sessions_speed_tier_with_its_thinking_mode() {
     );
     let p = client.build_payload(&[ChatMessage::user("hi")]);
     assert!(p.get("service_tier").is_none(), "{p}");
+}
+
+#[test]
+fn response_backpressure_preserves_bytes_and_releases_on_cancel() {
+    let body = vec![b'x'; 8192 * (RESPONSE_QUEUE_DEPTH + 4) + 1];
+    let (tx, rx) = std::sync::mpsc::sync_channel(RESPONSE_QUEUE_DEPTH);
+    std::thread::scope(|scope| {
+        let mut bytes = body.as_slice();
+        scope.spawn(move || forward_response(&mut bytes, &tx));
+        let seen: Vec<u8> = rx.into_iter().flat_map(Result::unwrap).collect();
+        assert_eq!(seen, body);
+    });
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    tx.send(Ok(vec![0])).unwrap();
+    drop(rx);
+    let mut bytes = body.as_slice();
+    forward_response(&mut bytes, &tx);
+    assert_eq!(bytes.len(), body.len() - 8192);
 }
