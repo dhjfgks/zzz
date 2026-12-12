@@ -511,16 +511,15 @@ impl Conversation {
         self.app.count_user_input(&turn.prompt);
         self.app.count_input_images(turn.paths.len());
         self.clocks.start_turn();
-        // Keep the existing working-directory and settings behavior; headless
-        // and TUI still load the same instructions and memory before a turn.
-        if self.app.settings().project_docs
-            && let Ok(cwd) = std::env::current_dir()
-        {
+        // 记忆跟随会话的实际工作目录，不能在切换目录后又读回启动项目。
+        // 项目说明的开关不应影响独立的长期记忆刷新。
+        let cwd = self.work_dir.path();
+        if self.app.settings().project_docs {
             self.app
                 .set_user_instructions(project_doc::load_user_instructions_on_demand(&cwd));
-            self.app
-                .set_memory(super::config::load_memory_on_demand(&cwd));
         }
+        self.app
+            .set_memory(super::config::load_memory_on_demand(&cwd));
     }
 
     fn launch_user_turn(&mut self, turn: RecordedUserTurn) {

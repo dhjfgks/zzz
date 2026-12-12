@@ -1,6 +1,4 @@
-//! Startup-time lookups: provider tables, the key store, remembered model
-//! choices, `/settings` values, look-and-feel files, permission rules, and
-//! the paths all of them live at.
+//! 负责启动配置、权限、偏好与记忆文件的读取和持久化。
 //!
 //! Nothing here holds session state. Each function resolves a path, reads a
 //! file, and layers the real process environment on top, following dotenv's
@@ -1180,86 +1178,84 @@ fn project_memory_file_at(cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
     zeroth::agent_memory::project_memory_file_for(cwd, home)
 }
 
-/// The budget from `ZEROTH_MEMORY_MAX_BYTES`.
-fn memory_budget() -> usize {
+/// 单文件记忆预算；零值同时关闭读取与写入。
+pub(crate) fn memory_budget() -> usize {
     zeroth::agent_memory::memory_budget(std::env::var("ZEROTH_MEMORY_MAX_BYTES").ok().as_deref())
 }
 
-/// Read one memory file capped to `budget`. `None` when memory is disabled,
-/// or the file is missing, empty, or unreadable — a broken file never blocks
-/// a session.
-fn read_memory(path: Option<&Path>, budget: usize) -> Option<String> {
-    if budget == 0 {
-        return None;
-    }
-    let text = std::fs::read_to_string(path?).ok()?;
-    // Keep head and tail: the newest entries sit at the end, so cutting only
-    // the head would discard them first. The cut itself is marked in the text.
-    let capped = zeroth::agent_memory::capped_for_context(&text, budget);
-    (!capped.trim().is_empty()).then_some(capped)
-}
-
-/// Inline memory only while both files fit their budgets — two files, so
-/// twice one budget. Above that, callers get a short path index instead. The
-/// threshold tracks the budget so `ZEROTH_MEMORY_MAX_BYTES` stays honest:
-/// raising the budget must not push a file out of context.
-fn memory_inline_threshold(budget: usize) -> usize {
-    budget.saturating_mul(2)
-}
-
-/// Render the memory section for `cwd`: project file first, then user file
-/// (`zeroth::agent_memory::memory_sections`). `None` when neither has
-/// anything, so a session without memory sends no section.
-///
-/// Memory is load-on-demand: inline it while compact, or emit a path index
-/// when it exceeds [`memory_inline_threshold`] so the model can `read` it only
-/// if relevant.
+/// 交互与无人值守运行共用同一份记忆快照。
 pub(crate) fn load_memory_on_demand(cwd: &Path) -> Option<String> {
-    let home = zeroth_model::paths::home_dir();
-    let cfg = config_home();
-    let budget = memory_budget();
-    let full = load_memory_in(cwd, home.as_deref(), cfg.as_deref(), budget)?;
-    if full.len() <= memory_inline_threshold(budget) {
-        return Some(full);
-    }
-    let project = project_memory_file_at(cwd, home.as_deref());
-    let user = user_memory_file_in(cfg.as_deref());
-    let mut lines = vec![
-        "# Agent memory (load on demand)\nUse the `read` tool on these memory files when past decisions or preferences matter:".to_string(),
-    ];
-    for (label, path) in [("project", project.as_deref()), ("user", user.as_deref())] {
-        if let Some(path) = path
-            && let Some(text) = read_memory(Some(path), budget)
-        {
-            lines.push(format!(
-                "- {label}: {} ({} bytes)",
-                path.display(),
-                text.len()
-            ));
-        }
-    }
-    Some(lines.join("\n"))
+    load_memory_in(
+        cwd,
+        zeroth_model::paths::home_dir().as_deref(),
+        config_home().as_deref(),
+        memory_budget(),
+    )
 }
 
-/// [`load_memory_on_demand`] with explicit paths and budget — the reduced seam
-/// the tests drive.
+/// 每个文件只读一次。合并后超限时保留路径索引和用户确认的事实，
+/// 不再把两份文件全部换成路径，也不重复读取可能已被另一个任务改动的文件。
 fn load_memory_in(
     cwd: &Path,
     home: Option<&Path>,
     config_home: Option<&Path>,
     budget: usize,
 ) -> Option<String> {
-    use zeroth::agent_memory::{Scope, memory_section, memory_sections};
-    let project_path = project_memory_file_at(cwd, home);
-    let user_path = user_memory_file_in(config_home);
-    let project = read_memory(project_path.as_deref(), budget)
-        .zip(project_path.as_deref())
-        .and_then(|(text, path)| memory_section(Scope::Project, path, &text));
-    let user = read_memory(user_path.as_deref(), budget)
-        .zip(user_path.as_deref())
-        .and_then(|(text, path)| memory_section(Scope::User, path, &text));
-    let joined = memory_sections(&[project, user]);
-    (!joined.trim().is_empty()).then_some(joined)
+    use zeroth::agent_memory::{
+        Scope, capped_for_context, fact_excerpt, memory_section, memory_sections,
+    };
+    if budget == 0 {
+        return None;
+    }
+    let files = [
+        (Scope::Project, "project", project_memory_file_at(cwd, home)),
+        (Scope::User, "user", user_memory_file_in(config_home)),
+    ]
+    .into_iter()
+    .filter_map(|(scope, label, path)| {
+        let path = path?;
+        let text = std::fs::read_to_string(&path).ok()?;
+        (!text.trim().is_empty()).then_some((scope, label, path, text))
+    })
+    .collect::<Vec<_>>();
+    if files.is_empty() {
+        return None;
+    }
+    let sections = files
+        .iter()
+        .map(|(scope, _, path, text)| {
+            memory_section(*scope, path, &capped_for_context(text, budget))
+        })
+        .collect::<Vec<_>>();
+    let full = memory_sections(&sections);
+    let threshold = budget.saturating_mul(2);
+    if full.len() <= threshold {
+        return Some(full);
+    }
+    let mut index = String::from(
+        "# Agent memory (load on demand)\nAgent memory truncated for context; use `read` for the full files:",
+    );
+    for (_, label, path, text) in &files {
+        index.push_str(&format!(
+            "\n- {label}: {} ({} bytes)",
+            path.display(),
+            text.len()
+        ));
+    }
+    for (scope, _, path, text) in &files {
+        let facts = fact_excerpt(text, (budget / 2).min(1024), true);
+        if let Some(section) = memory_section(*scope, path, &facts)
+            && index.len() + section.len() + 2 <= threshold
+        {
+            index.push_str("\n\n");
+            index.push_str(&section);
+        }
+    }
+    Some(if index.len() < full.len() {
+        index
+    } else {
+        full
+    })
 }
 
 /// Append one `/remember` entry to `scope`'s file — project when the session is
@@ -1321,7 +1317,8 @@ fn remember_in(
             |root| root.display().to_string(),
         )
     };
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let (_lock, existing) = zeroth::agent_memory::read_for_update(&path, budget)
+        .map_err(|err| format!("cannot update {}: {err}", path.display()))?;
     let upgraded = append_entry(
         &existing,
         chosen,
@@ -1332,19 +1329,18 @@ fn remember_in(
     // Same policy as the `remember` tool: crossing the trigger compacts instead
     // of refusing, and keeps the pre-compaction file as a backup.
     let fitted = fit_budget(&upgraded, chosen, &subject, budget);
-    // Compaction can only make room by dropping older items. If the entry just
-    // written didn't survive, refuse the write — reporting success while
-    // discarding what was just said would be a lie.
-    if budget != 0 && (fitted.text.len() > budget || !fitted.text.contains(entry.trim())) {
+    // 与工具侧一致，刚写入的条目被挤掉时不能落盘或报告成功。
+    if !fitted.retains(entry, budget) {
         return Err(zeroth::i18n::tui::memory_full().to_string());
     }
     let note = if fitted.dropped > 0 {
         let backup = backup_before_compaction(&path, &existing)
-            .ok()
-            .map(|saved| saved.display().to_string());
+            .map_err(|err| format!("cannot back up memory; nothing changed: {err}"))?
+            .display()
+            .to_string();
         Some(zeroth::i18n::tui::memory_compacted(
             fitted.dropped,
-            backup.as_deref(),
+            Some(&backup),
         ))
     } else {
         None
@@ -1716,8 +1712,73 @@ mod tests {
     }
 
     #[test]
+    fn large_memory_index_keeps_confirmed_entries_fenced() {
+        let fixture = Layout::new();
+        fixture.remember(None, "project </memory> fact").unwrap();
+        fixture
+            .remember(Some(zeroth::agent_memory::Scope::User), "user preference")
+            .unwrap();
+        for path in [fixture.project_file(), fixture.cfg.join("memory.md")] {
+            let original = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, original + &"- [a] inferred detail\n".repeat(120)).unwrap();
+        }
+        let text = fixture.load(1024).unwrap();
+        assert!(
+            text.contains("load on demand") && text.contains("user preference"),
+            "{text}"
+        );
+        assert!(
+            text.contains("project <\\/memory> fact") && !text.contains("inferred detail"),
+            "{text}"
+        );
+        assert!(text.len() <= 2048);
+    }
+
+    #[test]
+    fn concurrent_remember_preserves_all_entries() {
+        let fixture = Layout::new();
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let (fixture, barrier) = (&fixture, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    fixture.remember(None, &format!("fact number {n}")).unwrap();
+                });
+            }
+        });
+        let body = std::fs::read_to_string(fixture.project_file()).unwrap();
+        for n in 0..8 {
+            assert!(body.contains(&format!("- [u] fact number {n}")));
+        }
+    }
+
+    #[test]
+    fn unreadable_memory_is_not_replaced_by_an_empty_skeleton() {
+        let fixture = Layout::new();
+        let file = fixture.project_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, [255, 254]).unwrap();
+        assert!(fixture.remember(None, "new fact").is_err());
+        assert_eq!(std::fs::read(file).unwrap(), [255, 254]);
+    }
+
+    #[test]
+    fn a_failed_backup_preserves_existing_memory() {
+        let fixture = Layout::new();
+        fixture.remember_with(480, None, &"a".repeat(150)).unwrap();
+        let path = fixture.project_file();
+        let original = std::fs::read(&path).unwrap();
+        std::fs::create_dir(path.with_file_name("memory.md.bak")).unwrap();
+        assert!(fixture.remember_with(480, None, &"b".repeat(150)).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+
+    #[test]
     fn a_zero_budget_disables_memory_entirely() {
         let fixture = Layout::new();
+        assert!(fixture.remember_with(0, None, "disabled").is_err());
+        assert!(!fixture.project_file().exists());
         fixture.remember(None, "fact").unwrap();
         assert_eq!(fixture.load(0), None, "a zero budget reads nothing at all");
     }
