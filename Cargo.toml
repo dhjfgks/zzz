@@ -1,6 +1,6 @@
 [package]
 name = "zeroth"
-version = "0.0.0-dev.20261212.1"
+version = "0.0.0-dev.20261212.2"
 edition = "2024"
 authors = ["BlackCat"]
 description = "Agent harness for coding, cybersecurity, and automation."
