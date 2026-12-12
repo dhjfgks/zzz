@@ -4,7 +4,9 @@
 
 # Zeroth
 
-**终端里的 AI 编程助手** —— 读代码、改文件、跑命令、验结果。
+**任务交给我，你放心 zzz。**
+
+终端里的 Agent Harness —— 读代码、改文件、跑命令、验结果。
 
 <p>
   <a href="https://cnb.cool/yxxbc/ZZZ/-/build"><img src="https://cnb.cool/yxxbc/ZZZ/-/badge/git/latest/ci/status/push" alt="CI"></a>
@@ -17,6 +19,8 @@
 <p>
   <a href="https://cnb.cool/yxxbc/ZZZ/-/releases">发布</a> &nbsp;·&nbsp;
   <a href="#安装">安装</a> &nbsp;·&nbsp;
+  <a href="docs/cli/sleep.md">睡觉模式</a> &nbsp;·&nbsp;
+  <a href="docs/state/agent-memory.md">长期记忆</a> &nbsp;·&nbsp;
   <a href="#快捷键">快捷键</a> &nbsp;·&nbsp;
   <a href="#赞助">赞助</a>
 </p>
@@ -98,6 +102,25 @@ api_base = "https://api.groq.com/openai/v1"
 | 搜索输入历史 | `Ctrl+R` | | 切到后台运行 | `Ctrl+B` |
 
 更细的说明直接在对话里问 —— 系统提示词带着当前构建的自我说明，会照着回答。
+
+## 睡觉模式
+
+> 以下功能以当前源码为准。若 `zeroth --help` 中没有 `--sleep`，请在本仓库运行 `cargo build --locked`，使用 `./target/debug/zeroth`。
+
+```sh
+zeroth --sleep "修复失败的测试，补上回归用例，复跑并独立验收。不要提交或推送。" > morning.json
+```
+
+默认每项最多 100 次主模型回复、3600 秒。保持机器唤醒；需要人工审批的操作会被拒绝。
+回来后看 `result` 和 `sleep_report`：退出码为 0 仅代表执行正常结束，不代表验收通过。
+[睡前设置与报告解读](docs/cli/sleep.md) · [批处理](docs/cli/batch.md) · [中断恢复](docs/state/resume.md)
+
+## 长期记忆与工作台
+
+- 在项目中输入 `/remember 测试前先构建本地依赖`，跨项目偏好用 `/remember --global 请用中文回答`。
+- `/compact` 压缩当前会话；[长期记忆](docs/state/agent-memory.md)保留跨会话事实。两者不会把历史授权变成新授权。
+- 有子代理时按 ↓ 展开[工作台](docs/ui/workspace.md)，用 ← / → 选择并按 Enter 进入，Esc 收起。
+- 可要求[只读验收代理](docs/agents/subagents.md)复核成果；支持视觉的模型可直接检查[简单 SVG 预览](docs/tools/tools.md)。
 
 ## 无界面模式
 

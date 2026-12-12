@@ -67,6 +67,8 @@ pub struct SessionArgs {
 /// without `-p` the parser rejects each of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PrintOptions {
+    /// 无人值守预设还要求启动时检查实际权限。
+    pub sleep: bool,
     /// `--output-format`: the reporting style.
     pub output_format: OutputFormat,
     /// `--max-turns`: cap on the lead agent's model replies for the whole
@@ -295,6 +297,11 @@ const MAIN_PAGE_DATA: PageData = PageData {
                     note: "Stop each job after N seconds",
                 },
                 Entry {
+                    word: "    --sleep",
+                    tail: "",
+                    note: "Implies -p: JSON, 100 replies, 3600s per job",
+                },
+                Entry {
                     word: "    --verbose",
                     tail: "",
                     note: "Log each step of the run to stderr",
@@ -467,6 +474,7 @@ where
     // Print-mode switches and their companions, each accepted once.
     let mut wants_print: Option<()> = None;
     let mut format: Option<OutputFormat> = None;
+    let mut sleep = None;
     let mut seconds_cap = None;
     let mut fallback_model = None;
     let mut turn_cap: Option<NonZeroUsize> = None;
@@ -527,6 +535,13 @@ where
                     return Err(format!("{flag} takes no value"));
                 }
                 single_use(&mut wants_print, (), "--print")?;
+                continue;
+            }
+            "--sleep" => {
+                if attached.is_some() {
+                    return Err(format!("{flag} takes no value"));
+                }
+                single_use(&mut sleep, (), "--sleep")?;
                 continue;
             }
             "--verbose" => {
@@ -649,8 +664,15 @@ where
         }
     }
 
-    let print = if wants_print.is_some() {
+    let sleep = sleep.is_some();
+    if sleep {
+        format.get_or_insert(OutputFormat::Json);
+        turn_cap = turn_cap.or(NonZeroUsize::new(100));
+        seconds_cap = seconds_cap.or(std::num::NonZeroU32::new(3600));
+    }
+    let print = if wants_print.is_some() || sleep {
         Some(PrintOptions {
+            sleep,
             output_format: format.unwrap_or_default(),
             max_turns: turn_cap,
             max_seconds: seconds_cap,
@@ -1223,6 +1245,48 @@ mod tests {
     }
 
     #[test]
+    fn sleep_defaults_do_not_override_explicit_limits() {
+        for args in [
+            &["--sleep=1"][..],
+            &["-p", "--sleep=1"],
+            &["-p", "--sleep", "--sleep"],
+        ] {
+            assert!(cli(args).unwrap_err().contains("--sleep"));
+        }
+        let options = PrintOptions {
+            sleep: true,
+            output_format: OutputFormat::Json,
+            max_turns: NonZeroUsize::new(100),
+            max_seconds: std::num::NonZeroU32::new(3600),
+            ..PrintOptions::default()
+        };
+        assert_eq!(cli(&["--sleep", "x"]), cli(&["-p", "--sleep", "x"]));
+        assert_eq!(
+            cli(&["-p", "--sleep", "x"]),
+            headless(Some("x"), options.clone())
+        );
+        assert_eq!(
+            cli(&[
+                "-p",
+                "--max-turns=2",
+                "--sleep",
+                "--max-seconds=3",
+                "--output-format=text",
+                "x"
+            ]),
+            headless(
+                Some("x"),
+                PrintOptions {
+                    max_turns: NonZeroUsize::new(2),
+                    max_seconds: std::num::NonZeroU32::new(3),
+                    output_format: OutputFormat::Text,
+                    ..options
+                }
+            )
+        );
+    }
+
+    #[test]
     fn seconds_budget_is_positive_unique_and_headless_only() {
         let want = headless(
             Some("x"),
@@ -1458,6 +1522,7 @@ Print mode:
       --max-turns <N>            Stop after N model replies
       --fallback-model <P:M>     Allow first-request failover to provider:model
       --max-seconds <N>          Stop each job after N seconds
+      --sleep                    Implies -p: JSON, 100 replies, 3600s per job
       --verbose                  Log each step of the run to stderr
       --jobs <FILE>              Run FILE's JSONL jobs as concurrent sessions,
                                  one result object per job on stdout

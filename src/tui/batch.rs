@@ -39,6 +39,8 @@ struct JobLine {
 /// run that failed, not a missing one.
 #[derive(Debug, serde::Serialize)]
 struct JobReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sleep_report: Option<zeroth::headless::SleepReport>,
     id: String,
     exit_code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,6 +57,7 @@ struct JobReport {
 impl JobReport {
     fn new(job: &Job, outcome: JobOutcome, log: Option<PathBuf>) -> Self {
         Self {
+            sleep_report: outcome.sleep_report,
             id: job.id.clone(),
             exit_code: outcome.exit_code,
             session_id: outcome.session_id,
@@ -67,9 +70,16 @@ impl JobReport {
     }
 }
 
-/// Run the jobs named by `--jobs` and return the process's exit status: 0
-/// when every job exited 0, the first failing job's status otherwise, or the
-/// signal's status when a Ctrl+C stopped the batch.
+/// 普通失败保留首个非零状态；信号中止整个批次，优先于单项错误。
+fn batch_status(previous: i32, next: i32) -> i32 {
+    if previous == 0 || (!matches!(previous, 130 | 143) && matches!(next, 130 | 143)) {
+        next
+    } else {
+        previous
+    }
+}
+
+/// 输出不可用时停止领取任务，已开始的会话仍按正常路径清理。
 pub(crate) fn run(startup: Startup) -> i32 {
     let options = startup.print.clone().unwrap_or_default();
     let Some(jobs_file) = options.jobs.clone() else {
@@ -138,21 +148,28 @@ pub(crate) fn run(startup: Startup) -> i32 {
         }
         drop(tx);
         let mut stdout = std::io::stdout().lock();
+        let mut output_failed = false;
         for report in rx {
-            if report.exit_code != 0 && exit == 0 {
-                exit = report.exit_code;
+            exit = batch_status(exit, report.exit_code);
+            // 继续排空有界队列，避免已启动的工作线程阻塞，并保留信号退出码。
+            if output_failed {
+                continue;
             }
-            match serde_json::to_string(&report) {
-                Ok(line) => {
-                    let _ = writeln!(stdout, "{line}");
-                    let _ = stdout.flush();
-                }
-                Err(err) => {
-                    eprintln!(
-                        "{}",
-                        zeroth::i18n::tui::job_result_serialize_failed(&err.to_string())
-                    )
-                }
+            let written = match serde_json::to_string(&report) {
+                Ok(line) => writeln!(stdout, "{line}")
+                    .and_then(|()| stdout.flush())
+                    .map_err(|err| {
+                        zeroth::i18n::tui::job_log_write_failed("stdout", &err.to_string())
+                    }),
+                Err(err) => Err(zeroth::i18n::tui::job_result_serialize_failed(
+                    &err.to_string(),
+                )),
+            };
+            if let Err(message) = written {
+                queue.lock().expect("the job queue").clear();
+                output_failed = true;
+                exit = batch_status(exit, 1);
+                eprintln!("{message}");
             }
         }
     });
@@ -324,6 +341,15 @@ fn log_name(index: usize, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signal_takes_precedence_over_earlier_failures() {
+        assert_eq!(batch_status(124, 1), 124);
+        assert_eq!(batch_status(1, 130), 130);
+        assert_eq!(batch_status(124, 143), 143);
+        assert_eq!(batch_status(130, 1), 130);
+        assert_eq!(batch_status(143, 130), 143);
+    }
 
     #[test]
     fn log_replaces_previous_output_only_after_completion() {

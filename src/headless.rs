@@ -371,6 +371,7 @@ pub fn not_started(format: OutputFormat, error: &str, duration: Duration) -> Vec
         num_turns: 0,
         duration_ms: milliseconds(duration),
         usage: RunUsage::default(),
+        sleep_report: None,
         permission_denials: &[],
     }))));
     out
@@ -480,9 +481,105 @@ pub struct RunStart<'a> {
     pub resumed: bool,
 }
 
+/// 无人值守报告只汇总本轮事件，不重复保存命令参数、文件内容和模型回复。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct SleepReport {
+    outcome: &'static str,
+    review: &'static str,
+    tool_calls: usize,
+    failed_tools: usize,
+    file_operations: usize,
+    agent_launches: usize,
+    permission_denials: usize,
+    stopped_shells: usize,
+    stopped_agents: usize,
+    needs_attention: bool,
+}
+
+impl SleepReport {
+    #[must_use]
+    pub fn collect(
+        run: &[HistoryItem],
+        outcome: &RunOutcome,
+        denials: usize,
+        shells: usize,
+        agents: usize,
+    ) -> Self {
+        use zeroth_model::{tools::ToolStatus, types::AgentStatus};
+        let mut report = Self {
+            outcome: outcome.subtype(),
+            review: "not_run",
+            tool_calls: 0,
+            failed_tools: 0,
+            file_operations: 0,
+            agent_launches: 0,
+            permission_denials: denials,
+            stopped_shells: shells,
+            stopped_agents: agents,
+            needs_attention: false,
+        };
+        for item in run {
+            match item {
+                HistoryItem::Tool(call) => {
+                    report.tool_calls += 1;
+                    report.failed_tools += usize::from(call.status == ToolStatus::Failed);
+                    let name = transport_name(&call.name);
+                    if matches!(name.as_ref(), "write" | "edit") && call.status == ToolStatus::Ok {
+                        report.file_operations += 1;
+                    }
+                    // 外部命令也可能改变验收对象，不根据命令行猜测是否只读。
+                    if report.review == "pass"
+                        && matches!(name.as_ref(), "write" | "edit" | "bash" | "bashsend")
+                    {
+                        report.review = "stale";
+                    }
+                }
+                HistoryItem::AgentGroup(group) => {
+                    report.agent_launches += group.agents.len();
+                    if report.review == "pass" {
+                        report.review = "stale";
+                    }
+                    for reviewer in group.agents.iter().filter(|a| a.agent_type == "acceptance") {
+                        report.review = if group.background
+                            || group.agents.len() != 1
+                            || reviewer.status != AgentStatus::Done
+                        {
+                            "inconclusive"
+                        } else {
+                            match reviewer.result.lines().next().map(str::trim) {
+                                Some("PASS")
+                                    if reviewer
+                                        .result
+                                        .lines()
+                                        .skip(1)
+                                        .any(|line| !line.trim().is_empty()) =>
+                                {
+                                    "pass"
+                                }
+                                Some("FAIL") => "fail",
+                                Some("BLOCKED") => "blocked",
+                                _ => "inconclusive",
+                            }
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+        report.needs_attention = *outcome != RunOutcome::Success
+            || denials != 0
+            || shells != 0
+            || agents != 0
+            || report.failed_tools != 0
+            || report.review != "pass";
+        report
+    }
+}
+
 /// 运行结束之后报告器需要的东西。
 #[derive(Debug, Clone, Copy)]
 pub struct RunEnd<'a> {
+    pub sleep_report: Option<SleepReport>,
     pub outcome: &'a RunOutcome,
     /// 本次历史里的 [`final_answer`]。
     pub answer: Option<&'a str>,
@@ -672,6 +769,11 @@ impl Reporter {
             }
         }
         out.extend(residue(end));
+        if self.kind == OutputFormat::Text
+            && let Some(report) = end.sleep_report
+        {
+            out.push(Emit::Stderr(format!("Sleep Mode: {} · review {} · {} file operations · {} failed tools · {} denials · needs attention: {}",report.outcome,report.review,report.file_operations,report.failed_tools,report.permission_denials,report.needs_attention)));
+        }
         if self.chatty {
             out.push(Emit::Stderr(end_footer(end)));
         } else if let Some(error) = end.outcome.error() {
@@ -1267,6 +1369,7 @@ fn result_json(end: &RunEnd<'_>) -> String {
         num_turns: end.num_turns,
         duration_ms: milliseconds(end.duration),
         usage: end.usage,
+        sleep_report: end.sleep_report,
         permission_denials: end.denials,
     }))
 }
@@ -1437,6 +1540,8 @@ struct ErrorWire<'a> {
 
 #[derive(serde::Serialize)]
 struct ResultWire<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sleep_report: Option<SleepReport>,
     subtype: &'static str,
     is_error: bool,
     result: &'a str,
@@ -1877,6 +1982,7 @@ mod tests {
 
     fn end_fixture<'a>(outcome: &'a RunOutcome, answer: Option<&'a str>) -> RunEnd<'a> {
         RunEnd {
+            sleep_report: None,
             usage: RunUsage {
                 output_tokens: 2_000,
                 input_tokens: 40_000,
@@ -2398,6 +2504,43 @@ mod tests {
             "{}",
             lines[3]
         );
+    }
+
+    #[test]
+    fn a_later_change_invalidates_a_foreground_pass() {
+        let mut group = AgentGroup {
+            batch: None,
+            timestamp: String::new(),
+            background: false,
+            agents: vec![AgentGroupEntry {
+                prompt: "inspect".into(),
+                id: "r".into(),
+                agent_type: "acceptance".into(),
+                description: "review".into(),
+                status: AgentStatus::Done,
+                result: "PASS".into(),
+                output: String::new(),
+                secs: 1,
+                tokens: 0,
+                tool_uses: 1,
+                tool_headers: Vec::new(),
+                call_id: None,
+                arguments: None,
+                position: None,
+            }],
+        };
+        let report =
+            |items: &[HistoryItem]| SleepReport::collect(items, &RunOutcome::Success, 0, 0, 0);
+        assert_eq!(
+            report(&[HistoryItem::AgentGroup(group.clone())]).review,
+            "inconclusive"
+        );
+        group.agents[0].result = "PASS\nChecked output.".into();
+        let mut run = vec![HistoryItem::AgentGroup(group)];
+        assert!(!report(&run).needs_attention);
+        run.push(tool_item("Edit", ToolStatus::Ok, "updated"));
+        assert_eq!(report(&run).review, "stale");
+        assert!(report(&run).needs_attention);
     }
 
     #[test]

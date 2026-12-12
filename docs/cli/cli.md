@@ -18,6 +18,10 @@
 （每步写 stderr；安静的 stderr 只写失败与需要注意的事）、`-p` 无屏运行
 （`docs/cli/headless.md`）、`-p --jobs`（`docs/cli/batch.md`）。
 
+## 睡觉模式
+
+`zeroth --sleep "任务"` 等价于 `zeroth -p --sleep "任务"`。默认给每项设置回复轮数和执行时限，并输出 JSON 报告。详见[睡觉模式](sleep.md)、[无屏模式](headless.md)和[批处理](batch.md)。
+
 ## 退出提示
 
 会话只要记下过对话，退出时打印一条可复用的命令（`resume_hint`，

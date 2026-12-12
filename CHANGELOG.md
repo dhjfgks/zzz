@@ -7,8 +7,21 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `zeroth --sleep` 隐含 `-p`，兼容 `zeroth -p --sleep`。使用有时间和轮次上限的无人值守预设，默认输出带复核意见与待处理标志的 JSON 报告，拒绝绕过权限门。
+- 多代理树优先显示失败和中断；聚焦会话栏展开可点击的代理工作台。
+- 写入或编辑 SVG 后检查标签结构；支持视觉的模型可直接收到简单静态 SVG 的 PNG 预览。
+- 新增独立的只读 `acceptance` 验收代理，同名项目定义无法覆盖它。
+- 超限记忆优先召回完整的用户确认事实，睡觉模式和交互会话共用相同规则。
+
 ### Fixed
 
+- TUI 状态栏在后台刷新 Git 分支和工作区状态，慢仓库不再因这项查询阻塞下一条消息。
+- 并发记忆写入不再互相覆盖，旧文件读取失败或压缩备份失败时保留原文件。零预算禁用内置读写，切换目录后按新项目刷新记忆。
+- 压缩拒绝用空白摘要替换历史，交接保留约束和验收证据；用户确认过的记忆按用户事实保留。
+- 批处理结果管道断开后停止领取新任务，先前的单项失败不再掩盖批次中断信号。
+- macOS 追加发布等待 CNB 首次发布完成，拒绝覆盖现有归档或合并不完整的校验索引。
 - 安装命令改由仓库自己提供（`cnb.cool/.../-/git/raw/main/install.sh`），不再依赖已停用的 `zeroth.yxxbc.bid`；`zeroth update` 打印的同一行也随之更正。
 - 安装脚本的默认仓库名从 `yxxbc/zeroth` 改为 `yxxbc/ZZZ`，`latest` 在 CNB 上改读发布徽章。
 - CNB Release 追加 macOS 产物时不再用只含本平台的 `SHA256SUMS` 覆盖共享索引。
