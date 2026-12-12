@@ -12,12 +12,17 @@ CNB 的 SaaS 构建节点只有 Linux（amd64/arm64），macOS 产物必须在 m
 ## 流程
 
 1. 推 tag `vX.Y.Z` 到 CNB。`tag_push` 流水线校验版本、跑 CI gate、构建 `x86_64-unknown-linux-gnu` 与 `aarch64-unknown-linux-gnu`、创建 Release 并上传，同时写入覆盖这两个产物的 `SHA256SUMS`。
-2. 同一 tag 推到 GitHub 镜像仓。`.github/workflows/macos-release.yml` 在 `macos-15` 上跑一个 job：rustup 装好两个 Apple target，`scripts/release.sh build` 分别构建，`verify` 检查架构、布局和 checksum，最后 `publish --append` 把两个 macOS 归档上传到同一个 Release。
+2. 同一 tag 推到 GitHub 镜像仓。`.github/workflows/macos-release.yml` 先在 `macos-15` 上构建：rustup 装好两个 Apple target，`scripts/release.sh build` 分别构建，`verify` 检查架构、布局和 checksum，保存 `macos-release` 产物。独立的 `publish` 任务在 Linux 上下载产物，仅在追加步骤使用密钥，通过 `publish --append` 上传到同一个 Release。
 3. 追加过程会下载线上已有的 `SHA256SUMS`，与本地的合并后重新上传。于是安装器从单一文件读到四个平台的校验和，用户只看到一个完整 Release。同名归档一律拒绝覆盖——修 bug 要发新版本。
+4. 上传完成后，工作流从公开下载地址回下载，验证校验清单、归档内容，并确认四个平台齐全。相同标签的发布串行执行。
 
-未配置 `CNB_RELEASE_TOKEN` 时，工作流只构建和校验，在 Actions 运行页面提供 `macos-release` 产物，不写入 CNB。
+## 权限与补发
 
-也可以手动补传：GitHub 仓库 Actions 页选 `macOS release` → Run workflow，填入已存在的 CNB tag。
+未配置 `CNB_RELEASE_TOKEN` 时，构建产物仍可下载，但 `publish` 明确失败。HTTP 401/403 时复查令牌有效期、目标仓库和 `repo-release:rw` 权限。使用 `gh secret list` 只能确认名称，不能证明权限有效。不要把令牌写入仓库或日志。
+
+若尚未上传任何 macOS 归档，配置好密钥后可选择 Re-run failed jobs，只重跑发布步骤。若已有部分归档，先检查附件和索引，不要强制覆盖。
+
+也可以手动补传：GitHub 仓库 Actions 页选 `macOS release` → Run workflow，选择 `main`，填入已存在的 CNB tag。这样使用新发布脚本，二进制仍从原标签构建，无需移动标签。
 
 ## 涉及的脚本改动
 

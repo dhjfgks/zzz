@@ -156,7 +156,8 @@ for a in json.load(sys.stdin).get("assets") or []:
 	grep -Fxq SHA256SUMS <<<"$asset_names" || not_ready
 	remote_sums="$(mktemp)"
 	trap 'rm -f "$release_meta" "$remote_sums" "$sums_file.new"' EXIT
-	curl -fsSL -H "Authorization: Bearer $token" \
+	# 公开下载不携带 API 凭据，避免主站拒绝请求或重定向时泄漏。
+	curl -fsSL --retry 2 \
 		-o "$remote_sums" "$web/$repo/-/releases/download/$tag/SHA256SUMS" ||
 		die "publish: could not read SHA256SUMS from $tag — refusing to overwrite the shared index"
 	python3 - "$release_meta" "$remote_sums" "$sums_file" >"$sums_file.new" <<'PY'

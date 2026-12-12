@@ -7,6 +7,10 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS 发布不再把缺少密钥误报为成功。公开下载校验清单不携带 API 令牌，追加后回下载验证四个平台，支持单独重跑发布步骤。
+
 ## [0.0.0-dev.20261212.2] - 2026-12-12
 
 ### Added
