@@ -24,7 +24,7 @@
 
 成功时把缓冲拼成摘要，追加一条 `Compaction` 标记：摘要、`before`/`after`
 （压缩前后 gauge 的 token 数）、`auto`、耗时与时间戳。回合以标记结束，不再额外
-产出助手消息。空白摘要按失败处理，保留原上下文，在下次用户回合前禁止自动重试。交接要求保留最新约束、验证证据、未完成项与待确认的副作用。标记在对话里显示为一行
+产出助手消息（流为空也照样落一条空摘要标记）。标记在对话里显示为一行
 `● Context compacted`（Ctrl+O 里有全文与前后 token）。
 
 ## 派生形状
@@ -74,7 +74,7 @@
   `compact_with_nothing_to_compact_is_rejected_with_a_toast`；
 - 缓冲与标记：`compact_chunks_divert_to_the_buffer_and_never_render`、
   `finish_compact_appends_the_marker_and_ends_the_turn_without_a_summary`、
-  `empty_summaries_preserve_history_and_block_immediate_retry`；
+  `a_compact_turn_with_no_streamed_text_still_appends_an_empty_marker`；
 - 失败不落标记：`esc_mid_compact_keeps_the_old_history_and_records_the_interrupt_notice`、
   `an_interrupted_compaction_keeps_no_receipt`、
   `a_backend_error_mid_compact_drops_the_buffer_and_records_the_notice`；

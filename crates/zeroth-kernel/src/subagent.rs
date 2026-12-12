@@ -1,4 +1,10 @@
-//! 发现子代理定义并初始化用户可编辑的默认类型。
+//! File-system side of subagent definitions (`docs/agents/subagents.md`):
+//! locate the `agents/*.md` files, and install the shipped defaults on first
+//! use.
+//!
+//! It is the counterpart of `zeroth_providers::skill`. All of the rules sit in
+//! the side-effect-free [`crate::subagents`] module; this file is only the
+//! adapter that reads and writes directories.
 
 use std::path::{Path, PathBuf};
 
@@ -163,20 +169,12 @@ pub fn seed_default_agents(dir: &Path) -> Vec<AgentFileError> {
 /// ([`AgentDefinition::is_builtin`]).
 #[must_use]
 pub fn builtin_agents() -> Vec<AgentDefinition> {
-    let mut agents = Vec::with_capacity(BUILTIN_FILES.len() + 1);
+    let mut agents = Vec::with_capacity(BUILTIN_FILES.len());
     for (file, contents) in BUILTIN_FILES {
         if let Ok(agent) = parse_agent(contents, &stem_of(Path::new(file))) {
             agents.push(agent);
         }
     }
-    // 验收角色不写入可编辑目录，避免同名项目定义扩大只读权限。
-    agents.push(
-        parse_agent(
-            include_str!("../../../prompts/agents/acceptance.md"),
-            "acceptance",
-        )
-        .expect("valid embedded acceptance agent"),
-    );
     agents
 }
 
@@ -267,7 +265,6 @@ pub fn with_builtins(
     found: (Vec<AgentDefinition>, Vec<AgentFileError>),
 ) -> (Vec<AgentDefinition>, Vec<AgentFileError>) {
     let (mut agents, errors) = found;
-    agents.retain(|agent| !agent.name.eq_ignore_ascii_case("acceptance"));
     for builtin in builtin_agents() {
         if !already_named(&agents, &builtin.name) {
             agents.push(builtin);
@@ -468,19 +465,9 @@ mod tests {
     #[test]
     fn the_builtins_parse_and_carry_the_documented_shape() {
         let builtins = builtin_agents();
-        assert_eq!(builtins.len(), 3);
-        let reviewer = &builtins[2];
-        for tool in ["read", "glob", "grep"] {
-            assert!(reviewer.tools.allows(tool));
-        }
-        for tool in ["bash", "write", "edit", "remember", "skill", "agent"] {
-            assert!(!reviewer.tools.allows(tool));
-        }
+        assert_eq!(builtins.len(), 2);
         let names: Vec<&str> = builtins.iter().map(|a| a.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [crate::agents::GENERAL_PURPOSE, "explore", "acceptance"]
-        );
+        assert_eq!(names, [crate::agents::GENERAL_PURPOSE, "explore"]);
 
         let general = &builtins[0];
         assert!(
@@ -521,17 +508,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write_definition(tmp.path(), "explore.md", "---\ndescription: Mine.\n---\n");
 
-        write_definition(
-            tmp.path(),
-            "acceptance.md",
-            "---\ndescription: Custom\ntools: Bash\n---\n",
-        );
         let (agents, _) = with_builtins(discover_agents(&[tmp.path().to_path_buf()]));
-        assert!(!agents.last().unwrap().tools.allows("bash"));
         let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(
             names,
-            ["explore", crate::agents::GENERAL_PURPOSE, "acceptance"],
+            ["explore", crate::agents::GENERAL_PURPOSE],
             "the found one keeps precedence; the missing one is appended"
         );
         assert_eq!(agents[0].description, "Mine.");

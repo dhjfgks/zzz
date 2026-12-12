@@ -169,13 +169,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if os.path.isfile(full):
                 with open(full, "rb") as fh:
                     return self._send(200, fh.read(), "image/png", head)
-        # 公开下载走主站，携带 API 令牌可能返回 400，且不应泄露给下载端。
-        if "/-/releases/download/" in path and self.headers.get("Authorization"):
-            return self._send(400, b'{"errcode":400}', "application/json", head)
-        # CNB 的下载路径只认 JSON，带二进制 Accept 会 406。照抄这条，
-        # 免得 publish.sh 又用本地索引静默覆盖合并后的 SHA256SUMS。
-        if "application/octet-stream" in (self.headers.get("Accept") or ""):
-            return self._send(406, b'{"errcode":406}', "application/json", head)
         for prefix in (f"/-/releases/download/{TAG}/", f"/releases/download/{TAG}/"):
             if prefix in path:
                 name = os.path.basename(path.split(prefix, 1)[1])

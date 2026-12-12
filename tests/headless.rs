@@ -62,36 +62,6 @@ mod scratch {
     }
 }
 
-#[test]
-fn sleep_reports_json_and_rejects_bypassed_permissions() {
-    let sandbox = Sandbox::new("sleep");
-    let args = ["--sleep", "hello"];
-    let result = sandbox.demo(&args);
-    assert!(result.status.success(), "{result:?}");
-    assert!(
-        serde_json::from_slice::<serde_json::Value>(&result.stdout)
-            .unwrap()
-            .is_object()
-    );
-    for (key, value) in [
-        ("ZEROTH_PERMISSIONS", "0"),
-        ("ZEROTH_PERMISSION_MODE", "master"),
-    ] {
-        let result = sandbox
-            .command(&args)
-            .env("ZEROTH_DUMMY", "1")
-            .env(key, value)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(!result.status.success());
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains("--sleep requires"),
-            "{result:?}"
-        );
-    }
-}
-
 impl Sandbox {
     const SUBDIRS: [&str; 6] = ["cfg", "sessions", "home", "skills", "agents", "work"];
 
@@ -710,34 +680,7 @@ fn model_reply(payload: &str) -> String {
             serde_json::json!({"choices": [{"delta": {"content": "The user ran a command."}}]}),
             serde_json::json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
         ]
-    } else if utterance.contains("REVIEW_PARENT_PROBE") {
-        call(
-            "agent",
-            serde_json::json!({"description":"Inspect fixture","prompt":"REVIEW_CHILD_PROBE","subagent_type":"acceptance","run_in_background":false}),
-        )
-    } else if utterance.contains("REVIEW_CHILD_PROBE") {
-        vec![
-            serde_json::json!({"choices":[{"delta":{"content":"PASS\nThe fixture matches."}}]}),
-            serde_json::json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
-        ]
-    } else if utterance.contains("AUTO_RASTER_PROBE") {
-        call(
-            "write",
-            serde_json::json!({"path":"art.svg","content":r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#}),
-        )
-    } else if utterance.contains("HEADLESS_SVG_PROBE") {
-        call(
-            "write",
-            serde_json::json!({"path":"test.svg","content":"<svg>"}),
-        )
-    } else if utterance.contains("SVG check: missing or unclosed") {
-        call(
-            "edit",
-            serde_json::json!({"path":"test.svg","old_string":"<svg>","new_string":"<svg/>"}),
-        )
-    } else if utterance.contains("SVG check: svg root and tag balance OK") {
-        call("read", serde_json::json!({"path":"fixture.png"}))
-    } else if tail["role"] == "tool" || utterance.contains("image_url") {
+    } else if tail["role"] == "tool" {
         vec![
             serde_json::json!({"choices": [{"delta": {"content": "Done."}}]}),
             serde_json::json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
@@ -941,46 +884,6 @@ fn continuing_keeps_the_project_reminder_at_the_front() {
 }
 
 #[test]
-fn sleep_injects_project_and_personal_memory_unless_disabled() {
-    for enabled in [true, false] {
-        let sandbox = Sandbox::new("sleep-memory");
-        let stub = StubProvider::start();
-        let project = sandbox.dir("work").join(".zeroth");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("memory.md"), "- [u] MEMORY_PROJECT_FIXTURE").unwrap();
-        std::fs::write(
-            sandbox.dir("cfg").join("memory.md"),
-            "- [u] MEMORY_USER_FIXTURE",
-        )
-        .unwrap();
-        let mut cmd = sandbox.command(&["--sleep", "--permission-mode", "manual", "make it"]);
-        stub.configure(&sandbox, &mut cmd);
-        if !enabled {
-            cmd.env("ZEROTH_MEMORY_MAX_BYTES", "0");
-        }
-        let result = cmd.stdin(Stdio::null()).output().unwrap();
-        assert!(result.status.success(), "{result:?}");
-        let requests = stub.chat_requests();
-        let request: serde_json::Value = serde_json::from_str(&requests[0]).unwrap();
-        for fact in ["MEMORY_PROJECT_FIXTURE", "MEMORY_USER_FIXTURE"] {
-            assert_eq!(requests[0].contains(fact), enabled, "{fact}");
-        }
-        assert_eq!(
-            request["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|t| t["function"]["name"] == "remember"),
-            enabled
-        );
-        assert_eq!(
-            json_events(&result)[0]["sleep_report"]["needs_attention"],
-            true
-        );
-    }
-}
-
-#[test]
 fn approval_required_is_refused_and_reported_to_the_model() {
     let sandbox = Sandbox::new("manual");
     let stub = StubProvider::start();
@@ -1088,91 +991,6 @@ fn max_turns_stops_before_the_unaffordable_reply() {
         stub.chat_requests().len(),
         1,
         "the second reply was never asked for"
-    );
-}
-
-#[test]
-fn automatic_svg_preview_is_delivered_to_a_known_vision_model() {
-    let sandbox = Sandbox::new("auto-svg");
-    let stub = StubProvider::start();
-    std::fs::write(
-        sandbox.dir("cfg").join("config.json"),
-        r#"{"provider":"stub","model":"stub-model","vision":true}"#,
-    )
-    .unwrap();
-    let result = backend_run(
-        &sandbox,
-        &stub,
-        &invocation(
-            None,
-            &["--sleep", "--permission-mode", "edit", "--max-turns=3"],
-            "AUTO_RASTER_PROBE",
-        ),
-    );
-    assert!(result.status.success(), "{result:?}");
-    let requests = stub.chat_requests();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[1].contains("data:image/png") && requests[1].contains("Static SVG preview"));
-    let wire = json_events(&result);
-    assert_eq!(wire[0]["sleep_report"]["review"], "not_run");
-    assert_eq!(wire[0]["sleep_report"]["file_operations"], 1);
-    assert_eq!(wire[0]["sleep_report"]["needs_attention"], true);
-}
-
-#[test]
-fn sleep_review_is_a_separate_read_only_request() {
-    let sandbox = Sandbox::new("sleep-review");
-    let stub = StubProvider::start();
-    let result = backend_run(
-        &sandbox,
-        &stub,
-        &invocation(None, &["--sleep", "--max-turns=4"], "REVIEW_PARENT_PROBE"),
-    );
-    assert!(result.status.success(), "{result:?}");
-    let requests = stub.chat_requests();
-    assert!(requests[0].contains("## Sleep Mode"));
-    let child = requests
-        .iter()
-        .find(|r| r.contains("Independently check the deliverable"))
-        .expect("reviewer request");
-    let body: serde_json::Value = serde_json::from_str(child).unwrap();
-    let tools = body["tools"].as_array().unwrap();
-    assert!(tools.iter().any(|t| t["function"]["name"] == "read"));
-    assert!(tools.iter().all(|t| matches!(
-        t["function"]["name"].as_str(),
-        Some("read" | "grep" | "glob")
-    )));
-    let wire = json_events(&result);
-    assert_eq!(wire[0]["sleep_report"]["review"], "pass", "{wire:?}");
-    assert_eq!(wire[0]["sleep_report"]["agent_launches"], 1);
-}
-
-#[test]
-fn svg_feedback_reaches_the_model_and_read_returns_pixels() {
-    let sandbox = Sandbox::new("svg-feedback");
-    let stub = StubProvider::start();
-    // 固定栅格图只验证像素回传，不把模拟模型当成真实渲染器。
-    image::RgbaImage::new(8, 8)
-        .save(sandbox.dir("work").join("fixture.png"))
-        .unwrap();
-    let result = backend_run(
-        &sandbox,
-        &stub,
-        &invocation(
-            None,
-            &["--sleep", "--permission-mode", "edit", "--max-turns=5"],
-            "HEADLESS_SVG_PROBE",
-        ),
-    );
-    assert!(result.status.success(), "{result:?}");
-    let requests = stub.chat_requests();
-    assert_eq!(requests.len(), 4);
-    assert!(requests[1].contains("missing or unclosed"));
-    assert!(requests[2].contains("tag balance OK. Not visually verified"));
-    assert!(requests[3].contains("data:image/"));
-    assert_eq!(
-        std::fs::read_to_string(sandbox.dir("work").join("test.svg")).unwrap(),
-        "<svg/>"
     );
 }
 
@@ -1656,40 +1474,6 @@ fn seconds_budget_interrupts_a_silent_backend_and_reports_timeout() {
     assert_eq!(result["subtype"], "error_max_seconds");
     assert_eq!(result["is_error"], true);
     assert!(result["error"].as_str().unwrap().contains("--max-seconds"));
-}
-
-#[test]
-fn broken_batch_output_stops_queued_jobs() {
-    let sandbox = Sandbox::new("batch-pipe");
-    let jobs = sandbox.dir("jobs.jsonl");
-    let logs = sandbox.dir("logs");
-    std::fs::write(
-        &jobs,
-        r#"{"prompt":"hello"}
-"#
-        .repeat(12),
-    )
-    .unwrap();
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    let output = sandbox
-        .command(&[
-            "-p",
-            "--jobs",
-            jobs.to_str().unwrap(),
-            "--concurrency=1",
-            "--out-dir",
-            logs.to_str().unwrap(),
-        ])
-        .env("ZEROTH_DUMMY", "1")
-        .stdin(Stdio::null())
-        .stdout(writer)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{}", stderr_text(&output));
-    assert_eq!(stderr_text(&output).matches("stdout").count(), 1);
-    // 一个正在输出，一个已排队，一个正在运行；其余任务不再启动。
-    assert!((1..=3).contains(&std::fs::read_dir(logs).unwrap().count()));
 }
 
 #[test]

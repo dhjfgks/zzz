@@ -106,25 +106,16 @@ else
 fi
 [ -n "$token" ] || die "publish: no CNB token — set CNB_TOKEN or CNB_TOKEN_FILE"
 
-# 只重试尚未创建或尚未上传索引的 Release，不能重试已经开始的上传。
-not_ready() {
-	warn "publish: $tag is not ready on CNB — waiting for the initial release and SHA256SUMS"
-	exit 75
-}
+# JSON 字符串转义：说明文字里可能有引号、反斜杠和换行。
+json_string() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
 
 existing_json=""
 release_meta="$(mktemp)"
-trap 'rm -f "$release_meta"' EXIT
-status="$(curl -sS -o "$release_meta" -w '%{http_code}' -H "Authorization: Bearer $token" -H "Accept: application/json" \
-	"$api/$repo/-/releases/tags/$tag")" || die "publish: release lookup failed"
-case "$status" in
-200)
+if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/json" \
+	"$api/$repo/-/releases/tags/$tag" >"$release_meta" 2>/dev/null; then
 	existing_json="$(cat "$release_meta")"
-	[ -n "$existing_json" ] || die "publish: empty release response"
-	;;
-404) if [ "$append" -eq 1 ]; then not_ready; fi ;;
-*) die "publish: release lookup returned HTTP $status" ;;
-esac
+fi
+rm -f "$release_meta"
 
 if [ -n "$existing_json" ] && [ "$append" -eq 0 ]; then
 	die "publish: $repo already has a release $tag — releases are immutable; cut a new version instead"
@@ -144,45 +135,36 @@ for a in json.load(sys.stdin).get("assets") or []:
 ')"
 	for asset in "${uploads[@]}"; do
 		name="$(basename "$asset")"
-		if grep -Fxq "$name" <<<"$asset_names"; then
+		if printf '%s\n' "$asset_names" | grep -Fxq "$name"; then
 			die "publish: $name is already on release $tag — refusing to overwrite"
 		fi
 	done
 
-	# 不要给 CNB 的下载路径发 Accept: application/octet-stream——它只认
-	# JSON，会回 406，这里就会静默退回“本地索引”把别的平台的条目抹掉。
-	# 2026-12-12 的 macOS 追加就这样只剩了两条 darwin 记录。
 	sums_file="$out_dir/SHA256SUMS"
-	grep -Fxq SHA256SUMS <<<"$asset_names" || not_ready
 	remote_sums="$(mktemp)"
-	trap 'rm -f "$release_meta" "$remote_sums" "$sums_file.new"' EXIT
-	# 公开下载不携带 API 凭据，避免主站拒绝请求或重定向时泄漏。
-	curl -fsSL --retry 2 \
-		-o "$remote_sums" "$web/$repo/-/releases/download/$tag/SHA256SUMS" ||
-		die "publish: could not read SHA256SUMS from $tag — refusing to overwrite the shared index"
-	python3 - "$release_meta" "$remote_sums" "$sums_file" >"$sums_file.new" <<'PY'
-import json, re, sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    assets = {a["name"]: a for a in json.load(f)["assets"] if a["name"].endswith(".tar.gz")}
+	if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/octet-stream" \
+		-o "$remote_sums" "$web/$repo/-/releases/download/$tag/SHA256SUMS" 2>/dev/null; then
+		python3 - "$remote_sums" "$sums_file" >"$sums_file.new" <<'PY'
+import sys
 rows = {}
-for path in sys.argv[2:]:
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            parts = line.split()
-            if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[0]) or parts[1] in rows:
-                sys.exit("publish: invalid or duplicate SHA256SUMS entry")
-            rows[parts[1]] = parts[0]
-    if path == sys.argv[2]:
-        if not assets or rows.keys() != assets.keys():
-            sys.exit("publish: SHA256SUMS does not match existing archives")
-        for name, asset in assets.items():
-            if asset.get("hash_algo") == "sha256" and asset.get("hash_value") != rows[name]:
-                sys.exit("publish: checksum mismatch for " + name)
+for path in sys.argv[1:3]:
+    try:
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2 and parts[1] not in rows:
+                    rows[parts[1]] = parts[0]
+    except OSError:
+        pass
 for name in sorted(rows):
     print('%s  %s' % (rows[name], name))
 PY
-	mv "$sums_file.new" "$sums_file"
-	info "merged SHA256SUMS from $tag and the local build"
+		mv "$sums_file.new" "$sums_file"
+		info "merged SHA256SUMS from $tag and the local build"
+	else
+		warn "no SHA256SUMS on release $tag — uploading the local copy"
+	fi
+	rm -f "$remote_sums" "$sums_file.new"
 else
 	# CNB 要求 target_commitish：tag 指向的提交；tag 还没在本地时用 HEAD。
 	target_commitish="$(git -C "$RELEASE_ROOT" rev-parse --verify "$tag^{commit}" 2>/dev/null || git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null || true)"
@@ -217,12 +199,10 @@ uploads=("${uploads[@]}" "$out_dir/SHA256SUMS")
 for asset in "${uploads[@]}"; do
 	name="$(basename "$asset")"
 	size="$(wc -c <"$asset" | tr -d ' ')"
-	overwrite=false
-	if [ "$name" = SHA256SUMS ]; then overwrite=true; fi
 	info "uploading $name ($size bytes)"
 	url_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
 		-H 'Content-Type: application/json' -H 'Accept: application/json' \
-		--data "{\"asset_name\":\"$name\",\"overwrite\":$overwrite,\"size\":$size}" \
+		--data "{\"asset_name\":\"$name\",\"overwrite\":true,\"size\":$size}" \
 		"$api/$repo/-/releases/$release_id/asset-upload-url")" ||
 		die "publish: could not get an upload URL for $name"
 	upload_url="$(printf '%s\n' "$url_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"])')"

@@ -1,4 +1,3 @@
-//! 验证模型后端的装配、工具和代理能力。
 use super::*;
 
 #[test]
@@ -311,7 +310,7 @@ fn agent_model_is_the_definitions_pinned_model_or_none_when_it_inherits() {
 #[test]
 fn every_backend_knows_the_built_in_agent_types() {
     // 边界从未交给定义的后端——嵌入方、实时测试——仍会
-    // 解析全部内置类型：`agent` 工具的
+    // 解析两个内置类型：`agent` 工具的
     // schema 将 `general-purpose` 命名为默认值，因此启动不得
     // 依赖某个文件已被找到 (`docs/agents/subagents.md`)。
     let backend = LlmBackend::configure(ModelConfig::fallback(), Some("be nice".into()), false);
@@ -319,16 +318,11 @@ fn every_backend_knows_the_built_in_agent_types() {
     assert!(config.definition(crate::agents::GENERAL_PURPOSE).is_some());
     let explore = config.definition("explore").expect("explore is built in");
     assert!(!explore.tools.allows("write"), "explore stays read-only");
-    let acceptance = config
-        .definition("acceptance")
-        .expect("acceptance is built in");
-    assert!(acceptance.tools.allows("read") && !acceptance.tools.allows("bash"));
     assert_eq!(
         config.definitions.names(),
         vec![
             crate::agents::GENERAL_PURPOSE.to_string(),
-            "explore".to_string(),
-            "acceptance".to_string()
+            "explore".to_string()
         ]
     );
 }

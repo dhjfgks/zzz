@@ -336,7 +336,8 @@ impl Session<'_> {
         // editing before the just-ended state is captured, and the loop never
         // waits on `git` (docs/state/checkpoint.md).
         let snapshotting = self.conversation.start_checkpoint_snapshot();
-        self.refresh_git_status();
+        let (git_branch, git_dirty) = super::host::git_status(&self.conversation.work_dir.path());
+        self.conversation.app.set_git_status(git_branch, git_dirty);
         self.settle_bg_completions();
         // A plan whose every task is completed retires here — the turn that
         // finished it showed the all-green rows, and from now on the list is
@@ -511,15 +512,16 @@ impl Conversation {
         self.app.count_user_input(&turn.prompt);
         self.app.count_input_images(turn.paths.len());
         self.clocks.start_turn();
-        // 记忆跟随会话的实际工作目录，不能在切换目录后又读回启动项目。
-        // 项目说明的开关不应影响独立的长期记忆刷新。
-        let cwd = self.work_dir.path();
-        if self.app.settings().project_docs {
+        // Keep the existing working-directory and settings behavior; headless
+        // and TUI still load the same instructions and memory before a turn.
+        if self.app.settings().project_docs
+            && let Ok(cwd) = std::env::current_dir()
+        {
             self.app
                 .set_user_instructions(project_doc::load_user_instructions_on_demand(&cwd));
+            self.app
+                .set_memory(super::config::load_memory_on_demand(&cwd));
         }
-        self.app
-            .set_memory(super::config::load_memory_on_demand(&cwd));
     }
 
     fn launch_user_turn(&mut self, turn: RecordedUserTurn) {

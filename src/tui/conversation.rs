@@ -37,7 +37,6 @@ use super::workers::{DeviceEvent, FileSearchResult, ModelFetch};
 
 /// One-shot background worker results multiplexed onto a single event-loop channel.
 pub(crate) enum WorkerEvent {
-    GitStatus(Option<String>, bool),
     FileMatches(FileSearchResult),
     ImagePaste(Result<PathBuf, String>),
     DiffResult(super::diff::DiffResult),
@@ -50,13 +49,6 @@ pub(crate) enum WorkerEvent {
         path: PathBuf,
         title: String,
     },
-}
-
-/// 状态栏最多同时跑一次 Git 查询；期间的刷新请求合并成一次补查。
-pub(crate) enum GitRefresh {
-    Idle,
-    Running,
-    Rerun,
 }
 
 /// One conversation's runtime state.
@@ -113,7 +105,6 @@ pub(crate) struct Conversation {
     pub(crate) paste_dir: PathBuf,
     /// Git review generation so closed reviews cannot reopen.
     pub(crate) diff_generation: u64,
-    pub(crate) git_refresh: GitRefresh,
     /// Shared channel for one-shot background worker results (`file_search`,
     /// `image_paste`, `diff`, `usage`).
     pub(crate) worker_tx: tokio::sync::mpsc::UnboundedSender<WorkerEvent>,

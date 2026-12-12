@@ -13,8 +13,6 @@ zeroth-tools = { path = "../zeroth-tools" }
 
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
-quick-xml = "0.39"
-resvg = { version = "0.45.1", default-features = false }
 tempfile = "3"
 
 [lints]

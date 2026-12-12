@@ -3,13 +3,6 @@
 `crates/zeroth-app/src/app/keys.rs`、`mod.rs` 与 theme 引用这一页（`docs/ui/workspace.md`）：
 拥有屏幕的**全屏模式**底部那条会话栏（session bar）。
 
-## 多代理工作台
-
-有代理时，按 ↓ 聚焦会话栏，标签上方展开最多五行，按 ← / → 跟随当前选择滚动。
-每行显示状态、任务；宽屏补充代理类型、最近活动、耗时、工具次数和 token。
-单击工作台行或按 Enter 切换代理，Esc 或 ↑ 收起。最底行仍是原有标签，
-不会因面板展开改变点击位置。只在聚焦时占用额外行数。
-
 ## 形状与按键
 
 - `SESSION_TAB_WIDTH = 28`，`SESSION_BAR_ROWS = 1`（`crates/zeroth-ui/src/ui/theme/chrome.rs`）；

@@ -1,4 +1,4 @@
-//! 负责终端会话的启动装配与退出清理。
+//! Startup assembly and teardown for the terminal session.
 //!
 //! Each step in [`Session::bootstrap`] depends on the one before it, so the
 //! sequence reads as a single narrative rather than a set of independent
@@ -74,7 +74,6 @@ impl<'t> Session<'t> {
         // but show nothing and have nobody to answer prompts. The headless
         // loop owns prompt submission; here the flag only suppresses the
         // pieces that exist for a screen.
-        let sleep = print.as_ref().is_some_and(|options| options.sleep);
         let headless = print.is_some();
         let headless_verbose = print.as_ref().is_some_and(|options| options.verbose);
         let round_budget =
@@ -256,18 +255,6 @@ impl<'t> Session<'t> {
         // until answered.
         let _t = super::timing::TimingGuard::new("startup.permissions");
         let permissions = PermissionStore::open(&cwd, permission_mode);
-        // 检查配置、环境变量和启动参数合并后的权限，批处理的每项也走这里。
-        if sleep
-            && matches!(
-                permissions.mode(),
-                None | Some(zeroth::permission::PermissionMode::Master)
-            )
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "--sleep requires enabled permissions in manual, edit or auto mode",
-            ));
-        }
         if let Some(gate) = permissions.gate() {
             // A write or edit that leaves the project still asks, even in
             // auto or edit mode (`docs/state/permissions.md`).
@@ -519,7 +506,6 @@ impl<'t> Session<'t> {
             &settings,
             hook_setup,
             round_budget.as_ref(),
-            sleep,
             host,
             Some(&work_dir),
         );
@@ -649,7 +635,6 @@ impl<'t> Session<'t> {
                 worker_tx,
                 worker_rx,
                 diff_generation: 0,
-                git_refresh: super::conversation::GitRefresh::Idle,
                 paste_dir,
                 device_tx,
                 device_rx,
@@ -825,7 +810,8 @@ impl<'t> Session<'t> {
         // set_clock pattern: the pure core never reads the environment) —
         // docs/ui/footer.md — together with the system prompts and the gauge.
         self.sync_backend_info();
-        self.refresh_git_status();
+        let (git_branch, git_dirty) = super::host::git_status(&self.conversation.work_dir.path());
+        self.conversation.app.set_git_status(git_branch, git_dirty);
         // The thinking state `config.json` recorded for this exact selection, so
         // the Ctrl+T cycle starts where it left off (docs/providers/reasoning.md).
         let thinking = self.conversation.models.take_thinking_seed();

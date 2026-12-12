@@ -6,11 +6,6 @@
 `crates/zeroth-app/src/app/agent.rs` 与 `crates/zeroth-ui` 的 agent 视图里。
 类型定义本身见 `docs/agents/subagents.md`，伴随工具见 `docs/agents/agent-tools.md`。
 
-## 多代理实时进度
-
-前台组标题按失败、中断、运行、等待、完成汇总非零计数。全部运行时保留原来的简短标题。
-有异常时圆点保持红色，不随活动脉冲消失。窄屏先隐藏展开提示，再截断标题，树行顺序不变。
-
 ## 一次调用启动什么
 
 参数只有四个：`description`（3–5 个词，给花名册和通知用）、`prompt`、可选的

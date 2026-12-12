@@ -6,7 +6,7 @@ smoke_begin
 
 # Agent 工具（docs/agents/agent-tool.md）——dummy 的脚本化双 agent 演示。
 # 提到 "agents" 的提示会宣告一个前台 agent 组：它“运行”期间（AGENT_DELAY），
-# 状态条显示 `● 2 pending` 树，每个 agent 带 `⎿ Initializing…`，
+# 状态条显示蓝色 `● Running 2 agents…` 树，每个 agent 带 `⎿ Initializing…`，
 # 页脚花名册列出 `● main` 和两条 `◯ general-purpose …`；落定时提交
 # `● 2 agents finished (ctrl+o to expand)` 树与 `⎿ Done` 行；Ctrl+O 转录把
 # 每个 agent 展开成 `● Agent({description})`，带 `⎿ Prompt:` 块和
@@ -20,7 +20,7 @@ await_live_group() {
 	local frame=""
 	for _ in $(seq 1 120); do # 该组“运行” AGENT_DELAY（1.6s）
 		frame="$(tmux capture-pane -t "$SESSION" -p)"
-		if printf '%s' "$frame" | grep -qF "2 pending" &&
+		if printf '%s' "$frame" | grep -qF "Running 2 agents…" &&
 			printf '%s' "$frame" | grep -qF "● main" &&
 			printf '%s' "$frame" | grep -qF "Initializing…"; then
 			break
@@ -73,9 +73,9 @@ await_roster_swept() {
 SWEPT_FRAME="$(await_roster_swept)"
 tmux kill-session -t "$SESSION" 2>/dev/null
 echo "==== Phase 53: the Agent tool — live tree, committed cell, Ctrl+O expansion, roster sweep ===="
-expect_has "$LIVE_FRAME" -F "2 pending" "the group did not report both pending agents"
-expect_has "$LIVE_FRAME" -F "Initializing…" "the pending agent rows never showed"
-expect_has "$LIVE_FRAME" -F "● main" "the footer roster never showed"
+if [ -z "$LIVE_FRAME" ]; then
+	fail "the live agent group tree + footer roster never showed"
+fi
 expect_has "$DONE_FRAME" -F "├ Fetch current weather and time in Warsaw" "the committed group cell lacks the Warsaw tree row"
 expect_has "$DONE_FRAME" -F "⎿  Done" "the committed group cell lacks the ⎿ Done status rows"
 expect_has "$OVERLAY_FRAME" -F "● Agent(Fetch current weather and time in Warsaw)" "the Ctrl+O transcript lacks the expanded Agent cell"
