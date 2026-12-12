@@ -107,6 +107,22 @@ $:
                 scripts/release.sh notes "$version" > release-notes.md
                 scripts/release.sh publish "$version" dist --notes release-notes.md --dry-run
 
+# 仓库专属 NPC（@yxxbc/ZZZ(CodeBuddy)）被 @ 时的行为：默认镜像 + npc:go。
+# 提示词与项目规矩来自 .cnb/settings.yml 的角色定义；仅对该角色生效。
+CodeBuddy:
+  issue.comment@npc:
+    - docker:
+        image: cnbcool/default-npc:latest
+      stages:
+        - name: npc go
+          type: npc:go
+  pull_request.comment@npc:
+    - docker:
+        image: cnbcool/default-npc:latest
+      stages:
+        - name: npc go
+          type: npc:go
+
 main:
   # 工作区闸门：格式化、Clippy、测试与文档。
   push:
