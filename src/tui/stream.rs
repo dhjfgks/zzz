@@ -532,17 +532,13 @@ impl Session<'_> {
         // 随后像每个回合结束一样快照并排空队列，compress 期间排队的批次
         // 因此建立在压缩后的上下文上。回合的实际耗时写进标记，让单元格
         // 显示压缩花了多久。
-        if self
-            .conversation
-            .app
-            .finish_compact(
-                self.conversation
-                    .clocks
-                    .turn_start
-                    .map_or(0, |start| start.elapsed().as_secs()),
-            )
-            .is_some()
-        {
+        if self.conversation.app.is_compacting() {
+            let elapsed = self
+                .conversation
+                .clocks
+                .turn_start
+                .map_or(0, |start| start.elapsed().as_secs());
+            let _ = self.conversation.app.finish_compact(elapsed);
             self.settle_bg_completions();
             self.conversation.clocks.end_turn();
             return true;
