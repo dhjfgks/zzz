@@ -718,6 +718,7 @@ impl<'t> Session<'t> {
         // is why `/login` and `/model` say it again whenever they open.
         let provider_issues = session.conversation.models.take_provider_issues();
         session.report_provider_issues(&provider_issues);
+        let fresh = startup.is_none() && prompt.is_none();
         let picker = session.apply_startup(startup);
         // The capability probe for whatever model the session ended up on —
         // the directory's entry, or a resumed conversation's own.
@@ -737,6 +738,7 @@ impl<'t> Session<'t> {
         // fire below stays queued until then.
         let reviewing = session.open_startup_review();
         session.paint_first_frame(picker)?;
+        let picker = picker || (fresh && !reviewing && session.offer_recovery()?);
         // SessionStart (docs/tools/hooks.md), in the background as the session
         // opens — timing: the user can type at once, and the
         // first turn (a [PROMPT]'s below included) waits for the hooks so
@@ -1036,6 +1038,7 @@ impl<'t> Session<'t> {
                 // The code reset runs on a worker (docs/state/checkpoint.md);
                 // `on_restore_done` reports it, ahead of the first paint.
                 let _restoring = !self.screen.is_headless()
+                    && super::recovery::phase(self.conversation.recorder.root(), &path).is_none()
                     && self
                         .conversation
                         .restore_final_checkpoint(&session_checkpoints);
@@ -1280,6 +1283,7 @@ impl<'t> Session<'t> {
             &self.conversation.app.conversation.history,
             self.conversation.app.history_generation(),
         );
+        self.conversation.sync_recovery();
         // Tell the herdr pane what the session is doing now (docs/architecture/herdr.md) —
         // after the recorder sync, so a conversation's first message reports
         // the session id its file was just created under. A compare when

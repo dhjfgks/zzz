@@ -713,9 +713,13 @@ impl Session<'_> {
         // A snapshot from the conversation being replaced is stale.
         self.conversation.invalidate_checkpoints();
         // The code reset runs on a worker; `on_restore_done` toasts it.
-        let _restoring = self
-            .conversation
-            .restore_final_checkpoint(&session_checkpoints);
+        // 中断时最后一份快照可能早于已落盘的修改，不能用它覆盖现场。
+        let interrupted =
+            super::recovery::phase(self.conversation.recorder.root(), &path).is_some();
+        let _restoring = !interrupted
+            && self
+                .conversation
+                .restore_final_checkpoint(&session_checkpoints);
         // The loaded pictures — a paste's size, a file gone since the session
         // was recorded — are looked for by the purge rebuild below, which is
         // what lays the history out (`docs/ui/images.md`).
@@ -766,6 +770,16 @@ impl Session<'_> {
         // Last, so the actionable failure outranks the confirmation.
         if let Some(failure) = model.failure {
             self.toast(failure, ToastKind::Error);
+        } else if interrupted {
+            let hint = match zeroth::i18n::lang() {
+                zeroth::i18n::Lang::Zh => {
+                    "已载入历史，未回滚文件或重放命令。请核对现场后输入下一步。"
+                }
+                zeroth::i18n::Lang::En => {
+                    "History loaded. No rollback or replay. Review changes before continuing."
+                }
+            };
+            self.toast(hint.to_string(), ToastKind::Info);
         }
         Ok(())
     }

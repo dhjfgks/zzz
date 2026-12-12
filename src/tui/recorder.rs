@@ -48,6 +48,7 @@ pub(crate) struct SessionRecorder {
     /// (`docs/state/resume.md`). Dropping it releases the conversation for the
     /// next process that wants to continue it.
     lease: Option<super::lease::SessionLease>,
+    phase: Option<super::recovery::Phase>,
     /// Count of history items already present in the file.
     items_on_disk: usize,
     /// A resumed file ended without a final newline — a torn write. The next
@@ -126,6 +127,18 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl SessionRecorder {
+    /// 仅阶段变化时写入。仅浏览中断会话不清除标记，直到新回合结算。
+    pub(super) fn record_phase(&mut self, phase: Option<super::recovery::Phase>) {
+        if self.phase == phase || self.lease.is_none() {
+            return;
+        }
+        if let (Some(root), Some(path)) = (self.root(), self.active_path())
+            && super::recovery::record(root, path, phase).is_ok()
+        {
+            self.phase = phase;
+        }
+    }
+
     /// `id` belongs to the first conversation — the startup id, shared by
     /// its rollout, temp tree and hook payloads until `/clear` or `/resume`
     /// moves the conversation on.
@@ -140,6 +153,7 @@ impl SessionRecorder {
             sessions_dir: sessions_root(),
             current: None,
             lease: None,
+            phase: None,
             items_on_disk: 0,
             mend_newline: false,
             checkpoint_log: Vec::new(),
@@ -324,6 +338,7 @@ impl SessionRecorder {
     /// `/clear` begins a new session: the next recorded item creates a new
     /// file, and the old file keeps what it had.
     pub(crate) fn start_new(&mut self) {
+        self.phase = None;
         self.current = None;
         self.items_on_disk = 0;
         self.mend_newline = false;
@@ -371,6 +386,7 @@ impl SessionRecorder {
     ) {
         // Kept for as long as this session owns the file: dropping it is what
         // lets another process open the conversation (`docs/state/resume.md`).
+        self.phase = None;
         self.lease = Some(lease);
         self.current = Some((path, meta));
         self.items_on_disk = recorded;

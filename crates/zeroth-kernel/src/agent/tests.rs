@@ -4926,9 +4926,20 @@ fn repeat_tracker_warns_on_duplicate_readonly_calls() {
         name: "Read".into(),
         arguments: r#"{"path":"src/main.rs","offset":1,"limit":100}"#.into(),
     };
-    assert!(tracker.record_and_note(&call).is_none());
-    let note = tracker.record_and_note(&call);
+    assert!(tracker.record_and_note(&call, "first").is_none());
+    let note = tracker.record_and_note(&call, "first");
     assert!(note.is_some(), "second identical Read should trigger note");
+    assert!(tracker.record_and_note(&call, "modified").is_none());
+    assert!(tracker.record_and_note(&call, "modified").is_some());
+    assert!(tracker.record_and_note(&call, "first").is_none());
+    for offset in 2..6 {
+        let slice = ToolCallRequest {
+            id: offset.to_string(),
+            name: "read".into(),
+            arguments: format!(r#"{{"path":"src/main.rs","offset":{offset}}}"#),
+        };
+        assert!(tracker.record_and_note(&slice, "first").is_none());
+    }
 }
 
 #[test]

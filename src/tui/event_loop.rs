@@ -45,15 +45,27 @@ use super::Session;
 use super::actions::Flow;
 use super::startup::Startup;
 
-/// Most reply events folded in one loop iteration. A fast model can put far
-/// more than this in the unbounded reply channel; the cap keeps input and the
-/// draw branch responsive between batches.
-const REPLY_BATCH_MAX: usize = 128;
-
-/// How long one iteration may spend draining reply events. Two milliseconds is
-/// the urgent-key floor: a burst never holds a keystroke longer than its own
-/// frame budget.
-const REPLY_BATCH_BUDGET: Duration = Duration::from_millis(2);
+/// 每轮限制事件数和取出时间，不等待后续片段。调用方可在控制事件后
+/// 立即交还调度权，避免越过回合切换或后台进程退出边界。
+pub(super) fn ready_batch<T>(
+    first: T,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<T>,
+    batch: &mut Vec<T>,
+    can_continue: impl Fn(&T) -> bool,
+) {
+    debug_assert!(batch.is_empty());
+    let deadline = Instant::now() + Duration::from_millis(2);
+    let mut event = first;
+    loop {
+        let more = can_continue(&event);
+        batch.push(event);
+        if !more || batch.len() >= 128 || Instant::now() >= deadline {
+            break;
+        }
+        let Ok(next) = rx.try_recv() else { break };
+        event = next;
+    }
+}
 
 /// Run the app to completion.
 ///
@@ -96,6 +108,7 @@ pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Optio
     let mut wakeups = super::wakeups::Trace::from_env();
     // 批次消费完后复用空间，稀疏流不必为每片预留整批容量。
     let mut events = Vec::new();
+    let mut background = Vec::new();
     loop {
         wakeups.tick();
         // A streamed text chunk only appends to the live buffer. It does not
@@ -125,14 +138,7 @@ pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Optio
             //    bookkeeping then runs once per batch instead of once per
             //    delta.
             Some(event) = session.conversation.reply_rx.recv() => {
-                events.push(event);
-                let deadline = Instant::now() + REPLY_BATCH_BUDGET;
-                while events.len() < REPLY_BATCH_MAX && Instant::now() < deadline {
-                    match session.conversation.reply_rx.try_recv() {
-                        Ok(next) => events.push(next),
-                        Err(_) => break,
-                    }
-                }
+                ready_batch(event, &mut session.conversation.reply_rx, &mut events, |_| true);
                 live_only = events
                     .iter()
                     .all(zeroth::stream::StreamEvent::is_live_delta);
@@ -165,7 +171,7 @@ pub(crate) async fn run(term: &mut Screen, startup: Startup) -> io::Result<Optio
             }
 
             // 8. A background-shell event from the registry's monitors.
-            Some(event) = session.conversation.bg_rx.recv() => session.on_bg_event(event),
+            Some(event) = session.conversation.bg_rx.recv() => session.on_bg_batch(event, &mut background),
 
             // 9. A subagent event — its own stream, its settle, or the lead's
             //    stop or resume of it (docs/agents/agent-tools.md).
@@ -225,5 +231,32 @@ async fn sleep_until_optional(deadline: Option<tokio::time::Instant>) {
     match deadline {
         Some(when) => tokio::time::sleep_until(when).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ready_batch;
+
+    #[test]
+    fn bursts_preserve_order_and_stop_at_control_events() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        for n in 0..400 {
+            tx.send(n).unwrap();
+        }
+        let mut batch = Vec::new();
+        let mut expected = 0;
+        while let Ok(first) = rx.try_recv() {
+            ready_batch(first, &mut rx, &mut batch, |&n| n != 137);
+            assert!((1..=128).contains(&batch.len()));
+            if batch.contains(&137) {
+                assert_eq!(batch.last(), Some(&137));
+            }
+            for n in batch.drain(..) {
+                assert_eq!(n, expected);
+                expected += 1;
+            }
+        }
+        assert_eq!(expected, 400);
     }
 }

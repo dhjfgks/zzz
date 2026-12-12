@@ -35,10 +35,19 @@ use zeroth::background::BgEvent;
 use super::Session;
 
 impl Session<'_> {
-    /// Fold a single background-shell event into `App`: start/stop its
-    /// runtime clock, append streamed output, or route a completion (see the
-    /// module doc). If an exit arrives with nothing in flight, it settles
-    /// immediately and may kick off the follow-up turn.
+    /// 只连续消费已排队的输出和屏幕快照。启动、等待输入和退出事件
+    /// 都要先交给主循环结算，整批只申请一次重绘。
+    pub(super) fn on_bg_batch(&mut self, first: BgEvent, batch: &mut Vec<BgEvent>) {
+        super::event_loop::ready_batch(first, &mut self.conversation.bg_rx, batch, |event| {
+            matches!(event, BgEvent::Output { .. } | BgEvent::Screen { .. })
+        });
+        for event in batch.drain(..) {
+            self.on_bg_event(event);
+        }
+        self.frame.schedule_frame();
+    }
+
+    /// 无屏退出前也会逐个清空已排队事件，此处不单独请求绘制。
     pub(crate) fn on_bg_event(&mut self, event: BgEvent) {
         match event {
             BgEvent::Started {
@@ -75,7 +84,6 @@ impl Session<'_> {
                 }
             }
         }
-        self.frame.schedule_frame();
     }
 
     /// Drop a finished shell's clock and either settle silently or report

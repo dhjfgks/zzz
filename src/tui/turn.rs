@@ -543,6 +543,8 @@ impl Conversation {
             &self.app.conversation.history,
             self.app.history_generation(),
         );
+        self.recorder
+            .record_phase(Some(super::recovery::Phase::Model));
         self.models.clear_synthetic_turn();
         self.spawn_reply(turn.prompt, turn.paths, context);
     }

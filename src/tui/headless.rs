@@ -1,4 +1,4 @@
-//! `zeroth -p`: the session with no screen (`docs/cli/headless.md`).
+//! 无屏会话复用终端的任务执行与事件结算逻辑。
 //!
 //! A headless run is the TUI's own [`Session`] — the same bootstrap, the same
 //! turn starts, the same stream folding, notice settling and follow-up turns
@@ -363,6 +363,8 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
     let agent_wait = core::agent_wait(std::env::var(core::AGENT_WAIT_ENV).ok().as_deref());
     let mut agents_since: Option<Instant> = None;
     let mut stopped_agents: Vec<String> = Vec::new();
+    let mut replies = Vec::new();
+    let mut background = Vec::new();
     while interrupted.is_none() {
         if session.conversation.inflight.is_none()
             && let Some(prompt) = prompt.take()
@@ -404,10 +406,15 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
         let mut chunk_only = false;
         tokio::select! {
             Some(event) = session.conversation.reply_rx.recv() => {
-                chunk_only = matches!(&event, zeroth::stream::StreamEvent::Chunk(_));
-                session.on_headless_reply(event, &mut reporter, run_start, &mut emitted);
+                // 保留每一片的计数和报告顺序，遇到非文本事件就结算。
+                super::event_loop::ready_batch(event, &mut session.conversation.reply_rx, &mut replies,
+                    |event| matches!(event, StreamEvent::Chunk(_)));
+                chunk_only = matches!(replies.last(), Some(StreamEvent::Chunk(_)));
+                for event in replies.drain(..) {
+                    session.on_headless_reply(event, &mut reporter, run_start, &mut emitted);
+                }
             }
-            Some(event) = session.conversation.bg_rx.recv() => session.on_bg_event(event),
+            Some(event) = session.conversation.bg_rx.recv() => session.on_bg_batch(event, &mut background),
             Some(event) = session.conversation.agent_rx.recv() => session.on_headless_agent_message(event),
             Some((provider, result)) = session.conversation.probe_rx.recv(),
                 if session.conversation.models.probe_pending() =>
@@ -638,6 +645,7 @@ impl Session<'_> {
             &self.conversation.app.conversation.history,
             self.conversation.app.history_generation(),
         );
+        self.conversation.sync_recovery();
         self.conversation
             .reaping
             .retain(|handle| !handle.is_finished());

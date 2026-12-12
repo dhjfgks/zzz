@@ -90,6 +90,7 @@ pub(crate) mod login;
 pub(crate) mod models;
 pub(crate) mod permission;
 pub(crate) mod recorder;
+mod recovery;
 pub(crate) mod resume;
 pub(crate) mod screen;
 pub(crate) mod secrets;

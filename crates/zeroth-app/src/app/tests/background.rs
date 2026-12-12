@@ -863,3 +863,30 @@ fn the_display_clock_keeps_running_where_the_hint_gate_is_blank() {
     app.set_command_elapsed(None);
     assert_eq!(app.command_elapsed(), None, "cleared with the command");
 }
+
+#[test]
+fn unicode_tail_live_output_preserves_full_lines() {
+    let mut app = app_with_shells(&["cmd"]);
+    let last = "x".repeat(16 * 1024 - 3);
+    app.bg_output("bash_1", &format!("鹈\n{last}"));
+    assert_eq!(app.background()[0].output, last);
+}
+
+#[test]
+fn unicode_tail_completion_preserves_character_boundaries() {
+    let mut app = app_with_shells(&["cmd"]);
+    let last = "🦀".repeat(1024);
+    app.bg_output("bash_1", &format!("鸟{last}z"));
+    let done = app.bg_exited("bash_1", Some(0), false).unwrap();
+    assert_eq!(done.output_tail, format!("{}z", "🦀".repeat(1023)));
+}
+
+#[test]
+fn output_tail_keeps_exact_fit_and_oversized_final_line() {
+    let mut app = app_with_shells(&["cmd"]);
+    let full = "字".repeat(16 * 1024 / 3) + "\n";
+    app.bg_output("bash_1", &format!("old\n{full}"));
+    assert_eq!(app.background()[0].output, full);
+    app.bg_output("bash_1", &format!("{}\n", "字".repeat(50000)));
+    assert_eq!(app.background()[0].output, full);
+}

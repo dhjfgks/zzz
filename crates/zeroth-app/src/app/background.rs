@@ -142,33 +142,27 @@ pub enum BackgroundView {
 /// 随通知进入模型上下文的就是它。
 fn notice_tail(output: &str) -> String {
     let body = output.trim_end_matches('\n');
-    if body.is_empty() {
-        return String::new();
-    }
-    let lines: Vec<&str> = body.split('\n').collect();
-    let first_kept = lines.len().saturating_sub(BG_NOTICE_TAIL_MAX_LINES);
-    let mut tail = lines[first_kept..].join("\n");
-    let overflow = tail.len().saturating_sub(BG_NOTICE_TAIL_MAX_BYTES);
-    if overflow > 0 {
-        // 从溢出点之后的下一个换行处开始保留；整行都比上限还长时退到字符
-        // 边界。
-        let boundary = tail[overflow..].find('\n').map_or_else(
-            || ceil_char_boundary(&tail, overflow),
-            |nl| overflow + nl + 1,
-        );
-        tail.drain(..boundary);
-    }
-    tail
+    let start = body
+        .rmatch_indices('\n')
+        .nth(BG_NOTICE_TAIL_MAX_LINES - 1)
+        .map_or(0, |(index, _)| index + 1);
+    let lines = &body[start..];
+    lines[tail_start(lines, BG_NOTICE_TAIL_MAX_BYTES)..].to_owned()
 }
 
-/// `s` 中不早于 `at` 的最小字符边界（不引依赖的 `str::ceil_char_boundary`，
-/// 标准库那个还没稳定）。
-fn ceil_char_boundary(s: &str, at: usize) -> usize {
-    let mut at = at.min(s.len());
-    while at < s.len() && !s.is_char_boundary(at) {
-        at += 1;
+/// 优先保留完整行；超长末行即使带换行也保留其尾部，不能裁成空串。
+/// 字节预算可能落在多字节字符中间，必须先对齐才能切出字符串。
+fn tail_start(text: &str, limit: usize) -> usize {
+    let cut = text.len().saturating_sub(limit);
+    if cut == 0 || text.as_bytes()[cut - 1] == b'\n' {
+        return cut;
     }
-    at
+    let start = text.ceil_char_boundary(cut);
+    text[start..]
+        .find('\n')
+        .map(|offset| start + offset + 1)
+        .filter(|&next| next < text.len())
+        .unwrap_or(start)
 }
 
 impl App {
@@ -220,17 +214,16 @@ impl App {
         let Some(shell) = self.background.iter_mut().find(|shell| shell.id == id) else {
             return;
         };
-        shell.output.push_str(chunk);
-        let over = shell.output.len().saturating_sub(BG_TAIL_MAX_BYTES);
-        if over == 0 {
+        // 大块输出只复制能保留的尾部，不让长寿命缓冲区扩容到整块大小。
+        if chunk.len() >= BG_TAIL_MAX_BYTES {
+            shell.output.clear();
+            shell
+                .output
+                .push_str(&chunk[tail_start(chunk, BG_TAIL_MAX_BYTES)..]);
             return;
         }
-        // 裁到切点之后的下一处换行，尾部就不会从半行开始；单行超过整个上限
-        // 时退到字符边界。
-        let boundary = shell.output[over..].find('\n').map_or_else(
-            || ceil_char_boundary(&shell.output, over),
-            |nl| over + nl + 1,
-        );
+        shell.output.push_str(chunk);
+        let boundary = tail_start(&shell.output, BG_TAIL_MAX_BYTES);
         shell.output.drain(..boundary);
     }
 

@@ -1527,7 +1527,7 @@ fn run_agent_inner(
                     );
                     if !cancelled_mid_tools
                         && results.iter().any(|(id, _)| id == &call.id)
-                        && let Some(note) = repeat_tracker.record_and_note(call)
+                        && let Some(note) = repeat_tracker.record_and_note(call, &output)
                     {
                         output.push_str(note);
                     }
@@ -2165,42 +2165,29 @@ fn fold_text(text: &str, head_bytes: usize, tail_bytes: usize, what: &str) -> St
     )
 }
 
-/// 记录本回合内只读工具的调用次数，在重复打转时向模型追加简短提醒。
+/// 只提醒参数和文本结果均重复的只读操作。不同区间不算重复，修改后
+/// 复验以最新结果为准。只保存摘要，避免在上下文之外再持有大段输出。
 #[derive(Default)]
 struct RepeatTracker {
-    exact_calls: std::collections::HashMap<(String, String), usize>,
-    read_paths: std::collections::HashMap<String, usize>,
+    last_results: std::collections::HashMap<u64, u64>,
 }
 
 impl RepeatTracker {
-    fn record_and_note(&mut self, call: &ToolCallRequest) -> Option<&'static str> {
+    fn record_and_note(&mut self, call: &ToolCallRequest, output: &str) -> Option<&'static str> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
         let name = call.name.to_ascii_lowercase();
         if !matches!(name.as_str(), "read" | "grep" | "glob") {
             return None;
         }
-        let exact_count = self
-            .exact_calls
-            .entry((name.clone(), call.arguments.trim().to_string()))
-            .or_insert(0);
-        *exact_count += 1;
-        if *exact_count >= 2 {
-            return Some(
-                "\n\n[Note: You already ran this exact tool call earlier in this turn. Avoid repeating identical searches/reads; use the results already in context or narrow your query.]",
-            );
-        }
-        if name == "read" {
-            let path = summarize_call(&call.name, &call.arguments);
-            if !path.is_empty() {
-                let path_count = self.read_paths.entry(path).or_insert(0);
-                *path_count += 1;
-                if *path_count >= 3 {
-                    return Some(
-                        "\n\n[Note: You have read this file multiple times in this turn. Use grep to locate the exact symbol/line, or batch remaining sections in parallel.]",
-                    );
-                }
-            }
-        }
-        None
+        let mut args = DefaultHasher::new();
+        (name, call.arguments.trim()).hash(&mut args);
+        let mut result = DefaultHasher::new();
+        output.hash(&mut result);
+        let digest = result.finish();
+        let previous = self.last_results.insert(args.finish(), digest);
+        (previous == Some(digest)).then_some(
+            "\n\n[Note: This call returned the same text as before. Reuse the result or narrow your query unless you need to verify a change.]",
+        )
     }
 }
 
