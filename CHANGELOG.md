@@ -7,6 +7,8 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261212.3] - 2026-12-12
+
 ### Fixed
 
 - macOS 发布不再把缺少密钥误报为成功。公开下载校验清单不携带 API 令牌，追加后回下载验证四个平台，支持单独重跑发布步骤。
@@ -298,7 +300,8 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261212.2...HEAD
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261212.3...HEAD
+[0.0.0-dev.20261212.3]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261212.2...v0.0.0-dev.20261212.3
 [0.0.0-dev.20261212.2]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261212.1...v0.0.0-dev.20261212.2
 [0.0.0-dev.20261212.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.7...v0.0.0-dev.20261212.1
 [0.0.0-dev.20261211.7]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.6...v0.0.0-dev.20261211.7
