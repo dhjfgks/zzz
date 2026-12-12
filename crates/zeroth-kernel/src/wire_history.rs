@@ -8,7 +8,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use zeroth_providers::wire::{ChatMessage, ContentPart, MessageContent, ProviderReasoning};
+use zeroth_providers::wire::{
+    ChatMessage, ContentPart, MessageContent, ProviderReasoning, ReasoningReplay, ReasoningRoute,
+};
 
 /// 只保留一次请求，而不是不断累积历次请求。文本设有上限；图片编码经
 /// `AttachmentUrl` 共享，不计入重复副本。
@@ -25,11 +27,23 @@ impl WireHistory {
             self.messages.clear();
             return;
         };
-        // 原地取回保留的前缀，避免第三次拷贝；同时清掉跨人类轮次的推理状态，
-        // 只在同一轮内部的工具链里保留思维链，防止长考惯性越积越多。
+        // 原地取回保留的前缀，避免第三次拷贝；跨人类轮次清掉大多数推理状态，
+        // 只在同一轮内部的工具链里保留思维链，防止长考惯性越积越多。唯独 Chat 路由的
+        // 纯文本回放例外：那是 DeepSeek 的 `reasoning_content`，官方口径要求
+        // 带工具的请求把历轮推理全量回传拼接（`docs/providers/deepseek.md`），
+        // 剥掉它下一轮的渲染前缀就对不齐上一请求输出端的缓存单元，整段掉缓存。
         let mut kept = std::mem::take(&mut self.messages);
         for message in &mut kept {
-            message.provider_reasoning = None;
+            let keep_text_replay = matches!(
+                message.provider_reasoning.as_ref(),
+                Some(ProviderReasoning {
+                    route: ReasoningRoute::Chat(_),
+                    replay: ReasoningReplay::Text(_),
+                })
+            );
+            if !keep_text_replay {
+                message.provider_reasoning = None;
+            }
         }
         kept.extend(messages.drain(keep..));
         *messages = kept;
@@ -340,6 +354,19 @@ mod tests {
         });
     }
 
+    fn with_chat_reasoning(message: &mut ChatMessage, text: &str) {
+        use zeroth_providers::wire::ChatReasoningRoute;
+        let mut cfg = zeroth_providers::config::ModelConfig::fallback();
+        cfg.provider_id = "deepseek".into();
+        cfg.api_base = "https://api.deepseek.com".into();
+        cfg.model = "deepseek-v4-flash".into();
+        let route = ChatReasoningRoute::for_config(&cfg).expect("a chat route");
+        message.provider_reasoning = Some(ProviderReasoning {
+            route: ReasoningRoute::Chat(route),
+            replay: ReasoningReplay::Text(text.into()),
+        });
+    }
+
     #[test]
     fn next_human_turn_strips_the_previous_rounds_provider_reasoning() {
         // 跨人类轮次恢复时保留工具 ID 与批次结构，但清掉上一轮的推理状态，
@@ -359,6 +386,29 @@ mod tests {
                 .iter()
                 .all(|message| message.provider_reasoning.is_none()),
             "跨轮前缀应剥离上一轮的推理状态"
+        );
+    }
+
+    #[test]
+    fn next_human_turn_keeps_chat_text_reasoning_for_the_deepseek_prefix() {
+        // DeepSeek 要求带工具的请求把历轮 `reasoning_content` 全量回传拼接，
+        // 且其缓存单元停在上一请求输出端；剥掉它，下一轮渲染前缀从第一条
+        // 工具助手消息起对不齐，整段掉缓存。所以 Chat 路由的文本回放必须
+        // 跨人类轮次保留（其余路由仍按上一条测试剥离）。
+        let mut prior = prior_request();
+        let batch = prior
+            .iter_mut()
+            .find(|message| !message.tool_calls.is_empty())
+            .expect("the batch has an assistant");
+        with_chat_reasoning(batch, "plan");
+        let mut rebuilt = replayed_request();
+        let mut cache = WireHistory::default();
+        cache.remember(&prior);
+        cache.restore(&mut rebuilt);
+        assert_eq!(
+            prior.as_slice(),
+            &rebuilt[..prior.len()],
+            "Chat 文本推理应跨轮保留，前缀与上一请求逐字节一致"
         );
     }
 

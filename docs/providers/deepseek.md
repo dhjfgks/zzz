@@ -8,6 +8,12 @@
   `reasoning`，所以 block 里配 `reasoning_param = "deepseek"`；
 - 工具轮次的推理留在内存里，只能在同一条已验证的路由上回放
   （`docs/research/deepseek-adaptation.md`、`docs/architecture/unfinished-replies.md`）。
+  跨人类轮次也保留（`WireHistory::restore` 只剥其余路由的推理状态）：官方口径
+  要求带工具的请求把历轮 `reasoning_content` 全量回传拼接，剥掉它下一轮渲染
+  前缀对不齐上一请求输出端的缓存单元，从第一条工具助手起整段掉缓存
+  （测试 `next_human_turn_keeps_chat_text_reasoning_for_the_deepseek_prefix`）。
+  注意这只覆盖同一进程里未重建的后端；恢复会话或工具定义刷新后仍按派生
+  历史发送（无历轮推理），那一轮起重新积累缓存。
 
 ## 缓存命中的顶层拼写
 

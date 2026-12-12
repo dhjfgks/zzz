@@ -7,6 +7,14 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- DeepSeek 请求跨人类轮次不再掉缓存：`WireHistory::restore` 此前把所有
+  路由的推理状态都剥掉，下一轮发出的 `reasoning_content` 变空串，
+  渲染前缀从第一条工具助手起对不齐上一请求输出端的缓存单元。现在
+  Chat 路由的文本回放跨轮保留（官方要求带工具请求全量回传历轮推理
+  拼接），其余路由仍剥离。
+
 ### Changed
 
 - 主仓库与发布流水线迁至 GitHub：CI、Release 与站点部署均由
