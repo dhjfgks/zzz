@@ -7,6 +7,8 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261212.1] - 2026-12-12
+
 ### Fixed
 
 - 修复后台日志和完成通知裁到中文或表情符号中间时的崩溃，保留超长末行的尾部。
@@ -271,7 +273,8 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.7...HEAD
+[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261212.1...HEAD
+[0.0.0-dev.20261212.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.7...v0.0.0-dev.20261212.1
 [0.0.0-dev.20261211.7]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.6...v0.0.0-dev.20261211.7
 [0.0.0-dev.20261211.6]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.5...v0.0.0-dev.20261211.6
 [0.0.0-dev.20261211.5]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.4...v0.0.0-dev.20261211.5
