@@ -2,7 +2,7 @@
 
 The Chinese project overview is the root `README.md` and this page; this page
 records the **structural convention for bilingual docs**, enforced by the CI
-`docs · zh parity` job (`.cnb.yml`).
+`docs · zh parity` job (`.github/workflows/ci.yml`).
 
 ## Structure must agree; prose may drift
 

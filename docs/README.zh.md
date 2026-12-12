@@ -1,7 +1,7 @@
 # 文档双语约定（README 的中文孪生页说明）
 
 中文环境的项目说明见仓库根的 `README.md` 与本章；这一页记**双语文档的结构约定**，
-CI 的 `docs · zh parity` job 检查它（`.cnb.yml`）。
+CI 的 `docs · zh parity` job 检查它（`.github/workflows/ci.yml`）。
 
 ## 结构必须一致，正文可以漂移
 

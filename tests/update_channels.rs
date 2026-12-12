@@ -83,13 +83,13 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
                 }
             }
             let (status, headers, body) = match path.as_str() {
-                "/test/zeroth/-/releases/latest" => (
+                "/test/zeroth/releases/latest" => (
                     "302 Found",
-                    "Location: /test/zeroth/-/releases/tag/v77.0.0\r\n",
+                    "Location: /test/zeroth/releases/tag/v77.0.0\r\n",
                     "",
                 ),
-                "/test/zeroth/-/releases/tag/v77.0.0" => ("200 OK", "", ""),
-                "/api/test/zeroth/-/releases?page=1&page_size=100" => (
+                "/test/zeroth/releases/tag/v77.0.0" => ("200 OK", "", ""),
+                "/api/test/zeroth/releases?page=1&page_size=100" => (
                     "200 OK",
                     "Content-Type: application/json\r\n",
                     releases.as_str(),
@@ -176,7 +176,7 @@ fn cli_pins_the_version_from_each_channel_without_touching_a_real_install() {
     assert_eq!(
         paths
             .iter()
-            .filter(|(_, path)| path.contains("/-/releases?page="))
+            .filter(|(_, path)| path.contains("/releases?page="))
             .count(),
         5 - stable_checks
     );

@@ -19,7 +19,7 @@
 之前完成，否则会往调用者的管道里启动一个 TUI，脱开就静默失败了（`src/main.rs`）。
 
 macOS 没有 `setsid` 可执行文件，应用靠自身二进制的辅助 re-exec 给命令分配终端
-（CI 在 macOS 上也跑整套闸门，正是为了暴露这类平台巧合，`.cnb.yml`）。
+（CI 在 macOS 上也跑整套闸门，正是为了暴露这类平台巧合，`.github/workflows/ci.yml`）。
 
 ## Testing
 

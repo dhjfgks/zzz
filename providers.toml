@@ -225,7 +225,7 @@ api_key_url = "https://openrouter.ai/workspaces/default/keys"
 api_model_base = "https://openrouter.ai/api/v1"
 
 [providers.openrouter.extra_headers]
-"HTTP-Referer" = "https://cnb.cool/yxxbc/ZZZ"
+"HTTP-Referer" = "https://github.com/dhjfgks/zzz"
 "X-OpenRouter-Title" = "Zeroth"
 "X-OpenRouter-Categories" = "cli-agent"
 

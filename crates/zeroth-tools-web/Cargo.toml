@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "The web_search and web_fetch tools"
 license = "Apache-2.0"
-repository = "https://cnb.cool/yxxbc/ZZZ"
+repository = "https://github.com/dhjfgks/zzz"
 publish = false
 
 [dependencies]

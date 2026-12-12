@@ -1114,7 +1114,7 @@ api_base = "https://api.groq.com/openai/v1"
         let file = deepseek();
         let headers = &file.get("openrouter").unwrap().extra_headers;
         let at = |key: &str| headers.get(key).map(String::as_str);
-        assert_eq!(at("HTTP-Referer"), Some("https://cnb.cool/yxxbc/ZZZ"));
+        assert_eq!(at("HTTP-Referer"), Some("https://github.com/dhjfgks/zzz"));
         assert_eq!(at("X-OpenRouter-Title"), Some("Zeroth"));
         assert_eq!(at("X-OpenRouter-Categories"), Some("cli-agent"));
     }

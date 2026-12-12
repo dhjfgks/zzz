@@ -63,7 +63,7 @@ expect_has "$frame" -F "own state directory" "no 'Checkpoints off — this is ze
 # created (the probe needs it) but must end up holding no commit.
 probe "over the cost budget" "$ck_project" "ZEROTH_CHECKPOINT_MAX_BYTES=1 $ck_app"
 expect_has "$frame" -F "too big to snapshot" "no 'Checkpoints off — … too big to snapshot per turn' toast over the budget"
-store_dir="$ck_root/$(printf '%s' "$ck_project" | sed 's/[^a-zA-Z0-9]/-/g')"
+store_dir="$ck_root/$(printf '%s' "$ck_project" | sed 's/[^a-zA-Z0-9]/g')"
 git --git-dir="$store_dir" rev-parse HEAD >/dev/null 2>&1 &&
 	fail "an over-budget tree was snapshot anyway (the probe must refuse before 'git add -A')"
 expect_lacks "$frame" -F "Snapshotting" "a refused tree announced a snapshot it will not take"
@@ -97,7 +97,7 @@ expect_has "$frame" -F "Snapshotting 1 file (" "the cold first launch never anno
 probe "store inside the project (2)" "$nested_project" "$nested_app" "$nested_root"
 expect_lacks "$frame" -F "Snapshotting" "a warm store announced a snapshot with nothing new"
 
-nested_store="$nested_root/$(printf '%s' "$nested_project" | sed 's/[^a-zA-Z0-9]/-/g')"
+nested_store="$nested_root/$(printf '%s' "$nested_project" | sed 's/[^a-zA-Z0-9]/g')"
 nested_tracked="$(git --git-dir="$nested_store" --work-tree="$nested_project" ls-files 2>/dev/null)"
 echo "==== Phase 71 (store inside the project): tracked=$(printf '%s' "$nested_tracked" | tr '\n' ' ') ===="
 expect_has "$nested_tracked" -x "app.py" "a project holding its own checkpoints root lost its snapshots (the self-exclude must cost it nothing)"

@@ -6,11 +6,11 @@ smoke_begin
 
 # update — the once-a-day update check, its card under the banner, the
 # /settings row, and `zeroth update` (docs/ops/update.md). The release
-# tooling's CNB 的替身服务器 (scripts/release/release_server.py) serves a
+# tooling's GitHub 的替身服务器 (scripts/release/release_server.py) serves a
 # fake release — the binary under test, packaged as v$UP_FAKE for this machine
 # by the release tooling's own package_dist, so the archive's layout and
 # checksum are exactly a real release's — plus install.sh, and redirects
-# /-/releases/latest to it. The launches below UNSET the suite-wide
+# /releases/latest to it. The launches below UNSET the suite-wide
 # ZEROTH_UPDATE_CHECK=0 and point the app at the stub, each against a
 # fresh config home. NO_PROXY keeps a developer's HTTP proxy off loopback.
 S116="${S}_update"

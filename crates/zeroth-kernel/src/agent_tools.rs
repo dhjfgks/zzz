@@ -552,7 +552,7 @@ mod tests {
     fn agentoutput_reports_progress_at_once_by_default() {
         let reg = registry_only();
         let (id, _cancel) = reg.register_agent(GENERAL_PURPOSE, "Fetch profile", "p");
-        reg.record_call(&id, "Bash(curl -s https://api.cnb.cool/user/groups)");
+        reg.record_call(&id, "Bash(curl -s https://api.github.com/user/groups)");
         let clock = Instant::now();
         let looked = invoke(&reg, &look_request(&id, None));
         assert!(
@@ -636,7 +636,7 @@ mod tests {
         let reg = registry_only();
         let (id, _cancel) = reg.register_agent(GENERAL_PURPOSE, "Fetch profile", "p");
         reg.record_update(&id, "I'll start with the profile.");
-        reg.record_call(&id, "Bash(curl -s https://api.cnb.cool/user/groups)");
+        reg.record_call(&id, "Bash(curl -s https://api.github.com/user/groups)");
         reg.record_update(&id, "It lists 42 public repos.");
         let looked = invoke(&reg, &look_request(&id, None));
         assert!(looked.outcome.ok, "{}", looked.outcome.output);
@@ -645,7 +645,7 @@ mod tests {
             lines[1..4],
             [
                 "Agent: I'll start with the profile.",
-                "Bash(curl -s https://api.cnb.cool/user/groups)",
+                "Bash(curl -s https://api.github.com/user/groups)",
                 "Agent: It lists 42 public repos.",
             ],
             "{}",

@@ -1,0 +1,147 @@
+# Release — pushing a `v*` tag builds all four targets, verifies them and
+# publishes a GitHub Release with the archives and SHA256SUMS. macOS targets
+# build on GitHub's macOS runners (the only macOS builders this project has);
+# they are part of the same release now, not an appendage. A manual run
+# (`workflow_dispatch`) rehearses the whole flow and dry-runs the publish
+# step without creating anything (docs/ops/release.md).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    steps:
+      -
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/release/*.sh install.sh
+      - name: 版本一致性（tag）
+        if: github.ref_type == 'tag'
+        run: scripts/release.sh check "${{ github.ref_name }}"
+      - name: 版本一致性（演练）
+        if: github.event_name == 'workflow_dispatch'
+        run: scripts/release.sh check
+      - name: fixture 自检
+        run: scripts/release.sh selftest
+      - name: CI 闸门
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh gate --repo "${{ github.repository }}" --sha "${{ github.sha }}" --token-var GH_TOKEN
+
+  build-linux:
+    name: build (${{ matrix.target }})
+    needs: gate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 交叉编译工具链
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          rustup target add ${{ matrix.target }}
+      - name: 构建并验证产物
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$TARGET" = "aarch64-unknown-linux-gnu" ]; then
+            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          fi
+          scripts/release.sh build "$TARGET"
+          scripts/release.sh verify "$TARGET"
+      - name: 保存产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist-matrix/${{ matrix.target }}
+
+  build-macos:
+    name: build (${{ matrix.target }})
+    needs: gate
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 构建并验证产物
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          scripts/release.sh build "$TARGET"
+          scripts/release.sh verify "$TARGET"
+      - name: 保存产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist-matrix/${{ matrix.target }}
+
+  publish:
+    name: publish
+    if: github.ref_type == 'tag'
+    needs: [build-linux, build-macos]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 汇合四个目标的产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist-matrix
+          merge-multiple: true
+      - name: 生成发版说明并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ github.ref_name }}"
+          scripts/release.sh notes "${version#v}" > release-notes.md
+          cat release-notes.md
+          scripts/release.sh publish "${version#v}" dist --notes release-notes.md
+  rehearsal:
+    name: rehearsal
+    if: github.event_name == 'workflow_dispatch'
+    needs: [build-linux, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 汇合四个目标的产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist-matrix
+          merge-multiple: true
+      - name: 生成发版说明并演练发布
+        shell: bash
+        run: |
+          version="$(scripts/release.sh version)"
+          scripts/release.sh notes "$version" > release-notes.md
+          cat release-notes.md
+          scripts/release.sh publish "$version" dist --notes release-notes.md --dry-run

@@ -25,7 +25,7 @@ pub const MARKDOWN_TOUR: &str = concat!(
      never changes; only the strip above the box moves.\n\n",
     "## Inline styles\n\n",
     "Prose with **bold**, *italic*, ~~struck~~ and `inline code`; a \
-     [link](https://cnb.cool/yxxbc/ZZZ) and a bare URL, \
+     [link](https://github.com/dhjfgks/zzz) and a bare URL, \
      https://ratatui.rs/ — each marker is line-local, so the line is held \
      back until it closes.\n\n",
     "## Lists\n\n",

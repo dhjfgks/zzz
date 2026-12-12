@@ -90,8 +90,8 @@ pub const SUPPORT_LINKS: &[SupportLink] = &[
     },
     SupportLink {
         name: "WeChat",
-        shown: "cnb.cool/yxxbc/ZZZ#sponsorship",
-        url: "https://cnb.cool/yxxbc/ZZZ#sponsorship",
+        shown: "github.com/dhjfgks/zzz#sponsorship",
+        url: "https://github.com/dhjfgks/zzz#sponsorship",
     },
 ];
 

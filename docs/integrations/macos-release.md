@@ -1,31 +1,29 @@
-# macOS 发布产物：GitHub runner → CNB Release
+# macOS 发布产物：GitHub 的 macOS runner 一起发
 
-CNB 的 SaaS 构建节点只有 Linux（amd64/arm64），macOS 产物必须在 macOS 机器上编译。本项目的处理方式是：CNB 照常创建 Release 并上传两个 Linux 产物，GitHub Actions 借免费 macOS runner 编译两个 macOS 目标，再把它们**追加**到同一个 Release。
-
-## 前提
-
-1. GitHub 上有一个与 CNB `yxxbc/ZZZ` 同步的镜像仓库（Git Sync 插件或 `git push --mirror`）。这个仓库只用于借 macOS runner，代码和 tag 必须与 CNB 一致。
-2. 在 CNB 创建一个访问令牌，授权范围只给目标仓库的 `repo-release:rw`，到期时间按需设置。见 [CNB 访问令牌](https://docs.cnb.cool/zh/guide/access-token.html)。
-3. 把令牌存为 GitHub 仓库的 Actions secret，名字 `CNB_RELEASE_TOKEN`（Settings → Secrets and variables → Actions）。GitHub 仓库建议设为私有：secret 不会泄露，但私有仓能进一步减少暴露面。
-4. 两个流水线用同一个 tag 触发：CNB 的 `tag_push` 发布流水线与 GitHub 镜像仓的 tag push。
+本项目的发布只有一个权威：GitHub 上的 Release。Linux 产物在
+`ubuntu-latest` 上构建，两个 macOS 产物在 GitHub 的 `macos-15` runner 上
+构建；`.github/workflows/release.yml` 把四个目标的构建汇入同一个发布
+任务，一次创建 Release 并上传全部归档与合并后的 `SHA256SUMS`，不存在
+“先建 Release 再追加”的两段式流程。
 
 ## 流程
 
-1. 推 tag `vX.Y.Z` 到 CNB。`tag_push` 流水线校验版本、跑 CI gate、构建 `x86_64-unknown-linux-gnu` 与 `aarch64-unknown-linux-gnu`、创建 Release 并上传，同时写入覆盖这两个产物的 `SHA256SUMS`。
-2. 同一 tag 推到 GitHub 镜像仓。`.github/workflows/macos-release.yml` 在 `macos-15` 上跑一个 job：rustup 装好两个 Apple target，`scripts/release.sh build` 分别构建，`verify` 检查架构、布局和 checksum，最后 `publish --append` 把两个 macOS 归档上传到同一个 Release。
-3. 追加过程会下载线上已有的 `SHA256SUMS`，与本地的合并后重新上传。于是安装器从单一文件读到四个平台的校验和，用户只看到一个完整 Release。同名归档一律拒绝覆盖——修 bug 要发新版本。
+1. 推 tag `vX.Y.Z` 到 GitHub。Release 工作流先跑 gate：校验版本一致性、
+   校验发布脚本，并确认同一提交的 CI 已通过（读 check runs，不重跑）。
+2. 四个目标并行构建并各自校验，产物以 artifact 形式汇入发布任务。
+3. 发布任务重新校验整套产物、渲染 CHANGELOG 发布说明，调用
+   `scripts/release.sh publish` 创建 Release 并上传全部文件。
 
-未配置 `CNB_RELEASE_TOKEN` 时，工作流只构建和校验，在 Actions 运行页面提供 `macos-release` 产物，不写入 CNB。
+手动触发（Actions 页 → Release → Run workflow）只演练：构建与校验照常，
+但发布步骤是 `--dry-run`，不创建任何 Release。
 
-也可以手动补传：GitHub 仓库 Actions 页选 `macOS release` → Run workflow，填入已存在的 CNB tag。
+## 相关文件
 
-## 涉及的脚本改动
-
-- `scripts/release.sh publish … --append`：Release 已存在时复用而不报错；追加资产，合并 `SHA256SUMS`。
-- `--dry-run --append` 只打印将调用的 API，不需要 token。
-- `scripts/release/release_server.py` 与 `scripts/release/selftest.sh`：stand-in CNB Release 服务覆盖追加、冲突拒绝、合并索引的真实端到端测试。
-
-## 未做/注意
-
-- CNB 侧流水线不变，仍是发布权威；GitHub 只补两个 macOS 归档。
-- 若 CNB Release 创建失败，GitHub 的 `--append` 会新建一个仅含 macOS 产物的 Release——这是退化路径，正常情况下 CNB 先跑完。手动补传前请确认 Release 已存在。
+- `.github/workflows/release.yml`：gate、四个构建任务、发布与演练。
+- `.github/workflows/ci.yml`：tag 所指提交在 main 上的 CI 记录，也是
+  gate 判定通过的依据（`scripts/release/gate.sh`）。
+- `scripts/release/build.sh`：按宿主机能力拒绝交叉编译；macOS 目标只在
+  macOS runner 上构建。
+- `scripts/release/release_server.py` 与 `scripts/release/selftest.sh`：
+  stand-in GitHub Release API 覆盖创建、冲突拒绝、合并索引与
+  `SHA256SUMS` 覆写的真实端到端测试。

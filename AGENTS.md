@@ -26,7 +26,7 @@
 - **公开库含源码**：`main` 就是工作树本身，`src/`、`crates/`、`docs/` 一并公开。曾经“只公开 README/assets”的做法已经废弃——一个看不到代码的仓库，在“你是不是抄的”这件事上只能靠嘴说；看得到代码，别人可以自己量。
 - **可核验的独立性**：`LICENSE` 只写 `Copyright 2026 BlackCat`；`THIRD_PARTY.md` 只记真正随仓库再分发的第三方作品（字体、品牌图标、移植的技能），每条给出许可证全文的位置。仓库里不放 `NOTICE`。
 - **不点名**：文档、注释、提交信息、README 里不出现其他项目或其他维护者的名字——不论是褒是贬。别人的表达不该在这个仓库里，我们的话也不必花在评价别人上。`scripts/decoupling_audit.py <上游> --全部` 是这件事的度量工具，不是宣传工具。
-- **发布流程**：本地编译 `dist` / `release` 后，由 `.cnb.yml` 的 release 流水线通过 CNB Open API 上传产物并发布 Release。
+- **发布流程**：推送 `v*` 标签后由 `.github/workflows/release.yml` 在 Linux/macOS runner 上构建四个目标，经 GitHub API 创建 Release 并上传产物；本地演练走 `scripts/release.sh publish --dry-run`。
 
 ### 0.4 机器的负荷纪律：什么时候停，什么时候继续
 

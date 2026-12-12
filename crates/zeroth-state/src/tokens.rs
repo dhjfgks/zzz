@@ -875,7 +875,7 @@ mod tests {
         },
         Sample {
             label: "urls and paths",
-            text: "https://cnb.cool/yxxbc/ZZZ/-/blob/main/docs/architecture/compact.md?plain=1#L136\n\
+            text: "https://github.com/dhjfgks/zzz/blob/main/docs/architecture/compact.md?plain=1#L136\n\
                    /home/user/zeroth/src/llm/backend.rs:2022:fn stream_round(\n",
             o200k: 44,
             cl100k: 44,

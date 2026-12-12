@@ -114,5 +114,5 @@ Next, from $RELEASE_ROOT:
   git add Cargo.toml Cargo.lock README.md CHANGELOG.md
   git commit -m "Release $tag"
   git tag -a $tag -m "$name $tag"
-  git push origin HEAD $tag          # tag 推送触发 .cnb.yml 的 release 流水线
+  git push origin HEAD $tag          # tag 推送触发 .github/workflows/ci.yml 的 release 流水线
 EOF

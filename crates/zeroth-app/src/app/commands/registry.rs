@@ -49,10 +49,10 @@ pub const SEARCH_USAGE_NOTICE: &str =
 pub const INIT_BUSY_NOTICE: &str = "/init is disabled while a task is in progress";
 
 /// The `/bug` prompt template (`prompts/bug.md`): a bug report the model files
-/// as a **redacted CNB issue** against `yxxbc/ZZZ`. `{REPORT}` is
+/// as a **redacted GitHub issue** against `dhjfgks/zzz`. `{REPORT}` is
 /// replaced with the user's typed problem; submitted as a **regular user turn**
 /// like `/init`, so the model's tool loop reproduces, sanitizes and files the
-/// issue with `cnb issues create-issue`. See `docs/state/bug.md`.
+/// issue with `gh issue create`. See `docs/state/bug.md`.
 pub const BUG_PROMPT: &str = include_str!("../../../../../prompts/bug.md");
 
 /// The placeholder in [`BUG_PROMPT`] the user's report replaces.
@@ -60,7 +60,7 @@ pub const BUG_REPORT_PLACEHOLDER: &str = "{REPORT}";
 
 /// The transient toast shown for a bare `/bug` with no problem — the command
 /// needs a description. See `docs/state/bug.md`.
-pub const BUG_USAGE_NOTICE: &str = "Usage: /bug <problem> — files a redacted issue in yxxbc/ZZZ";
+pub const BUG_USAGE_NOTICE: &str = "Usage: /bug <problem> — files a redacted issue in dhjfgks/zzz";
 
 /// The transient toast shown when `/bug` is run while a turn is active — like
 /// `/init`, submitting would race the running stream with a second turn.
@@ -116,7 +116,7 @@ pub enum CommandEffect {
     Init,
     /// File a bug report: `/bug <problem>` submits [`BUG_PROMPT`] with the
     /// user's problem interpolated, so the model reproduces it, sanitizes it
-    /// and files one issue against `yxxbc/ZZZ` with `cnb issues create-issue`
+    /// and files one issue against `dhjfgks/zzz` with `gh issue create`
     /// (`docs/state/bug.md`) — or rejects with a [`BUG_USAGE_NOTICE`] (no
     /// problem typed) / [`BUG_BUSY_NOTICE`] (mid-turn).
     Bug,

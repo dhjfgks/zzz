@@ -6,7 +6,7 @@
 #
 # Every mismatch is reported before the command fails, so one run tells you all
 # of what to fix. The release workflow calls this first on a tag push (it passes
-# $CNB_BRANCH); CI calls it on every push without a tag. A bump in
+# $GITHUB_REF_NAME); CI calls it on every push without a tag. A bump in
 # Cargo.toml with no changelog entry — or the reverse — therefore never makes it
 # to a tag.
 #
@@ -30,9 +30,9 @@ set -euo pipefail
 
 tag="${1:-}"
 # On a tag push the workflow names the tag instead of passing it.
-# tag_push 事件里 CNB_BRANCH 就是 tag 名；其它事件不推断。
-if [ -z "$tag" ] && [ "${CNB_EVENT:-}" = tag_push ]; then
-	tag="${CNB_BRANCH:-}"
+# tag 推送时 GITHUB_REF_NAME 就是 tag 名；其它事件不推断。
+if [ -z "$tag" ] && [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+	tag="${GITHUB_REF_NAME:-}"
 fi
 
 version="$(manifest_version)"

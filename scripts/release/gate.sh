@@ -3,8 +3,7 @@
 # passed.
 #
 #   scripts/release.sh gate [REPO] [COMMIT]           # COMMIT defaults to HEAD
-#   scripts/release.sh gate --sha COMMIT --token-var CNB_TOKEN_FILE
-#   scripts/release.sh gate --sha COMMIT --cnb         # 用 CNB 构建历史作证据
+#   scripts/release.sh gate --sha COMMIT --token-var GH_TOKEN_FILE
 #   scripts/release.sh gate --inspect CHECKS.json [RUNS.json]
 #
 # A push to main already runs CI (gate, smoke, macOS, the release tooling).
@@ -25,16 +24,14 @@
 # be given beside it, so a job still queued is `pending`, not `missing`) and
 # prints one `<name><TAB><state>` line per job. The remote form fetches those
 # answers with curl；`--token-var NAME` 从变量 NAME 读令牌——可以是令牌本身
-# （CNB 把 CNB_TOKEN 作为值注入），也可以是存放令牌的文件路径（文件让值不出现在
-# 命令行上）。见 docs/ops/release.md。CNB 的检查接口没有 GitHub 那种任务名，所以
-# `--cnb` 读构建历史，要求该 commit 有一条成功的 `push` 构建——那条流水线就是
-# 仓库的 CI 闸门。
+# （GitHub Actions 把 GITHUB_TOKEN 作为值注入），也可以是存放令牌的文件路径
+# （文件让值不出现在命令行上）。见 docs/ops/release.md。
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-api="${CNB_API_ENDPOINT:-${CNB_API_URL:-https://api.cnb.cool}}"
+api="${GITHUB_API_ENDPOINT:-https://api.github.com}"
 repo=""
 ref=""
 sha=""
@@ -42,8 +39,6 @@ inspect=""
 runs=""
 token_var=""
 token=""
-cnb=0
-inspect_cnb=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--inspect)
@@ -61,20 +56,6 @@ while [ $# -gt 0 ]; do
 	--token-var)
 		token_var="$2"
 		shift 2
-		;;
-	--cnb)
-		cnb=1
-		shift
-		;;
-	--inspect-cnb)
-		inspect_cnb="$2"
-		# 下一个位置参数（若有）就是要检查的 commit。
-		if [ -z "$sha" ] && [ -z "$ref" ] && [ -n "${3:-}" ]; then
-			sha="$3"
-			shift 3
-		else
-			shift 2
-		fi
 		;;
 	-h | --help)
 		sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -173,65 +154,6 @@ for name in REPORTED:
 PY
 }
 
-# 从 CNB 构建历史里取本 commit 的 push 构建状态，输出 `CI<TAB><state>`。
-# tag_push 触发发布时，同一 commit 在 main 上的 push 流水线就是 CI 闸门；
-# 没有构建、仍在跑、失败都拒绝发布。
-cnb_gate_check() {
-	python3 - "$1" "$2" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding='utf-8') as f:
-    data = json.load(f)
-sha = sys.argv[2]
-if isinstance(data, dict):
-    data = data.get('builds') or data.get('list') or data.get('data') or []
-RUNNING = {'running', 'queued', 'in_progress', 'pending', 'waiting'}
-SUCCESS = {'success', 'successful', 'passed'}
-def state(run):
-    status = str(run.get('status') or '').lower()
-    if status in RUNNING:
-        return 'pending'
-    if status in SUCCESS:
-        return 'success'
-    return 'failure'
-# 只有本 commit 的 push 构建算证据；PR 构建属于另一个 commit，
-# tag_push 构建是发布本身，都不是它的 CI 依据。
-builds = [r for r in data
-          if str(r.get('event') or '').lower() == 'push'
-          and str(r.get('sha') or '').lower() == sha.lower()]
-if not builds:
-    print('CI\tmissing')
-else:
-    print(f"CI\t{state(builds[-1])}")
-PY
-}
-
-# 把 CNB 的构建历史记录转成 inspect 能读的 <name><TAB><state> 行。
-# 状态映射在 python 里完成，和 inspect 一样：纯规则要能在没有 curl 的 fixture
-# 测试里单独验证。
-cnb_checks() {
-	python3 - "$1" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding='utf-8') as f:
-    data = json.load(f)
-if isinstance(data, dict):
-    data = data.get('builds') or data.get('list') or data.get('data') or []
-SUCCESS = {'success', 'successful', 'passed', 'skipped', 'neutral'}
-RUNNING = {'running', 'queued', 'in_progress', 'pending', 'waiting'}
-def state(run):
-    status = str(run.get('status') or '').lower()
-    outcome = str(run.get('conclusion') or run.get('result') or '').lower()
-    if status in RUNNING:
-        return 'pending'
-    if status == 'success' or outcome in SUCCESS:
-        return 'success'
-    return 'failure'
-for run in data:
-    name = run.get('name') or run.get('title') or ''
-    if name:
-        print(f'{name}\t{state(run)}')
-PY
-}
-
 # 把 inspect 产生的行读成结论：required 必须 success，reported 只提示。
 decide() {
 	local rows="$1" tab failed=0 waiting=0 first second third
@@ -260,14 +182,6 @@ decide() {
 	[ "$failed" -eq 0 ] || die "release gate: required checks did not pass"
 }
 
-if [ -n "$inspect_cnb" ]; then
-	[ -f "$inspect_cnb" ] || die "gate --inspect-cnb: no file at $inspect_cnb"
-	[ -n "$sha" ] || die "gate --inspect-cnb: give the commit sha"
-	rows="$(cnb_gate_check "$inspect_cnb" "$sha")" || die "gate: malformed build history"
-	decide "$rows"
-	ok "release gate passed"
-	exit
-fi
 if [ -n "$inspect" ]; then
 	[ -f "$inspect" ] || die "gate --inspect: no file at $inspect"
 	if [ -n "$runs" ] && [ ! -f "$runs" ]; then
@@ -290,9 +204,9 @@ fi
 
 if [ -n "$token_var" ]; then
 	value="${!token_var:-}"
-	# CNB 的 tag_push 里这个变量可能没注入；回退到下面对 CNB_TOKEN 的读取。
+	# GitHub Actions 的 tag_push 里 GITHUB_TOKEN 已注入；回退到下面对 GH_TOKEN 的读取。
 	if [ -n "$value" ]; then
-		# 流水线可能把令牌作为值注入（CNB），也可能给出存放它的文件；两者都接受。
+		# 流水线可能把令牌作为值注入，也可能给出存放它的文件；两者都接受。
 		if [ -f "$value" ]; then
 			token="$(cat "$value")"
 		else
@@ -300,27 +214,22 @@ if [ -n "$token_var" ]; then
 		fi
 	fi
 fi
-[ -n "$token" ] || token="${CNB_TOKEN:-}"
-[ -n "$token" ] || die "gate: no CNB token — set CNB_TOKEN, or --token-var NAME naming the file that holds it"
+[ -n "$token" ] || token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+[ -n "$token" ] || die "gate: no GitHub token — set GH_TOKEN, or --token-var NAME naming the file that holds it"
 command -v curl >/dev/null 2>&1 || die "gate: curl is not installed"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 printf 'header = "Authorization: Bearer %s"\n' "$token" >"$work/curlrc"
 chmod 600 "$work/curlrc"
-curl -fsS --config "$work/curlrc" -H 'Accept: application/json' \
-	"$api/$repo/-/build/logs?sha=$sha&page=1&page_size=100" >"$work/builds" ||
-	die "gate: could not read CNB build history for $repo@$sha"
-
-runs_file="$work/runs"
-printf '[]\n' >"$runs_file"
-if [ "$cnb" -eq 1 ]; then
-	# CNB 没有 GitHub 那种具名检查；main 上的 `push` 流水线就是仓库的 CI 闸门，
-	# 这里要求该 commit 有一条成功的构建。
-	rows="$(cnb_gate_check "$work/builds" "$sha")" || die "gate: malformed build history"
-else
-	cnb_checks "$work/builds" >"$work/checks" || die "gate: malformed build history"
-	rows="$(inspect "$work/checks" "$runs_file")"
-fi
+curl -fsS --config "$work/curlrc" -H 'Accept: application/vnd.github+json' \
+	-H 'X-GitHub-Api-Version: 2022-11-28' \
+	"$api/repos/$repo/commits/$sha/check-runs?per_page=100" >"$work/checks" ||
+	die "gate: could not read GitHub checks for $repo@$sha"
+curl -fsS --config "$work/curlrc" -H 'Accept: application/vnd.github+json' \
+	-H 'X-GitHub-Api-Version: 2022-11-28' \
+	"$api/repos/$repo/actions/runs?head_sha=$sha&per_page=100" >"$work/runs" ||
+	die "gate: could not read GitHub workflow runs for $repo@$sha"
+rows="$(inspect "$work/checks" "$work/runs")" || die "gate: malformed checks answer"
 decide "$rows"
 ok "release gate passed"

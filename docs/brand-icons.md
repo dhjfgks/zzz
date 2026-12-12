@@ -9,7 +9,7 @@
 
 - footer 的模型段以模型的品牌标记开头：例如 qwen 家族戴 `◉`，所以那一行画的不是
   `[lmstudio]` 括号（`scripts/smoke/phases/141-localmodels.sh`）。
-- 独立成行的链接：GitHub 与 CNB 的 PR / issue 链接用分支或 issue 字形（仓库链接分别是 `⎇` 与 `⌂`，
+- 独立成行的链接：GitHub 与 GitHub 的 PR / issue 链接用分支或 issue 字形（仓库链接分别是 `⎇` 与 `⌂`，
   读者分不清 PR、issue 与仓库），其它 host 用它的品牌字形
   （`crates/zeroth-ui/src/ui/link_line.rs`，`docs/ui/links.md`）。判断是**纯**的：URL 自己
   的路径说明是哪一种。

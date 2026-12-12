@@ -1,5 +1,5 @@
 # The public site — zeroth.yxxbc.bid — as a Workers static-assets project.
-# `scripts/site/stage.sh` builds ./dist/site; `.cnb.yml`
+# `scripts/site/stage.sh` builds ./dist/site; `.github/workflows/site.yml`
 # deploys it. See docs/ops/site.md.
 name = "zeroth-site"
 compatibility_date = "2026-11-01"

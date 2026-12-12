@@ -1,0 +1,98 @@
+# CI — the gate every push to main and every pull request runs: format,
+# clippy, tests, docs, the smoke suite, docs parity and the release tooling.
+# A tag pushed for a release points at a commit this workflow already passed
+# on; scripts/release/gate.sh reads those check runs back instead of
+# rebuilding (docs/ops/release.md). Job names are load-bearing: the gate
+# looks them up by name.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  
+  fmt:
+    name: fmt · clippy · test · doc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: rustup show
+        run: rustup show active-toolchain
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+      - name: doc
+        run: cargo doc --workspace --no-deps --lib
+
+  macos:
+    name: clippy · test · doc (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+  smoke:
+    name: smoke suite (tmux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: smoke prerequisites
+        run: |
+          command -v tmux >/dev/null || sudo apt-get update && sudo apt-get install -y tmux
+          command -v tmux
+          tmux -V
+      - name: smoke selftest
+        run: scripts/smoke/selftest.sh
+      - name: build the debug binary
+        run: cargo build -p zeroth-app
+      - name: smoke suite
+        run: |
+          if ! scripts/smoke/smoke.sh -j 2; then
+            echo "parallel smoke failed; rerunning serially"
+            scripts/smoke/smoke.sh -j 1
+          fi
+
+  docs-zh:
+    name: docs · zh parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docs parity
+        run: python3 scripts/docs/zh_parity.py
+
+  release-tooling:
+    name: release tooling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/release/*.sh install.sh scripts/site/*.sh
+      - name: fixture 自检
+        run: scripts/release.sh selftest
+      - name: 版本一致性
+        run: scripts/release.sh check

@@ -25,12 +25,12 @@ STEPS="$RELEASE_LIB_DIR"
 CHECKOUT="$(cd "$RELEASE_LIB_DIR/../.." && pwd)"
 
 # The fixtures are tagless unless a case says otherwise, so the runner's own
-# ref must not leak into them: `check` falls back to CNB_EVENT / CNB_BRANCH when given no tag, and the release workflow runs this ON a
+# ref must not leak into them: `check` falls back to GITHUB_REF_TYPE / GITHUB_REF_NAME when given no tag, and the release workflow runs this ON a
 # tag — so every fixture check inherited v{the release} and compared it
 # against the fixture's own version (0.4.2, 0.5.0), failing four cases in
 # exactly the run that matters most. The cases that DO want a tag set these
 # per command, which overrides the unset.
-unset CNB_EVENT CNB_BRANCH
+unset GITHUB_REF_TYPE GITHUB_REF_NAME
 T="$(mktemp -d)"
 trap 'stop_release; rm -rf "$T"' EXIT
 
@@ -324,8 +324,8 @@ expect_ok "…and with its tag" bash "$STEPS/check.sh" v0.4.2
 expect_fail "a tag for another version fails" bash "$STEPS/check.sh" v0.4.3
 expect_contains "…naming the expected tag" "$OUT" "expected v0.4.2"
 expect_fail "a malformed tag fails" bash "$STEPS/check.sh" 0.4.2
-CNB_EVENT=tag_push CNB_BRANCH=v0.4.9 expect_fail "the workflow's tag variables are read" bash "$STEPS/check.sh"
-CNB_EVENT=push CNB_BRANCH=main expect_ok "a branch event is not a tag" bash "$STEPS/check.sh"
+GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.4.9 expect_fail "the workflow's tag variables are read" bash "$STEPS/check.sh"
+GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main expect_ok "a branch event is not a tag" bash "$STEPS/check.sh"
 
 fixture "$T/bad-lock" && sed 's/^version = "0.4.2"$/version = "0.4.1"/' "$T/fx/Cargo.lock" >"$T/bad-lock/Cargo.lock"
 RELEASE_ROOT="$T/bad-lock" expect_fail "a stale Cargo.lock fails" bash "$STEPS/check.sh"
@@ -432,16 +432,16 @@ EOF
 		expect_contains "…quoting file(1)" "$OUT" "file says"
 
 		section "publish --dry-run"
-		expect_ok "a dry run needs no token" env -u CNB_TOKEN -u CNB_TOKEN_FILE PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --dry-run
-		expect_contains "…printing the CNB create call" "$OUT" "POST https://api.cnb.cool/example/zeroth/-/releases"
+		expect_ok "a dry run needs no token" env -u GH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN_FILE PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --dry-run
+		expect_contains "…printing the GitHub create call" "$OUT" "POST https://api.github.com/repos/example/zeroth/releases"
 		expect_contains "…uploading the archive" "$OUT" "zeroth-v0.4.2-$host.tar.gz"
 		expect_contains "…and SHA256SUMS" "$OUT" "SHA256SUMS"
 		expect_lacks "…but no per-asset checksum files" "$OUT" ".tar.gz.sha256"
 		if [ -f "$T/dist/SHA256SUMS" ]; then pass "…after writing SHA256SUMS"; else flunk "no SHA256SUMS written"; fi
 		expect_ok "the dist still verifies with SHA256SUMS" bash "$STEPS/verify.sh" "$T/dist"
 		expect_fail "publish refuses a dist that fails verify" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-badsum" --dry-run
-		expect_ok "--append dry run is token-free" env -u CNB_TOKEN -u CNB_TOKEN_FILE PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --append --dry-run
-		expect_contains "…printing the release lookup" "$OUT" "GET https://api.cnb.cool/example/zeroth/-/releases/tags/v0.4.2"
+		expect_ok "--append dry run is token-free" env -u GH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN_FILE PATH="/nonexistent:$PATH" bash "$STEPS/publish.sh" 0.4.2 "$T/dist" --append --dry-run
+		expect_contains "…printing the release lookup" "$OUT" "GET https://api.github.com/repos/example/zeroth/releases/tags/v0.4.2"
 
 		section "publish --append against the stand-in"
 		# 创建 Release 需要 target_commitish；fixture 不在 git 仓库里，给它一个临时仓库。
@@ -463,13 +463,13 @@ EOF
 		esac
 		cp -R "$T/dist" "$T/dist-initial"
 		base="http://127.0.0.1:$(serve_release "$T/dist-initial" v0.4.2)"
-		expect_ok "first publish creates the release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-initial" --notes "$T/fx/CHANGELOG.md"
+		expect_ok "first publish creates the release" env GH_TOKEN=dummy GITHUB_API_ENDPOINT="$base" GITHUB_UPLOADS_ENDPOINT="$base" GITHUB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-initial" --notes "$T/fx/CHANGELOG.md"
 		expect_ok "…and the release is visible" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
 		expect_contains "…with one asset" "$OUT" "zeroth-v0.4.2-$host.tar.gz"
 		package_dist "$second_bin" 0.4.2 "$other" "$T/dist-more" >/dev/null
 		mkdir -p "$T/dist-conflict"
 		cp "$T/dist-initial"/*.tar.gz "$T/dist-initial"/*.tar.gz.sha256 "$T/dist-conflict/"
-		expect_ok "append uploads the second target" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --append --notes "$T/fx/CHANGELOG.md"
+		expect_ok "append uploads the second target" env GH_TOKEN=dummy GITHUB_API_ENDPOINT="$base" GITHUB_UPLOADS_ENDPOINT="$base" GITHUB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --append --notes "$T/fx/CHANGELOG.md"
 		expect_contains "…without recreating the release" "$OUT" "reusing existing release"
 		expect_ok "…both archives are now on the release" curl -fsS "$base/-/api/example/zeroth/-/releases/tags/v0.4.2"
 		expect_contains "…the second target" "$OUT" "zeroth-v0.4.2-$other.tar.gz"
@@ -477,9 +477,9 @@ EOF
 		expect_eq "…listing both archives" "2" "$(printf '%s\n' "$OUT" | grep -c '\.tar\.gz$')"
 		# 用第一次发布的那个 dist 再追加，同名归档必然冲突；本地 SHA256SUMS
 		# 只含它自己，才能在同一目标目录下通过 verify。
-		expect_fail "append refuses to overwrite an existing asset" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-conflict" --append --notes "$T/fx/CHANGELOG.md"
+		expect_fail "append refuses to overwrite an existing asset" env GH_TOKEN=dummy GITHUB_API_ENDPOINT="$base" GITHUB_UPLOADS_ENDPOINT="$base" GITHUB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-conflict" --append --notes "$T/fx/CHANGELOG.md"
 		expect_contains "…naming the conflict" "$OUT" "refusing to overwrite"
-		expect_fail "create still refuses an existing release" env CNB_TOKEN=dummy CNB_API_ENDPOINT="$base/-/api" CNB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --notes "$T/fx/CHANGELOG.md"
+		expect_fail "create still refuses an existing release" env GH_TOKEN=dummy GITHUB_API_ENDPOINT="$base" GITHUB_UPLOADS_ENDPOINT="$base" GITHUB_WEB_ENDPOINT="$base" bash "$STEPS/publish.sh" 0.4.2 "$T/dist-more" --notes "$T/fx/CHANGELOG.md"
 		stop_release
 
 		section "install.sh"
@@ -845,42 +845,10 @@ expect_fail "a job not created yet while its workflow is queued is pending, not 
 expect_contains "…saying still running" "$OUT" "still running"
 gate_checks "$T/checks-reported.json" "${gate_all_pass[@]}" "clipboard (X11)=failure"
 expect_ok "a non-required job's failure is reported but does not gate" bash "$STEPS/gate.sh" --inspect "$T/checks-reported.json"
-expect_fail "the remote gate needs a token" env -u CNB_TOKEN -u CNB_TOKEN_FILE bash "$STEPS/gate.sh" example/zeroth 0123456789abcdef
+expect_fail "the remote gate needs a token" env -u GH_TOKEN -u GITHUB_TOKEN -u GH_TOKEN_FILE bash "$STEPS/gate.sh" example/zeroth 0123456789abcdef
 
-# CNB 模式：该 commit 在 main 上的 push 构建才是 CI 证据。CNB 没有 GitHub 那种
-# 具名检查；tag_push 自己的构建、或另一个 commit 的构建，都不能作证据。
-cnb_builds() {
-	local file="$1"
-	shift
-	{
-		printf '{"data":['
-		local sep="" row
-		for row in "$@"; do
-			printf '%s%s' "$sep" "$row"
-			sep=","
-		done
-		printf ']}\n'
-	} >"$file"
-}
-cnb_commit=abcdef0123456789
-cnb_push_success="{\"event\":\"push\",\"sha\":\"$cnb_commit\",\"status\":\"success\"}"
-cnb_push_pending="{\"event\":\"push\",\"sha\":\"$cnb_commit\",\"status\":\"pending\"}"
-cnb_push_other="{\"event\":\"push\",\"sha\":\"9999999999999999\",\"status\":\"success\"}"
-cnb_tag="{\"event\":\"tag_push\",\"sha\":\"$cnb_commit\",\"status\":\"success\"}"
-cnb_builds "$T/cnb-ok.json" "$cnb_tag" "$cnb_push_success"
-expect_ok "CNB: a successful push build for the commit passes" \
-	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-ok.json" "$cnb_commit"
-cnb_builds "$T/cnb-pending.json" "$cnb_push_pending"
-expect_fail "CNB: a still-running push build refuses the release" \
-	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-pending.json" "$cnb_commit"
-expect_contains "…saying still running" "$OUT" "still running"
-cnb_builds "$T/cnb-other.json" "$cnb_push_other" "$cnb_tag"
-expect_fail "CNB: a build for a different commit is no evidence" \
-	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-other.json" "$cnb_commit"
-expect_contains "…naming it missing" "$OUT" "no CI evidence"
-cnb_builds "$T/cnb-none.json"
-expect_fail "CNB: no build at all refuses the release" \
-	bash "$STEPS/gate.sh" --inspect-cnb "$T/cnb-none.json" "$cnb_commit"
+# The remote form reads the GitHub checks API; its decision rule is the
+# --inspect fixtures above, so only the token requirement is exercised here.
 
 # ---------------------------------------------------------------------------
 # Every case stops the stand-in it started; one left running would outlive

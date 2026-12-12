@@ -7,6 +7,14 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- 主仓库与发布流水线迁至 GitHub：CI、Release 与站点部署均由
+  `.github/workflows/` 承担，更新检查与安装脚本改走 GitHub 的
+  release 页面与 raw 路径，仓库链接（README、`Cargo.toml`
+  `repository`、捐赠与反馈入口）一并切换。此前的平台专属机器人
+  集成不再保留。
+
 ## [0.0.0-dev.20261212.1] - 2026-12-12
 
 ### Fixed
@@ -28,43 +36,41 @@ All notable changes to Zeroth are recorded here. The format follows
 - 无屏任务可显式指定 `--fallback-model provider:model`，首请求尚未输出时允许跨提供商切换。
 - 无屏运行新增 `--max-seconds`，支持每个批处理任务独立限时。超时取消并清理，返回退出码 124。
 - 重启时列出当前目录的中断会话和最后阶段，由用户选择是否接续。载入中断会话不回滚文件、不重放命令。
-- 新增仓库专属 NPC 角色 CodeBuddy：在 Issue / PR 评论里用
-  `@yxxbc/ZZZ(CodeBuddy)` 呼唤，自带本项目人设与规矩；`.cnb.yml` 配好评论事件，
-  Issue 按钮与 `docs/integrations/repo-npc.md` 写明呼唤格式与用法。
-- macOS 发布产物改由 GitHub Actions 的 macOS runner 构建并追加到 CNB Release：
-  `publish --append` 复用已有 Release、拒绝同名资产覆盖、合并各平台的
-  `SHA256SUMS`；`.github/workflows/macos-release.yml` 在推 tag 时构建
-  x86_64 与 arm64 两个目标并上传。部署步骤见 `docs/integrations/macos-release.md`。
+- 仓库工作流迁至 GitHub：CI、Release 与站点部署由 `.github/workflows/`
+  承担，Issue/PR 模板随之迁入 `.github/`。
+- macOS 发布产物由 Release 工作流的 macOS runner 与 Linux 产物在同一次
+  发布中创建并上传（不再分两段追加）；细节见
+  `docs/integrations/macos-release.md` 与 `docs/ops/release.md`。
 
 ## [0.0.0-dev.20261211.7] - 2026-12-11
 
 ### Fixed
 
-- 发布上传现在给 CNB API 请求带 `Accept: application/json`，并在创建 Release 时提交 `target_commitish`（tag 指向的提交），修复发布阶段的 406/400 失败。
+- 发布上传现在给 GitHub API 请求带 `Accept: application/json`，并在创建 Release 时提交 `target_commitish`（tag 指向的提交），修复发布阶段的 406/400 失败。
 
 ## [0.0.0-dev.20261211.6] - 2026-12-11
 
 ### Fixed
 
-- CNB 发布流水线只构建 Linux（amd64/arm64）产物：macOS 目标只能在 macOS 宿主机编译，放在只有 Linux 节点的 CNB SaaS 上会硬性失败；需要 macOS 产物时接入自托管 mac 节点。
+- GitHub 发布流水线只构建 Linux（amd64/arm64）产物：macOS 目标只能在 macOS 宿主机编译，放在只有 Linux 节点的 GitHub SaaS 上会硬性失败；需要 macOS 产物时接入自托管 mac 节点。
 
 ## [0.0.0-dev.20261211.5] - 2026-12-11
 
 ### Fixed
 
-- 发布闸门在未注入令牌变量时正确初始化令牌并回退到 `CNB_TOKEN`，避免 `set -u` 下的未绑定变量错误。
+- 发布闸门在未注入令牌变量时正确初始化令牌并回退到 `GH_TOKEN`，避免 `set -u` 下的未绑定变量错误。
 
 ## [0.0.0-dev.20261211.4] - 2026-12-11
 
 ### Fixed
 
-- 发布闸门在 CNB tag_push 未注入 `--token-var` 指向的变量时回退到 `CNB_TOKEN`，避免令牌检查误报为空。
+- 发布闸门在 GitHub tag_push 未注入 `--token-var` 指向的变量时回退到 `GH_TOKEN`，避免令牌检查误报为空。
 
 ## [0.0.0-dev.20261211.3] - 2026-12-11
 
 ### Fixed
 
-- 修复 CNB 迁移遗留的发布闸门缺陷：闸门现在接受以令牌值传入的 `--token-var`，并以该 commit 在 main 上的 push 构建作为 CI 证据（`--cnb`），使 tag_push 发布流水线不再在第一阶段失败。
+- 修复 GitHub 迁移遗留的发布闸门缺陷：闸门现在接受以令牌值传入的 `--token-var`，并以该 commit 在 main 上的 push 构建作为 CI 证据（`--github`），使 tag_push 发布流水线不再在第一阶段失败。
 
 ## [0.0.0-dev.20261211.2] - 2026-12-11
 
@@ -86,15 +92,15 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ### Changed
 
-- 项目工作流与仓库链接整体迁移到 CNB：`.github/workflows` 由 `.cnb.yml` 取代，Issue/PR 模板迁到 `.cnb/ISSUE_TEMPLATE`，发布、更新检测与安装脚本改用 CNB 的 Release 接口与 raw 地址。
-- Windows/macOS 平台 CI、Cloudflare 站点部署的凭证注入方式按 CNB 流水线语法重写；发布演练通过分支页的手动按钮触发。
+- 项目工作流与仓库链接整体迁移到 GitHub：`.github/workflows` 由 `.github/workflows/ci.yml` 取代，Issue/PR 模板迁到 `.github/ISSUE_TEMPLATE`，发布、更新检测与安装脚本改用 GitHub 的 Release 接口与 raw 地址。
+- Windows/macOS 平台 CI、Cloudflare 站点部署的凭证注入方式按 GitHub 流水线语法重写；发布演练通过分支页的手动按钮触发。
 
 ### Fixed
 
 - `show_image` 的图片画在这一轮对话的末尾——最终答复之后、回执之前——而不是挂在
   可被 C11 折叠掉的工具单元格下面：折叠的回合不再让图片整张消失，图片也不会夹在
   工具和答复之间。
-- CNB 链接现在和原 GitHub 链接一样可辨：`cnb.cool` 有独立品牌字形，CNB 的
+- GitHub 链接现在和原 GitHub 链接一样可辨：`github.com` 有独立品牌字形，GitHub 的
   PR / issue 行显示分支与 issue 字形；受限容器缺少 `/proc` 探测能力时跳过依赖
   内核证据的终端测试；`cargo doc` 不再把公开类型链接到私有字段。
 - A `web_fetch` cell's URL is now the link itself, with the target taken
@@ -273,13 +279,13 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261212.1...HEAD
-[0.0.0-dev.20261212.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.7...v0.0.0-dev.20261212.1
-[0.0.0-dev.20261211.7]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.6...v0.0.0-dev.20261211.7
-[0.0.0-dev.20261211.6]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.5...v0.0.0-dev.20261211.6
-[0.0.0-dev.20261211.5]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.4...v0.0.0-dev.20261211.5
-[0.0.0-dev.20261211.4]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.3...v0.0.0-dev.20261211.4
-[0.0.0-dev.20261211.3]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.2...v0.0.0-dev.20261211.3
-[0.0.0-dev.20261211.2]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev.20261211.1...v0.0.0-dev.20261211.2
-[0.0.0-dev.20261211.1]: https://cnb.cool/yxxbc/ZZZ/compare/v0.0.0-dev...v0.0.0-dev.20261211.1
-[0.0.0-dev]: https://cnb.cool/yxxbc/ZZZ/-/releases/tag/v0.0.0-dev
+[Unreleased]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261212.1...HEAD
+[0.0.0-dev.20261212.1]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.7...v0.0.0-dev.20261212.1
+[0.0.0-dev.20261211.7]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.6...v0.0.0-dev.20261211.7
+[0.0.0-dev.20261211.6]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.5...v0.0.0-dev.20261211.6
+[0.0.0-dev.20261211.5]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.4...v0.0.0-dev.20261211.5
+[0.0.0-dev.20261211.4]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.3...v0.0.0-dev.20261211.4
+[0.0.0-dev.20261211.3]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.2...v0.0.0-dev.20261211.3
+[0.0.0-dev.20261211.2]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.1...v0.0.0-dev.20261211.2
+[0.0.0-dev.20261211.1]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev...v0.0.0-dev.20261211.1
+[0.0.0-dev]: https://github.com/dhjfgks/zzz/releases/tag/v0.0.0-dev

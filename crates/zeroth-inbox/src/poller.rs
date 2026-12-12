@@ -462,7 +462,7 @@ mod tests {
              "user": {"login": "someone"}, "updated_at": "2026-12-07T03:40:52Z"},
             {"id": 12, "number": 5, "title": "A PR", "body": "@zeroth",
              "user": {"login": "someone"}, "updated_at": "2026-12-07T03:41:00Z",
-             "pull_request": {"url": "https://api.cnb.cool/…"}}
+             "pull_request": {"url": "https://api.github.com/…"}}
         ]"#;
         let issues = parse_issues(json).expect("the payload parses");
         assert_eq!(issues.len(), 2);

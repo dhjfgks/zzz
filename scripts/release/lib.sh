@@ -124,13 +124,13 @@ manifest_repository() {
 	url="${url%.git}"
 	printf '%s\n' "$url"
 }
-# 给 CNB Open API 用的 `owner/repo`。fixture 仍用 github.com 形状的 URL，
+# 给 GitHub API 用的 `owner/repo`。fixture 仍用 github.com 形状的 URL，
 # 两种主机都剥掉，方便离线测试沿用同一批 fixture。
 repo_slug() {
 	local url
 	url="$(manifest_repository)"
-	url="${url#https://cnb.cool/}"
 	url="${url#https://github.com/}"
+	url="${url%.git}"
 	printf '%s\n' "$url"
 }
 

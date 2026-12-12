@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# scripts/release/publish.sh — 用 dist/ 里的产物创建或追加 CNB Release。
+# scripts/release/publish.sh — 用 dist/ 里的产物创建或追加 GitHub Release。
 #
 #   scripts/release.sh publish 0.1.0                     # 用 dist/，说明取自 CHANGELOG.md
 #   scripts/release.sh publish 0.1.0 out/ --notes notes.md
 #   scripts/release.sh publish 0.1.0 --dry-run           # 只打印将要调用的接口，不碰任何东西
 #   scripts/release.sh publish 0.1.0 --append            # Release 已存在时追加资产
 #
-# 前提：CNB_TOKEN 或 CNB_TOKEN_FILE 指向一个有 repo-release:rw 的令牌，且
-# tag 已推到远端。流程：先复核产物并写 SHA256SUMS，再创建 Release，然后对每个
-# 归档逐个走 CNB 的预签名上传：GET 上传地址 → PUT 文件 → POST 确认。
+# 前提：GH_TOKEN 或 GITHUB_TOKEN（GitHub Actions 自动提供）指向一个有
+# contents:write 的令牌，且 tag 已推到远端。流程：先复核产物并写 SHA256SUMS，再
+# 创建 Release，然后对每个归档走 GitHub 的资产上传：
+# POST /repos/{repo}/releases/{id}/assets?name=… 直接带文件体。
 # 默认已发布的 Release 视为不可变：检测到同 tag 的 Release 就拒绝，修复要发新版本。
-# --append 用于跨平台协作：CNB SaaS 上创建一个 Release（只含 Linux 产物），
-# 其他平台的构建机随后用同一 tag 追加自己的归档。追加时先 GET 现有 Release 的
-# 资产列表，同名资产拒绝覆盖；本地 SHA256SUMS 与线上版本合并后再上传，
-# 保证安装器从一个文件里读到全部平台的校验和。
+# --append 用于跨平台协作：release 工作流先建一个 Release（只含 Linux 产物），
+# macOS job 随后用同一 tag 追加自己的归档。追加时先 GET 现有 Release 的
+# 资产列表，同名资产拒绝覆盖；本地 SHA256SUMS 与线上版本合并后再上传（先删线上的
+# 再传合并版），保证安装器从一个文件里读到全部平台的校验和。
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib.sh
@@ -57,7 +58,7 @@ while [ $# -gt 0 ]; do
 		;;
 	esac
 done
-[ -n "$rel" ] || die "usage: scripts/release.sh publish VERSION [DIST] [--notes FILE] [--append] [--dry-run]"
+[ -n "$rel" ] || die "publish: usage: scripts/release.sh publish VERSION [DIST] [--notes FILE] [--append] [--dry-run]"
 is_semver "$rel" || die "publish: '$rel' is not a semver version"
 [ -n "$out_dir" ] || out_dir="$RELEASE_ROOT/dist"
 [ -d "$out_dir" ] || die "publish: no directory at $out_dir"
@@ -77,42 +78,44 @@ fi
 [ -s "$notes_file" ] || die "publish: notes file $notes_file is empty"
 
 uploads=("$out_dir"/*.tar.gz)
-api="${CNB_API_ENDPOINT:-${CNB_API_URL:-https://api.cnb.cool}}"
+api="${GITHUB_API_ENDPOINT:-${GITHUB_API_URL:-https://api.github.com}}"
+# 资产上传在独立的 uploads host 上；selftest 把两个端点都指向替身服务器。
+uploads_api="${GITHUB_UPLOADS_ENDPOINT:-https://uploads.github.com}"
 # Release 资产的公开下载地址走主站，和 install.sh 的 BASE_URL 保持一致；
 # selftest 可把它指向替身服务器，不必碰真实网络。
-web="${CNB_WEB_ENDPOINT:-${CNB_WEB_URL:-https://cnb.cool}}"
+web="${GITHUB_WEB_ENDPOINT:-${GITHUB_WEB_URL:-https://github.com}}"
 
 if [ "$preview" -eq 1 ]; then
 	if [ "$append" -eq 1 ]; then
 		info "dry run — would append to release $tag in $repo with ${#uploads[@]} archives and a merged SHA256SUMS via $api"
-		printf 'GET %s/%s/-/releases/tags/%s\n' "$api" "$repo" "$tag" >&2
+		printf 'GET %s/repos/%s/releases/tags/%s\n' "$api" "$repo" "$tag" >&2
 	else
 		info "dry run — would create release $tag in $repo with $((${#uploads[@]} + 1)) files via $api"
-		printf 'POST %s/%s/-/releases\n' "$api" "$repo" >&2
+		printf 'POST %s/repos/%s/releases\n' "$api" "$repo" >&2
 	fi
 	for asset in "${uploads[@]}"; do
-		printf '  PUT %s  (then confirm)\n' "$(basename "$asset")" >&2
+		printf '  POST %s  (asset upload)\n' "$(basename "$asset")" >&2
 	done
-	printf '  PUT SHA256SUMS  (then confirm)\n' >&2
+	printf '  POST SHA256SUMS  (asset upload)\n' >&2
 	ok "dry run complete: $tag (nothing published)"
 	exit 0
 fi
 
-if [ -n "${CNB_TOKEN_FILE:-}" ]; then
-	[ -f "$CNB_TOKEN_FILE" ] || die "publish: no token file at $CNB_TOKEN_FILE"
-	token="$(cat "$CNB_TOKEN_FILE")"
+if [ -n "${GH_TOKEN_FILE:-}" ]; then
+	[ -f "$GH_TOKEN_FILE" ] || die "publish: no token file at $GH_TOKEN_FILE"
+	token="$(cat "$GH_TOKEN_FILE")"
 else
-	token="${CNB_TOKEN:-${ZEROTH_CNB_TOKEN:-}}"
+	token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 fi
-[ -n "$token" ] || die "publish: no CNB token — set CNB_TOKEN or CNB_TOKEN_FILE"
+[ -n "$token" ] || die "publish: no GitHub token — set GH_TOKEN or GITHUB_TOKEN"
 
-# JSON 字符串转义：说明文字里可能有引号、反斜杠和换行。
-json_string() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
+# GitHub REST 的通用头；资产上传另加 Content-Type。
+auth=(-H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
 
 existing_json=""
 release_meta="$(mktemp)"
-if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/json" \
-	"$api/$repo/-/releases/tags/$tag" >"$release_meta" 2>/dev/null; then
+if curl -fsS "${auth[@]}" \
+	"$api/repos/$repo/releases/tags/$tag" >"$release_meta" 2>/dev/null; then
 	existing_json="$(cat "$release_meta")"
 fi
 rm -f "$release_meta"
@@ -121,21 +124,29 @@ if [ -n "$existing_json" ] && [ "$append" -eq 0 ]; then
 	die "publish: $repo already has a release $tag — releases are immutable; cut a new version instead"
 fi
 
+sums_asset_id=""
 if [ -n "$existing_json" ]; then
 	release_id="$(printf '%s\n' "$existing_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
 	[ -n "$release_id" ] || die "publish: existing release $tag has no id"
 	info "reusing existing release $tag ($release_id)"
 
 	# 同名资产一律拒绝：先读线上资产名，再检查本地归档。SHA256SUMS 例外，
-	# 它是所有平台共用的索引，追加时必须合并后覆盖。
+	# 它是所有平台共用的索引，追加时必须合并后覆盖（GitHub 不允许同名，
+	# 先按 id 删掉线上的那份再传）。
 	asset_names="$(printf '%s\n' "$existing_json" | python3 -c '
 import json, sys
 for a in json.load(sys.stdin).get("assets") or []:
     print(a.get("name", ""))
 ')"
+	sums_asset_id="$(printf '%s\n' "$existing_json" | python3 -c '
+import json, sys
+for a in json.load(sys.stdin).get("assets") or []:
+    if a.get("name") == "SHA256SUMS":
+        print(a.get("id", ""))
+')"
 	for asset in "${uploads[@]}"; do
 		name="$(basename "$asset")"
-		if printf '%s\n' "$asset_names" | grep -Fxq "$name"; then
+		if grep -Fxq "$name" <<<"$asset_names"; then
 			die "publish: $name is already on release $tag — refusing to overwrite"
 		fi
 	done
@@ -143,7 +154,7 @@ for a in json.load(sys.stdin).get("assets") or []:
 	sums_file="$out_dir/SHA256SUMS"
 	remote_sums="$(mktemp)"
 	if curl -fsS -H "Authorization: Bearer $token" -H "Accept: application/octet-stream" \
-		-o "$remote_sums" "$web/$repo/-/releases/download/$tag/SHA256SUMS" 2>/dev/null; then
+		-o "$remote_sums" "$web/$repo/releases/download/$tag/SHA256SUMS" 2>/dev/null; then
 		python3 - "$remote_sums" "$sums_file" >"$sums_file.new" <<'PY'
 import sys
 rows = {}
@@ -166,7 +177,7 @@ PY
 	fi
 	rm -f "$remote_sums" "$sums_file.new"
 else
-	# CNB 要求 target_commitish：tag 指向的提交；tag 还没在本地时用 HEAD。
+	# GitHub 要求 target_commitish：tag 指向的提交；tag 还没在本地时用 HEAD。
 	target_commitish="$(git -C "$RELEASE_ROOT" rev-parse --verify "$tag^{commit}" 2>/dev/null || git -C "$RELEASE_ROOT" rev-parse HEAD 2>/dev/null || true)"
 	[ -n "$target_commitish" ] || die "publish: could not resolve the commit for $tag"
 
@@ -188,11 +199,13 @@ print(json.dumps({
 PY
 
 	info "creating release $tag"
-	release_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
-		-H 'Content-Type: application/json' -H 'Accept: application/json' \
+	release_id="$(curl -fsS -X POST "${auth[@]}" \
+		-H 'Content-Type: application/json' \
 		--data-binary "@$body_file" \
-		"$api/$repo/-/releases")" || die "publish: could not create release $tag"
-	release_id="$(printf '%s\n' "$release_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+		"$api/repos/$repo/releases" |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')" ||
+		die "publish: could not create release $tag"
+	rm -f "$body_file"
 fi
 
 uploads=("${uploads[@]}" "$out_dir/SHA256SUMS")
@@ -200,26 +213,15 @@ for asset in "${uploads[@]}"; do
 	name="$(basename "$asset")"
 	size="$(wc -c <"$asset" | tr -d ' ')"
 	info "uploading $name ($size bytes)"
-	url_json="$(curl -fsS -X POST -H "Authorization: Bearer $token" \
-		-H 'Content-Type: application/json' -H 'Accept: application/json' \
-		--data "{\"asset_name\":\"$name\",\"overwrite\":true,\"size\":$size}" \
-		"$api/$repo/-/releases/$release_id/asset-upload-url")" ||
-		die "publish: could not get an upload URL for $name"
-	upload_url="$(printf '%s\n' "$url_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"])')"
-	verify_url="$(printf '%s\n' "$url_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["verify_url"])')"
-	curl -fsS -X PUT -H 'Content-Type: application/octet-stream' \
-		--data-binary "@$asset" "$upload_url" ||
-		die "publish: PUT of $name failed"
-	# verify_url 是完整地址（可能与 api 的 host 不同），直接从它取出
-	# /.../asset-upload-confirmation/... 路径，仍带 Bearer 令牌确认。
-	case "$verify_url" in
-	*"/asset-upload-confirmation/"*) ;;
-	*) die "publish: malformed verify_url for $name: $verify_url" ;;
-	esac
-	confirm_path="/${verify_url#*://*/}"
-	curl -fsS -X POST -H "Authorization: Bearer $token" -H "Accept: application/json" "$api$confirm_path" >/dev/null ||
-		die "publish: confirmation of $name failed"
-	ok "$name"
+	if [ "$name" = "SHA256SUMS" ] && [ -n "$sums_asset_id" ]; then
+		curl -fsS -X DELETE "${auth[@]}" \
+			"$api/repos/$repo/releases/assets/$sums_asset_id" >/dev/null ||
+			die "publish: could not delete the old SHA256SUMS asset"
+	fi
+	curl -fsS -X POST "${auth[@]}" -H 'Content-Type: application/octet-stream' \
+		--data-binary "@$asset" \
+		"$uploads_api/repos/$repo/releases/$release_id/assets?name=$name" >/dev/null ||
+		die "publish: upload of $name failed"
 done
 
-ok "published $tag at $web/$repo/-/releases/tag/$tag"
+ok "published $tag: $web/$repo/releases/tag/$tag"

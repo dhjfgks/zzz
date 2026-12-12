@@ -22,13 +22,13 @@
 # release tooling's selftest uses that to install from a local server.
 set -eu
 
-REPO="${ZEROTH_REPO:-yxxbc/zeroth}"
-# The installed binary is named after the repository's slug — Cargo.toml's
-# `name`, which is what a release archive is named after too. One variable,
-# so this repository (`yxxbc/zeroth` → `zeroth`) and a stand-in (the release
+REPO="${ZEROTH_REPO:-dhjfgks/zzz}"
+# The installed binary keeps the product name `zeroth` — Cargo.toml's `name`,
+# which is what a release archive is named after too, whatever the slug is. One variable,
+# so this repository (`dhjfgks/zzz` → `zeroth`) and a stand-in (the release
 # tooling's fixture is a repository called `example/zeroth`) both resolve.
-BIN="${REPO##*/}"
-BASE_URL="${ZEROTH_INSTALL_BASE_URL:-https://cnb.cool/$REPO}"
+BIN="zeroth"
+BASE_URL="${ZEROTH_INSTALL_BASE_URL:-https://github.com/$REPO}"
 GLIBC_FLOOR_MINOR=35
 
 # ---------------------------------------------------------------------------
@@ -247,7 +247,7 @@ prepare_art() {
 		icon_image="$local_assets/logo.png"
 		return 0
 	fi
-	art_base=${ZEROTH_INSTALL_ART_BASE_URL:-https://cnb.cool/$REPO/-/git/raw/main:assets}
+	art_base=${ZEROTH_INSTALL_ART_BASE_URL:-https://raw.githubusercontent.com/$REPO/main/assets}
 	banner_image="$tmp/banner-v2.png"
 	icon_image="$tmp/logo.png"
 	# No fetcher, no download: the caller falls back to the text banner.
@@ -428,7 +428,7 @@ usage() {
 	if [ -f "$0" ]; then
 		sed -n '2,/^set -eu/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
 	else
-		printf 'usage: curl -fsSL https://cnb.cool/%s/-/git/raw/main:install.sh | sh -s -- [--version vX.Y.Z] [--dir DIR] [--preview [SECONDS]]\n' "$REPO"
+		printf 'usage: curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh -s -- [--version vX.Y.Z] [--dir DIR] [--preview [SECONDS]]\n' "$REPO"
 	fi
 }
 
@@ -451,7 +451,7 @@ detect_target() {
 		if command -v ldd >/dev/null 2>&1; then
 			ldd_out=$(ldd --version 2>&1 || true)
 			case "$ldd_out" in
-			*musl*) fail "this Linux uses musl, and the release build needs glibc" "Build from source instead: https://cnb.cool/$REPO/-/blob/main/README.md" ;;
+			*musl*) fail "this Linux uses musl, and the release build needs glibc" "Build from source instead: https://github.com/$REPO/blob/main/README.md" ;;
 			esac
 			glibc=$(printf '%s\n' "$ldd_out" | sed -n '1s/.*[^0-9.]\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
 			if [ -n "$glibc" ]; then
@@ -459,7 +459,7 @@ detect_target() {
 				minor=${glibc#*.}
 				minor=${minor%%.*}
 				if [ "$major" -eq 2 ] && [ "$minor" -lt "$GLIBC_FLOOR_MINOR" ]; then
-					fail "glibc $glibc is older than the 2.$GLIBC_FLOOR_MINOR the release build needs" "Build from source instead: https://cnb.cool/$REPO/-/blob/main/README.md"
+					fail "glibc $glibc is older than the 2.$GLIBC_FLOOR_MINOR the release build needs" "Build from source instead: https://github.com/$REPO/blob/main/README.md"
 				fi
 				platform="$platform · glibc $glibc"
 			fi
@@ -630,12 +630,12 @@ fetch_live() {
 # 分叉仓库去问 API 只会拿到源仓库的最新版本。
 latest_tag() {
 	if [ "$fetcher" = curl ]; then
-		final=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE_URL/-/releases/latest") || return 1
+		final=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$BASE_URL/releases/latest") || return 1
 	else
 		# -S prints each hop's headers on stderr; the last Location is where
 		# the chain ended. GitHub sends it absolute and a stand-in may send it
 		# relative, so only the last path component is read, as with curl.
-		final=$(wget -q -S --spider --max-redirect=10 "$BASE_URL/-/releases/latest" 2>&1 |
+		final=$(wget -q -S --spider --max-redirect=10 "$BASE_URL/releases/latest" 2>&1 |
 			awk 'tolower($1) == "location:" { url = $2 } END { if (url == "") exit 1; print url }') || return 1
 	fi
 	printf '%s\n' "${final##*/}"
@@ -731,7 +731,7 @@ main() {
 		case "$want" in v*) tag="$want" ;; *) tag="v$want" ;; esac
 		how="pinned"
 	else
-		tag=$(latest_tag) || fail "could not reach $BASE_URL/-/releases/latest" "Check your connection, or pin a release with ZEROTH_VERSION=vX.Y.Z."
+		tag=$(latest_tag) || fail "could not reach $BASE_URL/releases/latest" "Check your connection, or pin a release with ZEROTH_VERSION=vX.Y.Z."
 		case "$tag" in v[0-9]*) ;; *) fail "could not work out the latest release" "The redirect ended at '$tag'. Pin one with ZEROTH_VERSION=vX.Y.Z." ;; esac
 		how="latest"
 	fi
@@ -740,7 +740,7 @@ main() {
 
 	asset="$BIN-$tag-$target"
 	archive="$tmp/$asset.tar.gz"
-	url="$BASE_URL/-/releases/download/$tag/$asset.tar.gz"
+	url="$BASE_URL/releases/download/$tag/$asset.tar.gz"
 
 	fetch_live "$url" "$archive" "$asset.tar.gz" || fail "no release asset for $target at $tag" "Looked for $url"
 	size=$(human_size "$(wc -c <"$archive" | tr -d ' ')")
@@ -751,7 +751,7 @@ main() {
 	# rather than one beside each asset, which is what the release page
 	# lists and `sha256sum -c` reads.
 	sums="$tmp/SHA256SUMS"
-	sums_url="$BASE_URL/-/releases/download/$tag/SHA256SUMS"
+	sums_url="$BASE_URL/releases/download/$tag/SHA256SUMS"
 	fetch "$sums_url" "$sums" || fail "the checksum file for this release is missing" "Refusing to install an unverified download. Looked for $sums_url"
 
 	expected=$(awk -v name="$asset.tar.gz" '$2 == name { print $1; exit }' "$sums")

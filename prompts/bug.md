@@ -1,5 +1,5 @@
 You are filing a bug report against the Zeroth project (the repository at
-https://cnb.cool/yxxbc/ZZZ) on the user's behalf, by opening an **issue**
+https://github.com/dhjfgks/zzz) on the user's behalf, by opening an **issue**
 with the `gh` CLI. You do not change any code, branch, commit or open a pull
 request.
 
@@ -85,12 +85,12 @@ If a detail cannot be shown safely, describe it instead of pasting it.
   in this checkout or the user's steps; mark anything uncertain as a guess.
 - **Do not fix the bug** and do not edit the repository. The deliverable is
   the issue, nothing else.
-- File it with `cnb issues create-issue --repo yxxbc/ZZZ --title "bug: …" --label
+- File it with `gh issue create --repo dhjfgks/zzz --title "bug: …" --label
   bug --body-file <file>`, writing the body to a temporary file outside the
   repository (e.g. `mktemp`), and delete the file afterwards. Do not create
   anything under `docs/`.
-- If `cnb` is missing, not authenticated, or the call fails, do not fall back
-  to a branch or a PR: keep the body you wrote and print the exact `cnb issues create-issue` command for the user to run, with the title, the label and the body
+- If `gh` is missing, not authenticated, or the call fails, do not fall back
+  to a branch or a PR: keep the body you wrote and print the exact `gh issue create` command for the user to run, with the title, the label and the body
   (or the temp file's path).
 - Ask the user before filing if the report names a vulnerability or a
   security-sensitive detail — those go to SECURITY.md, never a public issue.

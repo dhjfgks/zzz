@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "The AskUserQuestion tool: question shapes, the gate and every result text"
 license = "Apache-2.0"
-repository = "https://cnb.cool/yxxbc/ZZZ"
+repository = "https://github.com/dhjfgks/zzz"
 publish = false
 
 [dependencies]

@@ -2,14 +2,14 @@
 
 `/bug <problem>` 把 `prompts/bug.md` 当作一条**普通用户回合**提交，把 `{REPORT}`
 占位符换用户键入的问题，并像 `/init` 一样裁掉尾部空白。之后由模型的工具回路
-复现问题、脱敏、用 `cnb issues create-issue` 在 `yxxbc/ZZZ` 建 issue。命令注册与
+复现问题、脱敏、用 `gh issue create` 在 `dhjfgks/zzz` 建 issue。命令注册与
 `BUG_PROMPT` / `BUG_REPORT_PLACEHOLDER` 在
 `crates/zeroth-app/src/app/commands/registry.rs`。
 
 ## 两条 toast
 
 - 裸 `/bug` 不带问题描述：提示用法
-  `Usage: /bug <problem> — files a redacted issue in yxxbc/ZZZ`。
+  `Usage: /bug <problem> — files a redacted issue in dhjfgks/zzz`。
 - 任务进行中按 `/bug`：和 `/init` 一样挡住，避免第二个回合和正在跑的流竞争。
 
 ## 召回
