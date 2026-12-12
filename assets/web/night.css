@@ -1,0 +1,46 @@
+/* 夜间首页使用独立样式，避免影响实测页面。 */
+@font-face{font-family:pixel;src:url(../fonts/silkscreen-400.woff2)}
+*{box-sizing:border-box}
+body{margin:0;background:#020419;color:#f7f6ff;font:16px Arial,"PingFang SC",sans-serif}
+a{text-decoration:none;color:#98deff}
+a:hover{filter:brightness(1.25);text-decoration:underline}
+header,nav,.actions,.shell{display:flex;align-items:center}
+header{padding:0 7%;height:80px;justify-content:space-between;border-bottom:1px solid #20263c}
+header a,.actions a{color:inherit;font-size:15px}
+.brand{font:bold 27px Arial;letter-spacing:-1px;color:#95dcff}
+.brand span{font:22px monospace}
+nav{gap:42px}
+.source,.actions a,.shell{border:1px solid #454a65;border-radius:9px}
+.source{padding:10px 17px}
+.hero{position:relative;display:grid;align-items:center;min-height:max(620px,calc(100svh - 80px));background:linear-gradient(0deg,#020419,transparent 10%),url(night.png) right center/cover no-repeat}
+.intro{padding:60px 0 60px 7vw;background:linear-gradient(90deg,#02041988,transparent 55%)}
+.label{color:#96e6ec;font:16px monospace}
+.label:before{content:"";display:inline-block;height:9px;width:9px;background:#94f5c3;box-shadow:0 0 14px #69ffaa;margin-right:13px}
+h1{font-size:clamp(58px,5.7vw,110px);line-height:1.2;margin:26px 0}
+em{font:bold italic 1em/.9 monospace;color:#ffda87;letter-spacing:-.06em}
+p{color:#b9c1da;line-height:1.85;margin:0 0 26px}
+.intro p{font-size:clamp(16px,1.24vw,23px)}
+.actions{gap:14px;margin:34px 0 20px}
+.actions a,button{padding:16px 24px;font-weight:600;background:#0c112a}
+.actions a:first-child,button{background:#99e6f4;color:#08132a;border:none;border-radius:9px;cursor:pointer}
+small{font:13px monospace;color:#9ba5c4}
+#demo,#install{padding:7vw;margin:auto;max-width:1600px}
+h2{font-size:clamp(28px,3vw,54px)}
+.details{display:grid;grid-template-columns:1.6fr 1fr;gap:5vw;align-items:center}
+video{width:100%}
+h3,b{color:#ffda87}
+#install{border-top:1px solid #292d45}
+.shell{padding:12px 14px;gap:15px;justify-content:space-between;max-width:660px;margin-bottom:24px}
+code{overflow-wrap:anywhere}
+button{flex:none}
+@media(min-width:901px) and (max-aspect-ratio:3/2){.hero{background-size:100% 100%,100% auto}.intro{background:linear-gradient(90deg,#020419 25%,transparent 60%)}}
+@media(max-width:900px){
+header{height:65px;padding:0 5%}.brand{font-size:21px}nav{gap:18px}nav a{font-size:14px}.source{display:none}
+.hero{display:block;min-height:0;background:none}
+.hero:after{display:block;content:"";height:min(82vw,540px);background:linear-gradient(#020419,transparent 17%,transparent 90%,#020419),url(night.png) right center/cover}
+.intro{padding:46px 5% 0;background:none}
+h1{font-size:min(13vw,76px);margin:18px 0}
+.intro p{font-size:clamp(13px,3.75vw,18px)}
+.actions{margin:24px 0 16px}.actions a,button{padding:14px;font-size:14px}
+.details{display:block}.label{font-size:14px}
+}

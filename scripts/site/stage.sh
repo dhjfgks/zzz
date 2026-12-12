@@ -10,7 +10,7 @@ out="$root/dist/site"
 rm -rf "$out"
 mkdir -p "$out/assets/fonts"
 
-cp index.html install.sh "$out/"
+cp index.html lab.html install.sh "$out/"
 cp -R scripts/site/static/. "$out/"
 
 cp -R assets/web assets/brands "$out/assets/"
@@ -25,10 +25,10 @@ cp assets/fonts/fraunces-roman.woff2 \
   assets/fonts/Silkscreen-OFL.txt \
   "$out/assets/fonts/"
 
-# Only what the page loads ships. `assets/web/shots` and `assets/web/video`
-# feed README.md and `previews.sh`; `assets/logo.png` is neither referenced by
-# the page nor by install.sh (which fetches its art from the repository raw endpoint).
+# 首页只使用主演示录像。
 rm -rf "$out/assets/web/shots" "$out/assets/web/video"
+mkdir "$out/assets/web/video"
+cp assets/web/video/demo.mp4 "$out/assets/web/video/"
 # macOS writes these into tracked directories; `cp -R` used to publish them.
 find "$out" -name '.DS_Store' -delete
 
@@ -47,7 +47,8 @@ for path in sorted(root.rglob('*')):
 print(digest.hexdigest()[:10])
 PY
 )"
-python3 - "$out/index.html" "$token" <<'PY'
+for page in index.html lab.html; do
+python3 - "$out/$page" "$token" <<'PY'
 import pathlib, re, sys
 
 path, token = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -58,6 +59,7 @@ if count == 0:
 path.write_text(html)
 print(f'stage.sh: cache token {token} on {count} asset URLs')
 PY
+done
 
 printf 'stage.sh: %s files, %s\n' \
   "$(find "$out" -type f | wc -l | tr -d ' ')" \
