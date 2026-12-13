@@ -33,6 +33,11 @@ pub fn offline_rows(app: &App, width: u16) -> u16 {
 /// 相位取状态行自己的时钟（回合已用时长，或被查看 agent 的运行时），两者
 /// 因而同步跳动。
 pub(super) fn status_offline_lines(app: &App, width: u16) -> Vec<Line<'static>> {
+    // overlay 开着但 run 已被清理时不要回退到主断网行：那一帧会把主行的
+    // host 画进子代理页再闪掉。run 还在时照常显示它自己的行（见测试）。
+    if app.overlays.agent_view.is_some() && app.viewed_agent().is_none() {
+        return Vec::new();
+    }
     if !strip_has_status(app) {
         return Vec::new();
     }
@@ -46,11 +51,12 @@ pub(super) fn status_offline_lines(app: &App, width: u16) -> Vec<Line<'static>> 
 /// 否则是主回合的已用时长。
 fn strip_clock(app: &App) -> Duration {
     if let Some(run) = app.viewed_agent() {
-        return run.runtime;
-    }
-    match app.status() {
-        Some(status) => status.elapsed,
-        None => Duration::ZERO,
+        run.runtime
+    } else {
+        match app.status() {
+            Some(status) => status.elapsed,
+            None => Duration::ZERO,
+        }
     }
 }
 

@@ -106,6 +106,9 @@ pub(crate) struct ConversationView {
     /// 尾部里最后一条助手消息的首行：最终答复落在历史里之后，锚点就落在它
     /// 身上（`update_turn_top_anchor`）。
     pub(crate) full_answer_start: Option<usize>,
+    /// 最近一条助手消息的首行（不被其后的工具项清掉）：流式段落定成历史行
+    /// 时，把停在流式段里的阅读位置平移过来的落点（`prepare_full_tail`）。
+    pub(crate) full_last_answer_start: Option<usize>,
     pub(crate) full_sticky_rows: usize,
     pub(crate) full_pin_row: Option<usize>,
     pub(crate) full_pin_hover: bool,
@@ -297,13 +300,17 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                             Role::User => {
                                 // 新的一回合：上一回合的答复不再是读者该落下的位置。
                                 view.full_answer_start = None;
+                                view.full_last_answer_start = None;
                                 view.full_prompts.push(ui::UserPrompt {
                                     start: base + start,
                                     end: base + start + count,
                                     text: std::sync::Arc::from(message.text.as_str()),
                                 });
                             }
-                            Role::Assistant => view.full_answer_start = Some(base + start),
+                            Role::Assistant => {
+                                view.full_answer_start = Some(base + start);
+                                view.full_last_answer_start = Some(base + start);
+                            }
                             _ => {}
                         },
                         // 答复之后又有工具/思考在跑：过程重新占屏，读者该跟着尾部
@@ -356,7 +363,8 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
         ));
     }
     let mut answer: Option<usize> = None;
-    let (mut lines, mut prompts, mut items, answer) = match app.viewed_agent() {
+    let mut last_answer: Option<usize> = None;
+    let (mut lines, mut prompts, mut items, answer, last_answer) = match app.viewed_agent() {
         Some(run) => {
             // agent 的会话视图每次调用保留一个单元格：其单元格以它自己运行所产生的记录为键（`docs/agents/agent-view-streaming.md`）。
             let history = ui::committed_history(&run.history, &run.tool_queue, None).to_vec();
@@ -376,13 +384,17 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                         HistoryItem::Message(message) => match message.role {
                             Role::User => {
                                 answer = None;
+                                last_answer = None;
                                 prompts.push(ui::UserPrompt {
                                     start,
                                     end: start + count,
                                     text: std::sync::Arc::from(message.text.as_str()),
                                 });
                             }
-                            Role::Assistant => answer = Some(start),
+                            Role::Assistant => {
+                                answer = Some(start);
+                                last_answer = Some(start);
+                            }
                             _ => {}
                         },
                         // 答复之后又起了工具：那一段过程在屏，锚点让给它。
@@ -403,7 +415,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
             if let Some(error) = &run.error {
                 lines.extend(ui::message_lines(Role::Error, error, width));
             }
-            (lines, prompts, items, answer)
+            (lines, prompts, items, answer, last_answer)
         }
         None => {
             // 保持中的 read/search 组已经作为 live 单元格渲染（`conversation_live_lines`，由 `tailed_with_stream` 追加），因此已稳定的历史必须在它之前停止；直接使用 `&app.conversation.history` 会把同一组绘制两次——一次作为过去式行，一次作为运行中的单元格（`docs/ui/full-screen.md` *A held group is one cell*）。
@@ -424,13 +436,17 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                         HistoryItem::Message(message) => match message.role {
                             Role::User => {
                                 answer = None;
+                                last_answer = None;
                                 prompts.push(ui::UserPrompt {
                                     start,
                                     end: start + count,
                                     text: std::sync::Arc::from(message.text.as_str()),
                                 });
                             }
-                            Role::Assistant => answer = Some(start),
+                            Role::Assistant => {
+                                answer = Some(start);
+                                last_answer = Some(start);
+                            }
                             _ => {}
                         },
                         // 答复之后又起了工具：那一段过程在屏，锚点让给它。
@@ -447,7 +463,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
                 },
                 app.turn_active(),
             );
-            (lines, prompts, items, answer)
+            (lines, prompts, items, answer, last_answer)
         }
     };
     // banner 是帧顶部的品牌块：空会话用上面在滚动作用域外构建的 welcome；
@@ -479,6 +495,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
         *start += offset;
     }
     let answer = answer.map(|start| start + offset);
+    let last_answer = last_answer.map(|start| start + offset);
     lines = ui::banner_tail(banner, lines);
     let trimmed = if view.full_top.is_none() {
         let n = trim_full_tail_to_cap(&mut lines, &mut prompts, &mut items);
@@ -492,6 +509,7 @@ fn frame_history(app: &App, view: &mut ConversationView, width: u16) {
     view.full_prompts = prompts;
     view.full_items = items;
     view.full_answer_start = answer;
+    view.full_last_answer_start = last_answer;
     view.full_tail_dirty = false;
     rebase_scroll_state(view, previous_trimmed.unwrap_or(0), trimmed);
     view.full_tail = Some(FullTail {
@@ -1136,8 +1154,36 @@ impl Session<'_> {
     /// 若缓存的历史行已过时则重建，并刷新进行中的流式尾部，返回总行数而不克隆历史。
     fn prepare_full_tail(&mut self) -> usize {
         let width = self.full_text_width();
+        let prev_tail_len = self
+            .view
+            .full_tail
+            .as_ref()
+            .map_or(0, |tail| tail.lines.len());
+        let prev_stream_len = self.view.full_stream_lines.len();
+        let prev_top = self.view.full_top;
         frame_history(&self.conversation.app, &mut self.view, width);
         self.update_full_stream_lines(width);
+        // 流式段落定/上方插入的那一帧：停在流式段里的阅读位置按内容平移，
+        // 不按绝对行号沿用（否则会跳到错位内容上）。
+        if let Some(top) = prev_top {
+            let new_tail_len = self
+                .view
+                .full_tail
+                .as_ref()
+                .map_or(0, |tail| tail.lines.len());
+            if let Some(moved) = translated_stream_top(
+                top,
+                prev_tail_len,
+                new_tail_len,
+                prev_stream_len,
+                self.view.full_stream_lines.is_empty(),
+                self.view.full_last_answer_start,
+            ) {
+                // 尾巴变长时 frame_history 的裁剪 rebase 不适用于锚定态
+                //（锚定时不裁剪），平移结果直接生效。
+                self.view.full_top = Some(moved);
+            }
+        }
         let history_len = self
             .view
             .full_tail
@@ -1685,6 +1731,30 @@ fn slice_full_tail_window(
 /// 重建把会话头部丢弃或恢复后，把按行号记录的滚动状态换算到新的行空间：
 /// 新行号 = 旧行号 + 旧裁剪数 − 新裁剪数。没有这一步，从裁剪过的尾部滚一下
 /// 就会按旧坐标落到差出整个裁剪头的位置（`docs/ui/redesign.md` §1.10）。
+/// 流式段落定那一帧的阅读位置平移：上一帧停在流式行里（`prev_top` 落在旧尾巴
+/// 之后），这一帧流式行没了（落定）或尾巴在上方变长了。绝对行号直接沿用会指
+/// 到错位的内容——落定后落到最近答复首行 + 同偏移，变长时平移增量。
+fn translated_stream_top(
+    prev_top: usize,
+    prev_tail_len: usize,
+    new_tail_len: usize,
+    prev_stream_len: usize,
+    now_stream_empty: bool,
+    last_answer_start: Option<usize>,
+) -> Option<usize> {
+    if prev_top < prev_tail_len {
+        return None;
+    }
+    let offset = prev_top - prev_tail_len;
+    if now_stream_empty && prev_stream_len > 0 {
+        return last_answer_start.map(|start| start + offset);
+    }
+    if new_tail_len > prev_tail_len {
+        return Some(prev_top + (new_tail_len - prev_tail_len));
+    }
+    None
+}
+
 fn rebase_scroll_state(view: &mut ConversationView, trimmed_before: usize, trimmed_after: usize) {
     if trimmed_before == trimmed_after {
         return;
@@ -1701,6 +1771,10 @@ fn rebase_scroll_state(view: &mut ConversationView, trimmed_before: usize, trimm
     view.full_paused_turn = view.full_paused_turn.map(rebase);
     // 答复的首行若被裁掉，就不再指向任何东西——宁可不锚，也别锚到顶部。
     view.full_answer_start = view.full_answer_start.and_then(|line| {
+        let absolute = line.saturating_add(trimmed_before);
+        (absolute >= trimmed_after).then(|| absolute - trimmed_after)
+    });
+    view.full_last_answer_start = view.full_last_answer_start.and_then(|line| {
         let absolute = line.saturating_add(trimmed_before);
         (absolute >= trimmed_after).then(|| absolute - trimmed_after)
     });

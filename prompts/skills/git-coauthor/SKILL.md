@@ -12,23 +12,20 @@ trailer as the last line of every commit message you create:
 Co-authored-by: {login}[bot] <{id}+{login}[bot]@users.noreply.github.com>
 ```
 
-where `{login}` is the GitHub App's slug and `{id}` the account's numeric id
-(the public `https://api.github.com/users/{login}[bot]` page shows both). The
-owner keeps their exact trailer in the on-disk copy of this skill at
-`{config_home}/skills/git-coauthor/SKILL.md` — user edits win over the shipped
-payload and are never overwritten by sync. Until the owner fills those values
-in, this skill does nothing.
+where `{login}` is the GitHub App's slug and `{id}` the bot account's numeric id
+(the public `https://api.github.com/users/{login}[bot]` page shows both; it is not
+the GitHub App's own App ID). The owner keeps their exact trailer in the on-disk
+copy of this skill at `{config_home}/skills/git-coauthor/SKILL.md` — user edits win
+over the shipped payload and are never overwritten by sync. Until the owner fills
+those values in, this skill does nothing.
 
 Rules:
 
 - The email MUST use GitHub's noreply shape `<numeric-id>+<login>[bot]@users.noreply.github.com`
-  — any other shape is an unverifiable decoration that GitHub will not attribute,
-  and a wrong-id address can look like impersonation. If `co_author_email` is not
-  configured (no bot account registered yet), add nothing.
-- One trailer per commit, always the final line, after a blank line.
-- Never add the trailer to commits that are not yours (rebases of others' work,
-  cherry-picks, `git commit --amend` of an existing commit without the trailer).
-- The trailer is attribution, not authorship: the committer/author stays the
-  human. Do not set `GIT_AUTHOR_*` or `--author` to the bot.
+  or GitHub cannot attribute the trailer to the bot account.
+- Human stays author and committer. This is co-authorship attribution, not
+  authorship: do not set `GIT_AUTHOR_*` to the bot.
+- Appending the trailer after a blank line at the end of the message is enough;
+  do not add it twice if the message already carries it.
 - If the user runs with the setting off, do nothing — this skill must never
   override an explicit user choice to keep commits unattributed.

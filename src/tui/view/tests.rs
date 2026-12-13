@@ -702,3 +702,27 @@ fn incremental_stream_render_matches_full_render() {
         "expected most growth steps to take the incremental path, got {incremental_steps}"
     );
 }
+
+#[test]
+fn translated_stream_top_follows_content_not_absolute_rows() {
+    // 落定帧：停在流式段第 5 行，落到答复首行 + 5。
+    assert_eq!(
+        super::translated_stream_top(105, 100, 130, 20, true, Some(90)),
+        Some(95)
+    );
+    // 还没落定、尾巴在上方变长：平移增量。
+    assert_eq!(
+        super::translated_stream_top(105, 100, 130, 20, false, Some(90)),
+        Some(135)
+    );
+    // 没停在流式段里：不动。
+    assert_eq!(
+        super::translated_stream_top(50, 100, 130, 20, true, Some(90)),
+        None
+    );
+    // 没停在流式段里且没落定：不动。
+    assert_eq!(
+        super::translated_stream_top(105, 100, 100, 20, false, Some(90)),
+        None
+    );
+}
