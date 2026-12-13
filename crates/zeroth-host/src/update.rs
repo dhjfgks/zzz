@@ -829,7 +829,7 @@ fn releases_api_url(repo: &str, api_base: Option<&str>) -> Result<Option<String>
         return Err("update repository must name one owner/repository".to_string());
     }
     Ok(Some(format!(
-        "{}/{owner}/{name}/-/releases?page=1&page_size=100",
+        "{}/{owner}/{name}/releases?page=1&page_size=100",
         trimmed(base)
     )))
 }
@@ -1089,7 +1089,7 @@ mod tests {
                 Some("http://127.0.0.1:4000/api")
             ),
             Ok(Some(
-                "http://127.0.0.1:4000/api/example/zeroth/-/releases?page=1&page_size=100"
+                "http://127.0.0.1:4000/api/example/zeroth/releases?page=1&page_size=100"
                     .to_string()
             )),
         );

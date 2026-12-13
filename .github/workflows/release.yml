@@ -21,7 +21,6 @@ jobs:
     name: gate
     runs-on: ubuntu-latest
     steps:
-      -
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -69,8 +68,8 @@ jobs:
           if [ "$TARGET" = "aarch64-unknown-linux-gnu" ]; then
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
           fi
-          scripts/release.sh build "$TARGET"
-          scripts/release.sh verify "$TARGET"
+          scripts/release.sh build "$TARGET" --dist "dist-matrix/$TARGET"
+          scripts/release.sh verify "dist-matrix/$TARGET"
       - name: 保存产物
         uses: actions/upload-artifact@v4
         with:
@@ -92,8 +91,8 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          scripts/release.sh build "$TARGET"
-          scripts/release.sh verify "$TARGET"
+          scripts/release.sh build "$TARGET" --dist "dist-matrix/$TARGET"
+          scripts/release.sh verify "dist-matrix/$TARGET"
       - name: 保存产物
         uses: actions/upload-artifact@v4
         with:
@@ -116,6 +115,10 @@ jobs:
           pattern: dist-*
           path: dist-matrix
           merge-multiple: true
+      - name: 收拢产物到 dist
+        run: |
+          mkdir -p dist
+          find dist-matrix -type f \( -name '*.tar.gz' -o -name '*.tar.gz.sha256' \) -exec cp {} dist/ ';'
       - name: 生成发版说明并发布
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,6 +141,10 @@ jobs:
           pattern: dist-*
           path: dist-matrix
           merge-multiple: true
+      - name: 收拢产物到 dist
+        run: |
+          mkdir -p dist
+          find dist-matrix -type f \( -name '*.tar.gz' -o -name '*.tar.gz.sha256' \) -exec cp {} dist/ ';'
       - name: 生成发版说明并演练发布
         shell: bash
         run: |
