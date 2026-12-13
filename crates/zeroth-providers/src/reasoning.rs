@@ -43,6 +43,16 @@ pub fn reasoning_effort_value(mode: ThinkingMode) -> Option<&'static str> {
     }
 }
 
+/// The same top-level string, for a server that spells off `off` rather than
+/// `none` (Command Code). On still means the model's own default.
+#[must_use]
+pub fn reasoning_effort_value_off(mode: ThinkingMode) -> Option<&'static str> {
+    match mode {
+        ThinkingMode::Off => Some("off"),
+        _ => reasoning_effort_value(mode),
+    }
+}
+
 /// The `reasoning` object for a request: a level, a disable flag, or nothing
 /// for [`ThinkingMode::On`] (meaning the model's own default). The
 /// application's payload builder adds Venice's `disable_thinking` companion
@@ -284,5 +294,15 @@ mod tests {
         assert_eq!(reasoning_effort_value(xhigh), Some("xhigh"));
         assert_eq!(reasoning_effort_value(ThinkingMode::Off), Some("none"));
         assert_eq!(reasoning_effort_value(ThinkingMode::On), None);
+    }
+
+    #[test]
+    fn commandcode_spells_its_off_level_off() {
+        // Command Code rejects `none` for both DeepSeek and Muse; DeepSeek
+        // accepts `off`, while Muse rejects both (`providers.toml`).
+        let low = ThinkingMode::Effort(ReasoningEffort::Low);
+        assert_eq!(reasoning_effort_value_off(ThinkingMode::Off), Some("off"));
+        assert_eq!(reasoning_effort_value_off(low), Some("low"));
+        assert_eq!(reasoning_effort_value_off(ThinkingMode::On), None);
     }
 }

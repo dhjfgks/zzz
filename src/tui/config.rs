@@ -709,7 +709,9 @@ fn write_settings(path: Option<&Path>, settings: &Settings) {
 /// nothing was ever chosen. See `docs/state/per-directory-state.md`.
 pub(crate) fn adopt_selection(path: Option<&Path>, project: &str) -> Option<ModelSelection> {
     let mut saved = load_settings(path);
-    if saved.adopt(project) {
+    let moved = rekey_project_entries(&mut saved.projects, project)
+        || rekey_by_identity(&mut saved.projects, project);
+    if moved || saved.adopt(project) {
         write_settings(path, &saved);
     }
     saved.project(project).cloned()
@@ -878,7 +880,10 @@ fn write_look_file<T: Look>(path: &Path, file: &LookFile<T>) {
 /// default applies. See `docs/state/per-directory-state.md`.
 pub(crate) fn adopt_look<T: Look>(path: Option<&Path>, project: &str) -> Option<T> {
     let mut file = load_look_file::<T>(path);
-    if file.adopt(project)
+    let moved = rekey_project_entries(&mut file.projects, project)
+        || rekey_by_identity(&mut file.projects, project);
+    let adopted = file.adopt(project);
+    if (moved || adopted)
         && let Some(path) = path
     {
         write_look_file(path, &file);
@@ -949,6 +954,144 @@ pub(crate) fn save_skills_file(
 /// the cwd's entry and applies [`apply_setting_overrides`] on top. Absent,
 /// unreadable, or corrupt gives the defaults — startup is never blocked.
 /// See `docs/state/per-directory-state.md`.
+
+/// Git fingerprint of a `projects`-map key (an absolute path), when it is a
+/// real git fingerprint — `path:` fallbacks never match across a move, and a
+/// key whose directory no longer exists has no fingerprint at all, so its
+/// entry stays orphaned rather than guessed at.
+fn git_fingerprint_for_key(key: &str) -> Option<String> {
+    let fp = zeroth::agent_memory::project_fingerprint_of(Path::new(key))?;
+    fp.starts_with("git-").then_some(fp)
+}
+
+/// Move one `projects`-map entry onto `current` when the directory was moved:
+/// `current` has no entry yet, exactly one other key fingerprints the same as
+/// `current`, and that key is not `current` itself. Returns whether the map
+/// changed. Pure over the map + key fingerprints; never deletes — a move
+/// (remove old key, insert at new) is the only mutation, and ambiguity leaves
+/// everything untouched.
+/// Re-key a projects map by stored identity: when `current` has no entry
+/// but exactly one other key is recorded (in the session index) with the
+/// same git-derived `project_id` as `current`'s, move that entry to
+/// `current`. This covers a moved project whose old path no longer exists
+/// (no git probe can fingerprint it) — the index's stored id is the only
+/// surviving evidence. Ambiguity (two old paths, same id) declines.
+/// `path:` fallback ids never match: they encode the path itself.
+fn rekey_by_identity_with<V>(
+    projects: &mut std::collections::BTreeMap<String, V>,
+    current: &str,
+    current_id: &str,
+    known: &[(std::path::PathBuf, String)],
+) -> bool {
+    if projects.contains_key(current) || current_id.starts_with("path:") {
+        return false;
+    }
+    let mut found: Option<String> = None;
+    for (cwd, id) in known {
+        if *id == current_id {
+            let key = cwd.display().to_string();
+            if key != current && projects.contains_key(&key) {
+                if found.is_some() {
+                    return false;
+                }
+                found = Some(key);
+            }
+        }
+    }
+    match found {
+        Some(old) => {
+            if let Some(v) = projects.remove(&old) {
+                projects.insert(current.to_string(), v);
+                return true;
+            }
+            false
+        }
+        None => false,
+    }
+}
+
+/// [`rekey_by_identity_with`] over the live session index and `current`'s
+/// freshly resolved identity.
+fn rekey_by_identity<V>(
+    projects: &mut std::collections::BTreeMap<String, V>,
+    current: &str,
+) -> bool {
+    let (current_id, _) = super::resume::resolve_project_identity(Path::new(current));
+    let known =
+        super::resume::known_project_identities(super::resume::sessions_root().as_deref());
+    rekey_by_identity_with(projects, current, &current_id, &known)
+}
+
+fn rekey_project_entries<V>(
+    projects: &mut std::collections::BTreeMap<String, V>,
+    current: &str,
+) -> bool {
+    rekey_project_entries_with(projects, current, git_fingerprint_for_key)
+}
+
+fn rekey_project_entries_with<V>(
+    projects: &mut std::collections::BTreeMap<String, V>,
+    current: &str,
+    fingerprint_of: impl Fn(&str) -> Option<String>,
+) -> bool {
+    if projects.contains_key(current) {
+        return false;
+    }
+    let Some(target) = fingerprint_of(current) else {
+        return false;
+    };
+    let matches: Vec<String> = projects
+        .keys()
+        .filter(|k| k.as_str() != current && fingerprint_of(k).as_deref() == Some(target.as_str()))
+        .cloned()
+        .collect();
+    let [old] = matches.as_slice() else {
+        return false;
+    };
+    let Some(value) = projects.remove(old) else {
+        return false;
+    };
+    projects.insert(current.to_string(), value);
+    true
+}
+
+/// `settings.json` for `cwd`, after rekeying a moved project's entry onto it
+/// (persisted only when a move happened). This is the reported orphan case:
+/// e.g. `markdown_catppuccin` saved under the pre-move absolute path.
+pub(crate) fn load_settings_file_for(path: Option<&Path>, cwd: &Path) -> SettingsFile {
+    let mut file = load_settings_file(path);
+    let cwd_str = cwd.display().to_string();
+    let moved = rekey_project_entries(&mut file.projects, &cwd_str)
+        || rekey_by_identity(&mut file.projects, &cwd_str);
+    if moved && let Some(path) = path
+    {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, file.to_json());
+    }
+    file
+}
+
+/// Copy a moved project's memory file into place on first load at the new
+/// location (see `zeroth::agent_memory::migrate_project_memory`). Best-effort:
+/// any failure just leaves memory as it was. The returned source path is for
+/// a future toast; today's callers have no toast seam here, so it is dropped.
+fn migrate_project_memory_if_needed(cwd: &Path, home: Option<&Path>) {
+    let Some(new_file) = project_memory_file_at(cwd, home) else {
+        return;
+    };
+    if new_file.exists() {
+        return;
+    }
+    let Some(new_root) = new_file.parent().and_then(Path::parent) else {
+        return;
+    };
+    let known = super::resume::known_project_identities(super::resume::sessions_root().as_deref());
+    let (current_id, _) = super::resume::resolve_project_identity(cwd);
+    let _ = zeroth::agent_memory::migrate_project_memory_ix(new_root, &known, &current_id);
+}
+
 pub(crate) fn load_settings_file(path: Option<&Path>) -> SettingsFile {
     path.and_then(|p| std::fs::read_to_string(p).ok())
         .map(|text| SettingsFile::parse(&text))
@@ -1211,34 +1354,39 @@ fn memory_inline_threshold(budget: usize) -> usize {
 /// (`zeroth::agent_memory::memory_sections`). `None` when neither has
 /// anything, so a session without memory sends no section.
 ///
-/// Memory is load-on-demand: inline it while compact, or emit a path index
-/// when it exceeds [`memory_inline_threshold`] so the model can `read` it only
-/// if relevant.
+/// Memory is load-on-demand: inline it while compact, or emit a structured
+/// index (section counts, `[u]` entries inline, id + preview for the rest)
+/// when it exceeds [`memory_inline_threshold`] — the model retrieves the
+/// rest with `remember` `op: "search"` instead of a blind `read` of the file.
 pub(crate) fn load_memory_on_demand(cwd: &Path) -> Option<String> {
     let home = zeroth_model::paths::home_dir();
+    migrate_project_memory_if_needed(cwd, home.as_deref());
     let cfg = config_home();
     let budget = memory_budget();
     let full = load_memory_in(cwd, home.as_deref(), cfg.as_deref(), budget)?;
     if full.len() <= memory_inline_threshold(budget) {
         return Some(full);
     }
-    let project = project_memory_file_at(cwd, home.as_deref());
-    let user = user_memory_file_in(cfg.as_deref());
-    let mut lines = vec![
-        "# Agent memory (load on demand)\nUse the `read` tool on these memory files when past decisions or preferences matter:".to_string(),
-    ];
-    for (label, path) in [("project", project.as_deref()), ("user", user.as_deref())] {
-        if let Some(path) = path
-            && let Some(text) = read_memory(Some(path), budget)
-        {
-            lines.push(format!(
-                "- {label}: {} ({} bytes)",
-                path.display(),
-                text.len()
-            ));
+    let project_path = project_memory_file_at(cwd, home.as_deref());
+    let user_path = user_memory_file_in(cfg.as_deref());
+    let mut parts: Vec<String> = Vec::new();
+    for (scope, path) in [
+        (
+            zeroth::agent_memory::Scope::Project,
+            project_path.as_deref(),
+        ),
+        (zeroth::agent_memory::Scope::User, user_path.as_deref()),
+    ] {
+        let Some(path) = path else { continue };
+        let Some(text) = std::fs::read_to_string(path).ok() else {
+            continue;
+        };
+        let index = zeroth::agent_memory::memory_index(scope, path, &text);
+        if index.is_some() {
+            parts.push(index.unwrap_or_default());
         }
     }
-    Some(lines.join("\n"))
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 /// [`load_memory_on_demand`] with explicit paths and budget — the reduced seam
@@ -1474,6 +1622,36 @@ pub(crate) fn prompt_context(cwd: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rekey_moves_a_unique_fingerprint_match_and_never_guesses() {
+        let fp = |k: &str| match k {
+            "/new" => Some("git-x".to_string()),
+            "/old" => Some("git-x".to_string()),
+            "/other" => Some("git-y".to_string()),
+            _ => None,
+        };
+        let mut m: std::collections::BTreeMap<String, u32> =
+            [("/old".into(), 1), ("/other".into(), 2)].into_iter().collect();
+        assert!(rekey_project_entries_with(&mut m, "/new", fp));
+        assert_eq!(m.get("/new"), Some(&1));
+        assert!(!m.contains_key("/old"));
+        // No-op once the current key exists.
+        assert!(!rekey_project_entries_with(&mut m, "/new", fp));
+        // Ambiguous: two old keys fingerprint the same -> untouched.
+        let fp2 = |k: &str| match k {
+            "/new" => Some("git-x".to_string()),
+            "/a" | "/b" => Some("git-x".to_string()),
+            _ => None,
+        };
+        let mut m2: std::collections::BTreeMap<String, u32> =
+            [("/a".into(), 1), ("/b".into(), 2)].into_iter().collect();
+        assert!(!rekey_project_entries_with(&mut m2, "/new", fp2));
+        assert_eq!(m2.len(), 2);
+        // path:-style keys (fingerprint None here) never move.
+        assert!(!rekey_project_entries_with(&mut m2, "/gone", fp2));
+    }
+
     use zeroth::agent_memory::MEMORY_MAX_BYTES as MEMORY_MAX;
 
     /// A throwaway checkout plus home/config dirs, with the memory seams
@@ -1531,7 +1709,32 @@ mod tests {
         }
     }
 
-    #[test]
+        #[test]
+    fn stored_identity_rekeys_a_vanished_old_path() {
+        let mut projects = std::collections::BTreeMap::new();
+        projects.insert("/gone/old".to_string(), "kept");
+        let known = vec![
+            (std::path::PathBuf::from("/gone/old"), "git-remote:example.com/repo".to_string()),
+            (std::path::PathBuf::from("/elsewhere"), "git-remote:example.com/other".to_string()),
+        ];
+        assert!(rekey_by_identity_with(&mut projects, "/new/home", "git-remote:example.com/repo", &known));
+        assert_eq!(projects.get("/new/home"), Some(&"kept"));
+        assert!(!projects.contains_key("/gone/old"));
+        let mut p2 = std::collections::BTreeMap::new();
+        p2.insert("/gone/old".to_string(), 1);
+        assert!(!rekey_by_identity_with(&mut p2, "/new/home", "path:/new/home", &known));
+        let mut p3 = std::collections::BTreeMap::new();
+        p3.insert("/gone/old".to_string(), 1);
+        p3.insert("/gone/older".to_string(), 2);
+        let known3 = vec![
+            (std::path::PathBuf::from("/gone/old"), "git-remote:example.com/repo".to_string()),
+            (std::path::PathBuf::from("/gone/older"), "git-remote:example.com/repo".to_string()),
+        ];
+        assert!(!rekey_by_identity_with(&mut p3, "/new/home", "git-remote:example.com/repo", &known3));
+        assert_eq!(p3.len(), 2);
+    }
+
+#[test]
     fn logout_masks_specific_and_generic_credentials_and_login_restores_resolution() {
         let dir = tempfile::tempdir().unwrap();
         let env_path = dir.path().join(".env");

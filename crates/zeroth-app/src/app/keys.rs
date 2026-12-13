@@ -534,17 +534,26 @@ impl App {
         }
         // Ctrl+V asks for a clipboard image; the pure decision lives here and
         // the loop does the I/O and calls `attach_image`
-        // (docs/input/image-paste.md). SUPER is included for macOS's Cmd+V:
-        // terminals usually swallow it, but one that forwards it must not
-        // insert a literal `v` through the character arm, which only excludes
-        // CONTROL and ALT. Binding it costs nothing.
+        // (docs/input/image-paste.md). ⌘V (SUPER) is a different promise:
+        // terminals usually swallow it, but one that forwards it (kitty with
+        // `macos_option_as_alt` off, Ghostty, …) must paste the clipboard's
+        // text — the macOS convention — not insert a literal `v` through the
+        // character arm, which only excludes CONTROL and ALT. So SUPER routes
+        // to PasteClipboard (text first, image fallback) and never to the
+        // image-only paste: upstream, Cmd+V meant "paste", and a copied line
+        // of text must not come back as "no image on the clipboard".
         if let KeyCode::Char(c) = key.code
-            && key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
             && c.eq_ignore_ascii_case(&'v')
         {
-            return Some(Action::PasteImage);
+            if key.modifiers.contains(KeyModifiers::SUPER) {
+                return Some(Action::PasteClipboard);
+            }
+            if key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            {
+                return Some(Action::PasteImage);
+            }
         }
         None
     }

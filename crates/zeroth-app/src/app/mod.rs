@@ -405,6 +405,10 @@ pub struct App {
     /// agent learned rather than how to work
     /// (`docs/state/agent-memory.md`).
     pub memory: Option<String>,
+    /// `set_memory` 已装好、会话内冻结：为真时 `prepare_user_turn` 不再
+    /// 重载，防止 `remember` 写入触发每轮 `system` 前缀变化而击穿
+    /// provider prompt 缓存。切目录（`Ctrl+D`）时显式放开重载一次。
+    pub memory_frozen: bool,
     /// The reminder's listing sections — skills this session can use and
     /// subagent types the `agent` tool may launch — injected from
     /// `subagents::listing_sections` and wrapped with the instructions in the

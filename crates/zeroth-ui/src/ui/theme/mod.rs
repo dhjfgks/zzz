@@ -192,6 +192,12 @@ pub(super) fn ai_color() -> Color {
     palette().text
 }
 
+/// 回合旁白（`▹`）标记的颜色：用 accent 而不是正文色——旁白不是答复，
+/// 标记必须一眼可辨。见 `docs/ui/redesign.md` §1.3.1。
+pub(super) fn note_color() -> Color {
+    palette().accent
+}
+
 /// Top-level markdown headings (h1–h2): body ink plus weight/underline, so
 /// long replies keep their scanning landmarks without spending the live accent.
 pub(super) fn heading_primary_color() -> Color {

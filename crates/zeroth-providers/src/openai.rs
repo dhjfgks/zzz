@@ -359,6 +359,11 @@ fn chat_request<'a>(
                     fields.insert("reasoning_effort".to_string(), json!(effort));
                 }
             }
+            crate::config::ReasoningParam::ReasoningEffortOff => {
+                if let Some(effort) = super::reasoning::reasoning_effort_value_off(mode) {
+                    fields.insert("reasoning_effort".to_string(), json!(effort));
+                }
+            }
             // 原生 DeepSeek：`thinking` 对象说明模型是否推理，显式的档位
             // 以 `reasoning_effort` 并列下发 —— 绝不用 OpenRouter 的
             // `reasoning` 对象，DeepSeek 不读它
@@ -778,7 +783,10 @@ fn drain_stream(
     cancel: &CancelToken,
     on_delta: impl FnMut(Delta),
 ) -> Result<StreamOutcome> {
-    drain_chat(rx, cancel, on_delta, false)
+    // 总是组装 `reasoning_details`：不发这个字段的 provider 只多一次
+    // contains 检查；Command Code 的 Muse 与 OpenRouter 的不透明块需要它
+    // 跨工具轮存活。缓冲区受 `REPLAY_MAX_BYTES` 限制，遇到半帧就丢弃。
+    drain_chat(rx, cancel, on_delta, true)
 }
 
 /// [`drain_stream`], with `capture_details` selecting whether OpenRouter's

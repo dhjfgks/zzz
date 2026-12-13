@@ -1629,5 +1629,366 @@ pub fn summarize_session_title(
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
+fn numeric_dirs_desc(dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_dir()
+                        && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                            !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                        })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort_by(|a, b| b.cmp(a));
+    dirs
+}
+
+/// One hit session from [`search_session_contents`]: identity + first excerpt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionContentHit {
+    pub path: PathBuf,
+    pub id: String,
+    /// Session start (`session_meta` timestamp) or "" when unreadable.
+    pub timestamp: String,
+    /// Working directory from `session_meta`, "" when unreadable.
+    pub cwd: String,
+    /// [`clip_chars`]±140 chars around the match (whitespace collapsed).
+    pub excerpt: String,
+    /// Total matching message records in this session.
+    pub count: usize,
+    /// 0-based index (among user/assistant messages only) of the first
+    /// matching message — the stable ref [`expand_session_slice`] accepts
+    /// as its offset, so a hit can be expanded without re-searching.
+    pub first_message_index: usize,
+    /// Total user/assistant messages in this session (the index space
+    /// [`SessionContentHit::first_message_index`] counts in).
+    pub message_count: usize,
+}
+
+/// One user/assistant message inside an [`ExpandedSession`] slice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMessageSlice {
+    /// 0-based index among the session's user/assistant messages.
+    pub index: usize,
+    /// `"user"` or `"assistant"` — the only roles expand ever returns.
+    pub role: String,
+    /// Display timestamp carried by the record (may be empty).
+    pub timestamp: String,
+    /// Message text (clipped only when the slice char cap forced it).
+    pub text: String,
+}
+
+/// A bounded slice of one past session, from [`expand_session_slice`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpandedSession {
+    pub id: String,
+    pub timestamp: String,
+    pub cwd: String,
+    /// Requested 0-based offset into the user/assistant message index.
+    pub offset: usize,
+    /// Total user/assistant messages in the session.
+    pub total_messages: usize,
+    pub messages: Vec<SessionMessageSlice>,
+    /// True when the slice is incomplete: the char cap stopped it early,
+    /// or more messages follow within/after the requested window.
+    pub truncated: bool,
+}
+
+/// Total message-text chars [`expand_session_slice`] will return.
+pub const SESSION_EXPAND_CHAR_CAP: usize = 8_192;
+/// Most messages one expand call returns (limit is clamped to this).
+pub const SESSION_EXPAND_MESSAGE_CAP: usize = 20;
+
+/// The role of a raw rollout `message` row when it is expand/search
+/// eligible. Only user/assistant count: tool records, reasoning, system,
+/// error and shell rows are excluded for the same reason search excludes
+/// them — see [`search_session_contents`].
+fn eligible_message_role(value: &serde_json::Value) -> Option<Role> {
+    match value.pointer("/payload/role").and_then(serde_json::Value::as_str) {
+        Some("user") => Some(Role::User),
+        Some("assistant") => Some(Role::Assistant),
+        _ => None,
+    }
+}
+
+/// All rollout files under `root`, newest first, capped at
+/// [`SESSION_SEARCH_WALK_CAP`] (shared by search and expand).
+fn rollout_files_desc(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    'walk: for year in numeric_dirs_desc(root) {
+        for month in numeric_dirs_desc(&year) {
+            for day in numeric_dirs_desc(&month) {
+                let mut names: Vec<PathBuf> = std::fs::read_dir(&day)
+                    .map(|entries| {
+                        entries
+                            .flatten()
+                            .map(|entry| entry.path())
+                            .filter(|p| {
+                                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                                    n.starts_with("rollout-") && n.ends_with(".jsonl")
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                names.sort_by(|a, b| b.cmp(a));
+                files.extend(names);
+                if files.len() >= SESSION_SEARCH_WALK_CAP {
+                    files.truncate(SESSION_SEARCH_WALK_CAP);
+                    break 'walk;
+                }
+            }
+        }
+    }
+    files
+}
+
+/// Walk bound for [`search_session_contents`]: newest files win, like resume.
+pub const SESSION_SEARCH_WALK_CAP: usize = 2_000;
+
+/// Search rollout *message* text under `root` (`{root}/YYYY/MM/DD/rollout-*.jsonl`)
+/// for `query` (case-insensitive substring on user/assistant records only —
+/// tool calls/results/reasoning/system never match, mirroring TUI `/search`).
+/// 排除工具记录是刻意的：搜索的答案若来自过去的工具输出，命中说的就是“某次命令
+/// 输出过这段”，不是“哪次对话谈过它”，召回会被命令回显污染（而且搜索结果本身
+/// 若被存进会话，下次又会被搜到，造成自指）。
+/// Returns hits newest-file-first, at most `limit` (clamped 1..=20) sessions,
+/// each with one clipped excerpt. Pure read; no index writes.
+#[must_use]
+pub fn search_session_contents(
+    root: &Path,
+    query: &str,
+    project: Option<&str>,
+    limit: usize,
+    cancel: &zeroth_model::cancel::CancelToken,
+) -> Vec<SessionContentHit> {
+    let limit = limit.clamp(1, 20);
+    let query = query.trim();
+    if query.is_empty() || !root.is_dir() {
+        return Vec::new();
+    }
+    let needle = query.to_lowercase();
+    let proj = project.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
+    // YYYY/MM/DD walk, newest first (name embeds the stamp), capped.
+    let files = rollout_files_desc(root);
+    let mut hits = Vec::new();
+    for path in files {
+        if cancel.is_cancelled() || hits.len() >= limit {
+            break;
+        }
+        let Ok(file) = std::fs::File::open(&path) else { continue };
+        let mut meta: Option<SessionMeta> = None;
+        let mut count = 0usize;
+        let mut excerpt = String::new();
+        let mut message_index = 0usize;
+        let mut first_message_index: Option<usize> = None;
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            match v.get("type").and_then(serde_json::Value::as_str) {
+                Some("session_meta") => {
+                    meta = serde_json::from_value::<SessionMeta>(
+                        v.get("payload").cloned().unwrap_or(serde_json::Value::Null),
+                    )
+                    .ok();
+                }
+                Some("message") => {
+                    let Some(content) = v.pointer("/payload/text").and_then(|c| c.as_str()) else {
+                        continue;
+                    };
+                    if eligible_message_role(&v).is_none() || content.trim().is_empty() {
+                        continue;
+                    }
+                    let this_index = message_index;
+                    message_index += 1;
+                    let Some(pos) = content.to_lowercase().find(&needle) else { continue };
+                    if first_message_index.is_none() {
+                        first_message_index = Some(this_index);
+                    }
+                    count += 1;
+                    if excerpt.is_empty() {
+                        let mut start = pos.saturating_sub(140);
+                        while start > 0 && !content.is_char_boundary(start) {
+                            start -= 1;
+                        }
+                        let mut end = (pos + needle.len() + 140).min(content.len());
+                        while end < content.len() && !content.is_char_boundary(end) {
+                            end += 1;
+                        }
+                        let slice = &content[start..end];
+                        excerpt = clip_chars(&slice.split_whitespace().collect::<Vec<_>>().join(" "), 300);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if count == 0 {
+            continue;
+        }
+        if let (Some(p), Some(m)) = (&proj, &meta)
+            && !m.cwd.to_lowercase().contains(p.as_str())
+        {
+            continue;
+        }
+        hits.push(SessionContentHit {
+            id: meta.as_ref().map_or_else(
+                || rollout_file_id(path.file_name().and_then(|n| n.to_str()).unwrap_or_default())
+                    .unwrap_or_default()
+                    .to_string(),
+                |m| m.id.clone(),
+            ),
+            timestamp: meta.as_ref().map_or_default(|m| m.timestamp.clone()),
+            cwd: meta.as_ref().map_or_default(|m| m.cwd.clone()),
+            path,
+            excerpt,
+            count,
+            first_message_index: first_message_index.unwrap_or_default(),
+            message_count: message_index,
+        });
+    }
+    hits
+}
+
+/// Expand one past session into a bounded slice of its user/assistant
+/// messages: at most `message_limit` (clamped 1..=[`SESSION_EXPAND_MESSAGE_CAP`])
+/// messages starting at 0-based `message_offset` (the index space
+/// [`SessionContentHit::first_message_index`] uses), with total message
+/// text capped at [`SESSION_EXPAND_CHAR_CAP`] chars. Tool records,
+/// reasoning, system/error/shell rows are never included, and the slice
+/// is a tool result only — nothing here enters the system prompt.
+/// `session_id` is the exact id a search hit reported (matched against
+/// both the rollout filename segment and the `session_meta` id); path
+/// separators are rejected. Returns `None` when no such session exists
+/// under `root`. `truncated` is set when the slice stops before the end
+/// of the session (char cap, message limit, or a clipped final message)
+/// so callers can say so and the model can page with a larger offset.
+#[must_use]
+pub fn expand_session_slice(
+    root: &Path,
+    session_id: &str,
+    message_offset: usize,
+    message_limit: usize,
+) -> Option<ExpandedSession> {
+    let session_id = session_id.trim();
+    if session_id.is_empty()
+        || session_id.contains(['/', '\\', '\0'])
+        || !root.is_dir()
+    {
+        return None;
+    }
+    let files = rollout_files_desc(root);
+    let by_name = files.iter().find(|p| {
+        rollout_file_id(p.file_name().and_then(|n| n.to_str()).unwrap_or_default())
+            == Some(session_id)
+    });
+    // Search hits report the meta id, which normally equals the filename
+    // segment; fall back to matching it in case a file was renamed.
+    let by_meta;
+    let path = match by_name {
+        Some(p) => p,
+        None => {
+            by_meta = files.iter().find(|p| {
+                std::fs::read_to_string(p).is_ok_and(|text| {
+                    text.lines().any(|line| {
+                        serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| {
+                            v.get("type").and_then(serde_json::Value::as_str)
+                                == Some("session_meta")
+                                && v.pointer("/payload/id")
+                                    .and_then(serde_json::Value::as_str)
+                                    == Some(session_id)
+                        })
+                    })
+                })
+            })?;
+            by_meta
+        }
+    };
+    let limit = message_limit.clamp(1, SESSION_EXPAND_MESSAGE_CAP);
+    let end = message_offset.saturating_add(limit);
+    let file = std::fs::File::open(path).ok()?;
+    let mut meta: Option<SessionMeta> = None;
+    let mut total = 0usize;
+    let mut messages: Vec<SessionMessageSlice> = Vec::new();
+    let mut chars_used = 0usize;
+    let mut char_capped = false;
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        match v.get("type").and_then(serde_json::Value::as_str) {
+            Some("session_meta") if meta.is_none() => {
+                meta = serde_json::from_value::<SessionMeta>(
+                    v.get("payload").cloned().unwrap_or(serde_json::Value::Null),
+                )
+                .ok();
+            }
+            Some("message") => {
+                let Some(role) = eligible_message_role(&v) else { continue };
+                let Some(text) = v.pointer("/payload/text").and_then(|c| c.as_str()) else {
+                    continue;
+                };
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let index = total;
+                total += 1;
+                if index < message_offset || index >= end || char_capped {
+                    continue;
+                }
+                let remaining = SESSION_EXPAND_CHAR_CAP.saturating_sub(chars_used);
+                if remaining == 0 {
+                    char_capped = true;
+                    continue;
+                }
+                let text_chars = text.chars().count();
+                let (text, clipped) = if text_chars > remaining {
+                    char_capped = true;
+                    (clip_chars(text, remaining), true)
+                } else {
+                    (text.to_string(), false)
+                };
+                chars_used += text_chars.min(remaining);
+                messages.push(SessionMessageSlice {
+                    index,
+                    role: match role {
+                        Role::User => "user".to_string(),
+                        _ => "assistant".to_string(),
+                    },
+                    timestamp: v
+                        .pointer("/payload/timestamp")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    text,
+                });
+                if clipped {
+                    char_capped = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let last_returned = messages.last().map_or(message_offset, |m| m.index + 1);
+    let truncated = char_capped || last_returned < total.min(end);
+    Some(ExpandedSession {
+        id: meta.as_ref().map_or_else(
+            || {
+                rollout_file_id(path.file_name().and_then(|n| n.to_str()).unwrap_or_default())
+                    .unwrap_or_default()
+                    .to_string()
+            },
+            |m| m.id.clone(),
+        ),
+        timestamp: meta.as_ref().map_or_default(|m| m.timestamp.clone()),
+        cwd: meta.as_ref().map_or_default(|m| m.cwd.clone()),
+        offset: message_offset,
+        total_messages: total,
+        messages,
+        truncated,
+    })
+}
+
 #[cfg(test)]
 mod tests;

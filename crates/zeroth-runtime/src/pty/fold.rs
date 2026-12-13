@@ -412,6 +412,14 @@ mod tests {
     }
 
     #[test]
+    fn an_escape_split_between_chunks_still_applies() {
+        let mut fold = Fold::new();
+        fold.feed(b"a\x1b[3");
+        fold.feed(b"1mb\x1b[0m\n");
+        assert_eq!(fold.take_settled(), "ab\n");
+    }
+
+    #[test]
     fn a_runaway_line_stops_at_the_cap_and_says_so() {
         let mut fold = Fold::with_line_cap(8);
         fold.feed(&[b'x'; 20]);

@@ -39,6 +39,9 @@ use super::workers::{DeviceEvent, FileSearchResult, ModelFetch};
 pub(crate) enum WorkerEvent {
     FileMatches(FileSearchResult),
     ImagePaste(Result<PathBuf, String>),
+    /// ⌘V 的文本优先结果：文本到达时走与 bracketed paste 相同的路由
+    /// （`docs/input/image-paste.md`）；两样都没有时才是 Err，红色 toast 说明。
+    TextPaste(Result<String, String>),
     DiffResult(super::diff::DiffResult),
     /// Opening a link failed (`docs/ui/links.md` *Opening a link*): the opener
     /// chain's last complaint, shown as a red toast. Success sends nothing —

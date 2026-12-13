@@ -1,13 +1,16 @@
-//! Advice for the two providers whose refusals need a sentence a user can act
-//! on: Anthropic's Messages API and Cline's OpenAI-compatible one. Both are
-//! reached with a pasted key here, and a bare status code (`401`, `429`) says
-//! nothing about what to do next.
+//! Advice for the providers whose refusals need a sentence a user can act on:
+//! Anthropic's Messages API, Cline's OpenAI-compatible one, and Command Code's
+//! Provider API. All three are reached with a pasted key here, and a bare
+//! status code (`401`, `429`) says nothing about what to do next.
 //!
-//! See `docs/providers/llm.md`.
+//! See `docs/providers/llm.md` and `docs/providers/commandcode.md`.
 
 /// The host of Cline's API — what tells Cline's provider apart from any other
 /// OpenAI-compatible one (`docs/providers/llm.md`).
 const CLINE_API_HOST: &str = "api.cline.bot";
+
+/// Command Code's Provider API host (`docs/providers/commandcode.md`).
+const COMMANDCODE_API_HOST: &str = "api.commandcode.ai";
 
 /// Is `base` Cline's own API? What sends a key's refusals to [`cline_advice`].
 #[must_use]
@@ -19,6 +22,53 @@ pub fn is_cline_base(base: &str) -> bool {
                 .map(|host| host.eq_ignore_ascii_case(CLINE_API_HOST))
         })
         .unwrap_or(false)
+}
+
+/// Is `base` Command Code's Provider API? What sends a refusal to
+/// [`commandcode_advice`].
+#[must_use]
+pub fn is_commandcode_base(base: &str) -> bool {
+    url::Url::parse(base.trim())
+        .ok()
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.eq_ignore_ascii_case(COMMANDCODE_API_HOST))
+        })
+        .unwrap_or(false)
+}
+
+/// Explain a Command Code refusal. The Provider API distinguishes a plan
+/// without API access, a model outside the plan, exhausted credits, a rolling
+/// window, and a ZDR request with no capable upstream; each has a different
+/// next step (`docs/providers/commandcode.md`).
+#[must_use]
+pub fn commandcode_advice(status: u16, body: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("cmd_zdr_no_providers") {
+        return Some(zeroth_state::i18n::app::commandcode_zdr_no_providers().to_string());
+    }
+    if lower.contains("upgrade_required")
+        || (lower.contains("go plan") && lower.contains("api access"))
+    {
+        return Some(zeroth_state::i18n::app::commandcode_go_plan().to_string());
+    }
+    if lower.contains("model_not_in_plan") {
+        return Some(zeroth_state::i18n::app::commandcode_model_not_in_plan().to_string());
+    }
+    if status == 413 {
+        return Some(zeroth_state::i18n::app::commandcode_request_too_large().to_string());
+    }
+    if status == 402
+        || lower.contains("premium_credits_exhausted")
+        || lower.contains("insufficient credits")
+    {
+        return Some(zeroth_state::i18n::app::commandcode_out_of_credits().to_string());
+    }
+    match status {
+        401 => Some(zeroth_state::i18n::app::commandcode_rejected_key().to_string()),
+        429 => Some(zeroth_state::i18n::app::commandcode_rate_limited().to_string()),
+        _ => None,
+    }
 }
 
 /// Explain an Anthropic refusal in terms the user can act on. The wire bodies
@@ -162,6 +212,7 @@ mod tests {
     fn an_unrecognised_status_gets_no_advice() {
         assert_eq!(anthropic_advice(418, "teapot"), None);
         assert_eq!(cline_advice(418, "teapot"), None);
+        assert_eq!(commandcode_advice(418, "teapot"), None);
     }
 
     #[test]
@@ -169,5 +220,71 @@ mod tests {
         assert!(is_cline_base("https://api.cline.bot/api/v1"));
         assert!(!is_cline_base("https://openrouter.ai/api/v1"));
         assert!(!is_cline_base(""));
+    }
+
+    #[test]
+    fn commandcode_s_own_host_is_told_from_every_other_base() {
+        assert!(is_commandcode_base(
+            "https://api.commandcode.ai/provider/v1"
+        ));
+        assert!(!is_commandcode_base("https://api.cline.bot/api/v1"));
+        assert!(!is_commandcode_base(""));
+    }
+
+    #[test]
+    fn a_commandcode_401_names_the_key_page() {
+        let advice = commandcode_advice(
+            401,
+            r#"{"error":{"type":"authentication_error","message":"invalid key"}}"#,
+        )
+        .unwrap();
+        assert!(advice.contains("API key"), "{advice}");
+        assert!(advice.contains("commandcode.ai/settings/keys"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_go_refusal_names_the_plan_and_the_fix() {
+        let advice = commandcode_advice(
+            403,
+            r#"{"error":{"code":"upgrade_required","message":"Your Go plan doesn't include API access."}}"#,
+        )
+        .unwrap();
+        assert!(advice.contains("Go plan"), "{advice}");
+        assert!(advice.contains("extra credits"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_model_refusal_says_the_plan_lacks_it() {
+        let advice =
+            commandcode_advice(403, "MODEL_NOT_IN_PLAN: claude-opus-5-5 is not included").unwrap();
+        assert!(advice.contains("Command Code plan"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_402_is_about_credits_not_the_key() {
+        let advice = commandcode_advice(402, "").unwrap();
+        assert!(advice.contains("credits"), "{advice}");
+        assert!(!advice.contains("API key"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_429_names_the_rolling_windows() {
+        let advice = commandcode_advice(429, "").unwrap();
+        assert!(advice.contains("5-hour"), "{advice}");
+        assert!(advice.contains("weekly"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_zdr_refusal_names_the_header() {
+        let advice =
+            commandcode_advice(422, r#"{"error":{"code":"cmd_zdr_no_providers"}}"#).unwrap();
+        assert!(advice.contains("zero-data-retention"), "{advice}");
+        assert!(advice.contains("x-cmd-zdr"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_413_names_the_size_limit() {
+        let advice = commandcode_advice(413, "").unwrap();
+        assert!(advice.contains("32 MiB"), "{advice}");
     }
 }

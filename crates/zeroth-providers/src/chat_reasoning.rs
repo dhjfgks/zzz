@@ -1,4 +1,6 @@
-//! Reassemble OpenRouter's opaque reasoning blocks for its next tool round.
+//! Reassemble Chat Completions `reasoning_details` — OpenRouter's opaque
+//! blocks and Command Code Muse's encrypted reasoning — for the next tool
+//! round.
 use serde::Deserialize;
 use serde_json::{Map, Value};
 

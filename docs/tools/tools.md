@@ -89,3 +89,10 @@ summary.rs`）生成：`● Bash(npm test)`、`● Read(src/main.rs)`、`● Edi
   `assert_eq!(display_name("agent"), "Agent")` 等）。
 - 循环、拒绝、并行批：`crates/zeroth-kernel/src/agent/tests.rs`。
 - 工具集按类型提供：`crates/zeroth-kernel/src/backend/tests.rs`。
+
+## 未实现的工具
+
+- `share`：把一次性 HTML 页面发布成链接的**模型工具**（没有 slash command，
+  用户不能直接调用）。工具行为、确认、密钥扫描与频率见
+  `docs/tools/share.md`；Cloudflare Worker + KV/R2 后端见
+  `docs/integrations/cloudflare-share.md`。两者都是设计稿，尚未实现。

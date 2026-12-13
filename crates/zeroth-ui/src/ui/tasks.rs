@@ -45,7 +45,9 @@ pub fn task_rows(app: &App, width: u16) -> u16 {
 /// **子代理会话视图**显示的是该代理自己的流，从不显示主列表，因此这里
 /// 同样渲染为空。
 pub(super) fn task_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    if app.viewed_agent().is_some() || app.tasks().is_empty() {
+    // 门认 overlay 本身，不认 run 是否还在注册表：子代理收尾被清理的瞬间
+    // `viewed_agent()` 会短暂为 None，主清单就会漏进子代理页闪一帧。
+    if app.overlays.agent_view.is_some() || app.tasks().is_empty() {
         return Vec::new();
     }
     if strip_has_status(app) {

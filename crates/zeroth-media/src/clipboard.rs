@@ -583,6 +583,26 @@ fn store_png_without_metadata(dir: &Path, path: &Path, max: u64) -> Result<PathB
     .ok_or_else(|| StreamError::Failed("the converted image held no picture".to_string()))
 }
 
+/// 从系统剪贴板读一段文本（⌘V 的第一站，[`read_clipboard_text`] 的文本优先语义见
+/// `docs/input/image-paste.md`）。剪贴板上没有文本表示时返回错误，由调用方决定要不要
+/// 接着试图片。和图片读取一样的前提：Linux 无显示服务器、macOS 无图形会话时先拒，理由
+/// 说清是什么坏了，而不是 arboard 的原始探测报错。**阻塞**：调用方在工作线程上跑它。
+pub fn read_clipboard_text() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    linux::require_display(
+        std::env::var_os("DISPLAY").as_deref(),
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+    )?;
+    #[cfg(target_os = "macos")]
+    macos::require_gui_session()?;
+
+    let mut clipboard = arboard::Clipboard::new().map_err(clipboard_unavailable)?;
+    clipboard
+        .get()
+        .text()
+        .map_err(|e| format!("no text on the clipboard: {e}"))
+}
+
 // ===== 写回剪贴板（/copy） =====
 
 /// 一个让原生剪贴板选择保持活着的句柄。

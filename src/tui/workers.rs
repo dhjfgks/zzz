@@ -349,6 +349,28 @@ pub(crate) fn spawn_image_paste(
     });
 }
 
+/// ⌘V：剪贴板里有什么就粘什么——文本优先（macOS 惯例），没有文本才试图片，
+/// 两样都没有时把图片那条路的抱怨原样递上去（"no image on the clipboard"
+/// 仍然告诉了用户剪贴板是空的）。和 [`spawn_image_paste`] 同样在自己的线程上，
+/// 跨不过边界的只有结果。
+pub(crate) fn spawn_cmd_paste(
+    dir: PathBuf,
+    tx: tokio::sync::mpsc::UnboundedSender<super::conversation::WorkerEvent>,
+) {
+    std::thread::spawn(move || {
+        match clipboard::read_clipboard_text() {
+            Ok(text) if !text.is_empty() => {
+                let _ = tx.send(super::conversation::WorkerEvent::TextPaste(Ok(text)));
+            }
+            Ok(_) | Err(_) => {
+                let _ = tx.send(super::conversation::WorkerEvent::ImagePaste(
+                    clipboard::read_clipboard_image(&dir),
+                ));
+            }
+        }
+    });
+}
+
 /// Fetch one provider's model list on a background thread. One worker runs per
 /// configured provider, so the requests overlap; a lookup cancelled while in
 /// flight (the picker closed) is dropped. A provider block's static catalog
@@ -408,6 +430,14 @@ impl Session<'_> {
         match event {
             super::conversation::WorkerEvent::FileMatches(result) => self.on_file_matches(result),
             super::conversation::WorkerEvent::ImagePaste(result) => self.on_image_paste(result),
+            super::conversation::WorkerEvent::TextPaste(result) => match result {
+                Ok(text) => self.on_paste(&text),
+                // 文本和图片都没有：和图片粘贴失败同一条红色通知通道。
+                Err(reason) => {
+                    let text = zeroth::i18n::tui::paste_image_failed(&reason);
+                    self.commit_error_notice(&text);
+                }
+            },
             super::conversation::WorkerEvent::DiffResult(result) => {
                 self.on_diff_result(result)?;
             }

@@ -267,6 +267,73 @@ impl App {
         }
     }
 
+    /// 在文件列表上单击一行（两步确认，镜像 `/resume` 选择器的点击语义）：
+    /// 未选中时选中它并把焦点留在列表；已选中时把焦点切到另一栏。
+    /// 搜索框开着时忽略，以免点击绕过正在编辑的查询。
+    pub fn click_diff_file(&mut self, index: usize) -> Action {
+        let Some(review) = self.panels.diff_review.as_mut() else {
+            return Action::None;
+        };
+        if review.searching || index >= review.visible_files().len() {
+            return Action::None;
+        }
+        if index != review.selected {
+            review.select(index);
+            review.focus = DiffFocus::Files;
+        } else {
+            review.focus = match review.focus {
+                DiffFocus::Files => DiffFocus::Patch,
+                DiffFocus::Patch => DiffFocus::Files,
+            };
+        }
+        Action::None
+    }
+
+    /// 单击补丁正文：把焦点交给补丁栏（没有选中文件时无事可做）。
+    pub fn focus_diff_patch(&mut self) -> Action {
+        let Some(review) = self.panels.diff_review.as_mut() else {
+            return Action::None;
+        };
+        if !review.searching && review.selected_file().is_some() {
+            review.focus = DiffFocus::Patch;
+        }
+        Action::None
+    }
+
+    /// 滚轮：`on_patch` 为真时滚动补丁正文，否则移动文件列表的选中项；
+    /// 指针所在栏同时成为焦点栏。补丁滚动每档 3 行，文件移动每档 1 条。
+    /// 搜索框开着时忽略。
+    pub fn scroll_diff_wheel(&mut self, delta: i32, on_patch: bool) -> Action {
+        let Some(review) = self.panels.diff_review.as_mut() else {
+            return Action::None;
+        };
+        if review.searching {
+            return Action::None;
+        }
+        let steps = delta.unsigned_abs() as usize;
+        if on_patch {
+            if review.selected_file().is_none() {
+                return Action::None;
+            }
+            review.focus = DiffFocus::Patch;
+            let rows = steps.saturating_mul(3);
+            review.scroll = if delta > 0 {
+                review.scroll.saturating_add(rows).min(review.max_scroll())
+            } else {
+                review.scroll.saturating_sub(rows)
+            };
+        } else {
+            review.focus = DiffFocus::Files;
+            let next = if delta > 0 {
+                review.selected.saturating_add(steps)
+            } else {
+                review.selected.saturating_sub(steps)
+            };
+            review.select(next);
+        }
+        Action::None
+    }
+
     /// 括号粘贴只属于文件名搜索，绝不进入输入框；控制字符被丢弃。
     pub fn paste_into_diff_search(&mut self, text: &str) {
         let Some(review) = self
@@ -568,5 +635,44 @@ mod tests {
         app.set_diff_snapshot(snapshot());
         assert!(app.diff_review().is_none());
         assert_eq!(app.nav.view, View::Conversation);
+    }
+
+    #[test]
+    fn mouse_click_and_wheel_drive_the_review() {
+        let mut app = ready();
+        // 文件栏滚轮：移动选中项，焦点留在文件栏。
+        app.scroll_diff_wheel(1, false);
+        assert_eq!(app.diff_review().unwrap().selected, 1);
+        assert_eq!(app.diff_review().unwrap().focus, DiffFocus::Files);
+        app.scroll_diff_wheel(-1, false);
+        assert_eq!(app.diff_review().unwrap().selected, 0);
+
+        // 补丁栏滚轮：每档滚 3 行并夹住（7 行、可见 2 行 → 最大滚动 5）。
+        app.focus_diff_patch();
+        app.scroll_diff_wheel(1, true);
+        assert_eq!(app.diff_review().unwrap().scroll, 3);
+        app.scroll_diff_wheel(99, true);
+        assert_eq!(app.diff_review().unwrap().scroll, 5);
+
+        // 单击未选中的文件：选中它、焦点回文件栏；再点一次：切到补丁栏。
+        app.click_diff_file(2);
+        let review = app.diff_review().unwrap();
+        assert_eq!(review.selected, 2);
+        assert_eq!(review.focus, DiffFocus::Files);
+        assert_eq!(review.scroll, 0);
+        app.click_diff_file(2);
+        assert_eq!(app.diff_review().unwrap().focus, DiffFocus::Patch);
+
+        // 越界下标静默忽略。
+        app.click_diff_file(99);
+        assert_eq!(app.diff_review().unwrap().selected, 2);
+
+        // 搜索框开着时指针不穿透到下面的列表。
+        app.panels.diff_review.as_mut().unwrap().searching = true;
+        app.click_diff_file(0);
+        app.scroll_diff_wheel(-1, true);
+        let review = app.diff_review().unwrap();
+        assert_eq!(review.selected, 2);
+        assert_eq!(review.scroll, 0);
     }
 }

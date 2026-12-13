@@ -336,18 +336,19 @@ fn ctrl_alt_v_also_requests_an_image_paste() {
 }
 
 #[test]
-fn cmd_v_requests_an_image_paste_rather_than_typing_a_v() {
-    // Cmd+V normally never reaches us (the emulator owns it), but a terminal
-    // that forwards SUPER must still produce a paste, not a literal `v` —
-    // hence the character arm excludes SUPER.
+fn cmd_v_requests_a_clipboard_paste_rather_than_typing_a_v() {
+    // ⌘V is the macOS paste chord: where a terminal forwards the SUPER
+    // modifier (kitty/Ghostty without their macOS paste binding), it must
+    // paste the clipboard's *text* — not ask for an image, and never type a
+    // literal `v`. The image-only paste stays Ctrl+V's promise.
     let mut app = fresh();
     let super_v = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::SUPER);
-    assert_eq!(app.on_key(super_v), Action::PasteImage);
+    assert_eq!(app.on_key(super_v), Action::PasteClipboard);
     assert_eq!(app.editor.input.text(), "", "the chord inserts nothing");
 }
 
 #[test]
-fn cmd_shift_v_also_requests_an_image_paste() {
+fn cmd_shift_v_also_requests_a_clipboard_paste() {
     // Some terminals map "paste and match style" to Cmd+Shift+V; it means the
     // same thing and must not type a capital `V`.
     let mut app = fresh();
@@ -355,7 +356,7 @@ fn cmd_shift_v_also_requests_an_image_paste() {
         KeyCode::Char('V'),
         KeyModifiers::SUPER | KeyModifiers::SHIFT,
     );
-    assert_eq!(app.on_key(chord), Action::PasteImage);
+    assert_eq!(app.on_key(chord), Action::PasteClipboard);
     assert_eq!(app.editor.input.text(), "", "the chord inserts nothing");
 }
 

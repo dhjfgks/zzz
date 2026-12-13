@@ -7,8 +7,26 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261214.1] - 2026-12-14
+
+### Added
+
+- 新增 Command Code provider（Provider API）：GOAT/Pro/Max/Team 的 key
+  直接走 `https://api.commandcode.ai/provider/v1`，Claude 系列按模型
+  切换到 Anthropic `/messages`，其余走 chat；Go 套餐不在本行列
+  （`docs/providers/commandcode.md`）。
+- Command Code 接入补齐：chat 使用顶层 `reasoning_effort`，off 档按它的
+  拼写发 `off` 而不是 `none`；DeepSeek V4.1 Flash 与 Muse Ember 1.1 带静态
+  档位，Muse 标记 `reasoning_off = false`（它对两种关闭拼写都返回 400，Ctrl+T
+  不再提供 Off）。按 host 识别 `upgrade_required`、`MODEL_NOT_IN_PLAN`、
+  402、429、413 与 ZDR 拒绝，并给出可执行的下一步。
+
 ### Fixed
 
+- Chat 工具轮重新回放 `reasoning_details`：生产的 `drain_stream` 之前把
+  `capture_details` 固定为 `false`，Muse 的加密推理和 OpenRouter 的不透明块
+  在下一轮被丢掉，模型可能只剩旁白、没有正文。现在统一捕获，并按
+  `ChatReasoningRoute` 只回放到同一路由（`crates/zeroth-providers/src/openai.rs`）。
 - DeepSeek 请求跨人类轮次不再掉缓存：`WireHistory::restore` 此前把所有
   路由的推理状态都剥掉，下一轮发出的 `reasoning_content` 变空串，
   渲染前缀从第一条工具助手起对不齐上一请求输出端的缓存单元。现在
@@ -287,7 +305,8 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261212.1...HEAD
+[Unreleased]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261214.1...HEAD
+[0.0.0-dev.20261214.1]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261212.1...v0.0.0-dev.20261214.1
 [0.0.0-dev.20261212.1]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.7...v0.0.0-dev.20261212.1
 [0.0.0-dev.20261211.7]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.6...v0.0.0-dev.20261211.7
 [0.0.0-dev.20261211.6]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.5...v0.0.0-dev.20261211.6

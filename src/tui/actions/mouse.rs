@@ -22,6 +22,12 @@ impl Session<'_> {
             self.view.full_bar_drag = None;
             return self.on_resume_mouse(mouse);
         }
+        // `/diff` 审阅页同样有一页可点点的文件行，最右边还有可滚的补丁：
+        // 点击与滚轮在此路由（[`App::click_diff_file`] 等），键盘照旧工作。
+        if self.conversation.app.nav.view == View::DiffReview {
+            self.view.full_bar_drag = None;
+            return self.on_diff_mouse(mouse);
+        }
         if self.conversation.app.nav.view != View::Conversation
             || self.conversation.app.modal_open()
         {
@@ -422,6 +428,36 @@ impl Session<'_> {
             return Ok(());
         };
         let action = self.conversation.app.click_resume_row(index);
+        self.on_action(action).map(|_| ())
+    }
+
+    /// 在 `/diff` 审阅页内的指针：点击文件行选中（已选中再点一次切栏），
+    /// 点击补丁正文切焦点，滚轮按指针所在栏滚动（[`App::scroll_diff_wheel`]）。
+    pub(super) fn on_diff_mouse(&mut self, mouse: MouseEvent) -> std::io::Result<()> {
+        let screen = self.screen.screen();
+        let area = ratatui::layout::Rect::new(0, 0, screen.width, screen.height);
+        let hit = ui::diff_hit_at(&self.conversation.app, area, mouse.row, mouse.column);
+        let action = match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => match hit {
+                Some(ui::DiffHit::File(index)) => self.conversation.app.click_diff_file(index),
+                Some(ui::DiffHit::Patch) => self.conversation.app.focus_diff_patch(),
+                None => return Ok(()),
+            },
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let Some(hit) = hit else {
+                    return Ok(());
+                };
+                let delta = if mouse.kind == MouseEventKind::ScrollDown {
+                    1
+                } else {
+                    -1
+                };
+                self.conversation
+                    .app
+                    .scroll_diff_wheel(delta, matches!(hit, ui::DiffHit::Patch))
+            }
+            _ => return Ok(()),
+        };
         self.on_action(action).map(|_| ())
     }
 

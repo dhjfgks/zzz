@@ -31,7 +31,7 @@ use zeroth_tools::{ToolCallRequest, ToolOutcome};
 /// test can run. Self-description ("how do I use this?") is part of the prompt,
 /// not a seeded skill — a copy on every user's disk that the prompt then has to
 /// tell them to read is one indirection too many.
-const BUILTIN_SKILL_FILES: [(&str, &[u8]); 2] = [
+const BUILTIN_SKILL_FILES: [(&str, &[u8]); 3] = [
     (
         "frontend-design/SKILL.md",
         include_bytes!("../../../prompts/skills/frontend-design/SKILL.md"),
@@ -40,6 +40,10 @@ const BUILTIN_SKILL_FILES: [(&str, &[u8]); 2] = [
     (
         "frontend-design/LICENSE.txt",
         include_bytes!("../../../prompts/skills/frontend-design/LICENSE.txt"),
+    ),
+    (
+        "git-coauthor/SKILL.md",
+        include_bytes!("../../../prompts/skills/git-coauthor/SKILL.md"),
     ),
 ];
 
@@ -184,15 +188,25 @@ pub fn sync_builtin_skills(base: &Path) -> Vec<SkillError> {
     for (relative, payload) in BUILTIN_SKILL_FILES {
         let target = base.join(relative);
         let recorded = previous.get(relative).map(String::as_str);
-        if let Err(err) = refresh_shipped_file(&target, payload, recorded) {
-            faults.push(err);
-            continue;
-        }
-        // Fingerprint what is on disk now: our fresh write, or the user's edit,
-        // so later launches keep seeing the edit as theirs.
-        let digest = std::fs::read(&target)
-            .map(|bytes| file_fingerprint(&bytes))
-            .unwrap_or_else(|_| file_fingerprint(payload));
+        let preserved = match refresh_shipped_file(&target, payload, recorded) {
+            Ok(preserved) => preserved,
+            Err(err) => {
+                faults.push(err);
+                continue;
+            }
+        };
+        // The manifest records what *we* wrote, never the user's edit: an
+        // edit must stay unequal to the recorded fingerprint on every later
+        // sync, or the next launch would mistake it for our untouched copy
+        // and overwrite it. A preserved edit therefore keeps the previous
+        // recorded digest (or this payload's, when there was none).
+        let digest = if preserved {
+            recorded
+                .map(str::to_string)
+                .unwrap_or_else(|| file_fingerprint(payload))
+        } else {
+            file_fingerprint(payload)
+        };
         manifest.push_str(&format!("{relative}\t{digest}\n"));
     }
 
@@ -206,11 +220,12 @@ pub fn sync_builtin_skills(base: &Path) -> Vec<SkillError> {
 }
 
 /// Write one shipped file unless the on-disk copy is missing or still ours.
+/// Returns `true` when a user-modified copy was left alone.
 fn refresh_shipped_file(
     target: &Path,
     payload: &[u8],
     recorded: Option<&str>,
-) -> Result<(), SkillError> {
+) -> Result<bool, SkillError> {
     let current = std::fs::read(target).ok();
     let untouched = match current.as_deref() {
         None => true,
@@ -218,14 +233,15 @@ fn refresh_shipped_file(
         Some(bytes) => recorded.is_some_and(|digest| file_fingerprint(bytes) == digest),
     };
     if !untouched {
-        return Ok(());
+        return Ok(true);
     }
     if let Some(parent) = target.parent()
         && let Err(err) = std::fs::create_dir_all(parent)
     {
         return Err(io_problem(parent, &err));
     }
-    zeroth_fs::fsutil::write_atomic(target, payload).map_err(|err| io_problem(target, &err))
+    zeroth_fs::fsutil::write_atomic(target, payload).map_err(|err| io_problem(target, &err))?;
+    Ok(false)
 }
 
 /// Remove files recorded in the previous manifest whose skill directory this
@@ -1136,6 +1152,30 @@ mod tests {
             std::fs::read_to_string(&skill).expect("restored"),
             original_skill
         );
+    }
+
+    #[test]
+    fn a_user_edit_survives_repeated_syncs() {
+        // Regression: the manifest must record what we wrote, not the user's
+        // edit. Recording the edit's fingerprint made the *next* launch see
+        // "untouched" and overwrite the edit with the shipped payload.
+        let scratch = tempfile::tempdir().expect("tempdir");
+        let base = scratch.path().join("skills");
+        assert!(sync_builtin_skills(&base).is_empty());
+        let skill = base.join("frontend-design").join(SKILL_FILE_NAME);
+        seed_skill(
+            &base,
+            "frontend-design",
+            &skill_doc("Mine.", "personalized copy"),
+        );
+        for _ in 0..3 {
+            assert!(sync_builtin_skills(&base).is_empty());
+            assert_eq!(
+                std::fs::read_to_string(&skill).expect("read"),
+                skill_doc("Mine.", "personalized copy"),
+                "a user edit must survive every sync"
+            );
+        }
     }
 
     #[test]

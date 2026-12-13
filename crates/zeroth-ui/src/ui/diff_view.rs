@@ -16,6 +16,79 @@ pub fn diff_body_rows(area: Rect) -> usize {
     body.height.saturating_sub(2 + DIFF_PANE_HEADER_ROWS) as usize
 }
 
+/// 一次指针命中落在哪一栏：左侧文件列表的第几条可见文件，或右侧补丁正文。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffHit {
+    /// 左侧文件列表中的第几条可见文件（匹配下标，与键盘选中同用一把尺）。
+    File(usize),
+    /// 右侧补丁正文面板。
+    Patch,
+}
+
+/// 点击落在哪个文件上：返回**匹配下标**，几何与 `render_review` /
+/// `render_files` 保持一致（边距、面板边框、计数行、居中窗口都算在内）；
+/// 落在补丁区返回 [`DiffHit::Patch`]，落在页眉、页脚、栏间空隙或占位文案
+/// （加载中/干净/无匹配）上则返回 `None`。
+#[must_use]
+pub fn diff_hit_at(app: &App, area: Rect, row: u16, col: u16) -> Option<DiffHit> {
+    let review = app.diff_review()?;
+    let files = review.visible_files();
+    if placeholder(review, &files).is_some() {
+        return None;
+    }
+    let (_, body, _) = regions(area);
+    if row < body.y
+        || row >= body.y.saturating_add(body.height)
+        || col < body.x
+        || col >= body.x.saturating_add(body.width)
+    {
+        return None;
+    }
+    if body.width < DIFF_SPLIT_MIN_WIDTH {
+        // 窄屏只画焦点所在那一栏，命中测试跟渲染走同一条分支。
+        return match review.focus {
+            DiffFocus::Patch => Some(DiffHit::Patch),
+            DiffFocus::Files => diff_file_in(review, &files, body, row),
+        };
+    }
+    let [sidebar, gap, patch] = Layout::horizontal([
+        Constraint::Length((body.width / 3).clamp(DIFF_SIDEBAR_MIN, DIFF_SIDEBAR_MAX)),
+        Constraint::Length(DIFF_PANE_GAP),
+        Constraint::Min(0),
+    ])
+    .areas(body);
+    let _ = gap;
+    if col >= sidebar.x && col < sidebar.x.saturating_add(sidebar.width) {
+        diff_file_in(review, &files, sidebar, row)
+    } else if col >= patch.x && col < patch.x.saturating_add(patch.width) {
+        Some(DiffHit::Patch)
+    } else {
+        None
+    }
+}
+
+/// 文件面板内的一行落在第几条文件上：面板边框占 1 行、计数行占 1 行，
+/// 条目自第三行起、每条 [`DIFF_FILE_ROWS`] 行，并跳过居中窗口之前的条目。
+fn diff_file_in(
+    review: &DiffReview,
+    files: &[&DiffFile],
+    pane_area: Rect,
+    row: u16,
+) -> Option<DiffHit> {
+    let body_top = pane_area.y.saturating_add(1 + DIFF_PANE_HEADER_ROWS);
+    let body_height = pane_area.height.saturating_sub(2 + DIFF_PANE_HEADER_ROWS);
+    let offset = usize::from(row.checked_sub(body_top)?);
+    let capacity = (usize::from(body_height) / DIFF_FILE_ROWS).max(1);
+    let slot = offset / DIFF_FILE_ROWS;
+    if slot >= capacity {
+        return None;
+    }
+    let selected = review.selected.min(files.len().saturating_sub(1));
+    let start = centered_window(files.len(), selected, capacity);
+    let index = start + slot;
+    (index < files.len()).then_some(DiffHit::File(index))
+}
+
 /// 把外框切成页头、主体、页脚三块；边距取自 [`DIFF_MARGIN`]。
 fn regions(area: Rect) -> (Rect, Rect, Rect) {
     let [head, middle, tail] = Layout::vertical([
@@ -1047,5 +1120,70 @@ mod tests {
             review.focus = DiffFocus::Patch;
             render_review(&review, area, &mut buf);
         }
+    }
+
+    /// 按文件数挂起一份真实审阅状态，供指针命中测试使用。
+    fn diff_app(file_count: usize) -> zeroth_app::app::App {
+        let patch = "@@ -1 +1 @@\n-old\n+new\n";
+        let files = (0..file_count)
+            .map(|i| DiffFile {
+                path: format!("src/f{i}.rs").into(),
+                old_path: None,
+                section: DiffSection::Unstaged,
+                status: "M".to_string(),
+                additions: 1,
+                deletions: 1,
+                lines: zeroth_fs::git_diff::parse_patch(patch),
+                truncated: false,
+            })
+            .collect();
+        let mut app = zeroth_app::app::App::new();
+        app.open_diff_review();
+        app.set_diff_snapshot(DiffSnapshot {
+            root: "/repo".into(),
+            branch: "main".to_string(),
+            files,
+        });
+        app
+    }
+
+    #[test]
+    fn hit_test_maps_rows_to_files_and_panes() {
+        let app = diff_app(3);
+        let area = Rect::new(0, 0, 120, 24);
+        // 文件面板条目从第 7 行起、每条占两行（边框 5、计数行 6、首条 7）。
+        assert_eq!(diff_hit_at(&app, area, 7, 2), Some(DiffHit::File(0)));
+        assert_eq!(diff_hit_at(&app, area, 8, 2), Some(DiffHit::File(0)));
+        assert_eq!(diff_hit_at(&app, area, 9, 2), Some(DiffHit::File(1)));
+        // 计数行、边框、页眉、页脚、栏间空隙都不命中。
+        assert_eq!(diff_hit_at(&app, area, 6, 2), None);
+        assert_eq!(diff_hit_at(&app, area, 5, 2), None);
+        assert_eq!(diff_hit_at(&app, area, 2, 2), None);
+        assert_eq!(diff_hit_at(&app, area, 22, 2), None);
+        assert_eq!(diff_hit_at(&app, area, 10, 40), None);
+        // 右侧补丁区。
+        assert_eq!(diff_hit_at(&app, area, 10, 45), Some(DiffHit::Patch));
+    }
+
+    #[test]
+    fn hit_test_follows_the_centered_window() {
+        let mut app = diff_app(12);
+        app.panels.diff_review.as_mut().unwrap().selected = 7;
+        // 14 行高时文件面板只装得下一条，居中窗口从第 7 条起。
+        let area = Rect::new(0, 0, 120, 14);
+        assert_eq!(diff_hit_at(&app, area, 7, 2), Some(DiffHit::File(7)));
+        assert_eq!(diff_hit_at(&app, area, 9, 2), None);
+    }
+
+    #[test]
+    fn hit_test_narrow_layout_only_hits_the_focused_pane() {
+        let mut app = diff_app(3);
+        let area = Rect::new(0, 0, 40, 24);
+        // Files 焦点：整行宽度都是文件面板。
+        assert_eq!(diff_hit_at(&app, area, 7, 2), Some(DiffHit::File(0)));
+        assert_eq!(diff_hit_at(&app, area, 7, 35), Some(DiffHit::File(0)));
+        app.panels.diff_review.as_mut().unwrap().focus = DiffFocus::Patch;
+        assert_eq!(diff_hit_at(&app, area, 7, 2), Some(DiffHit::Patch));
+        assert_eq!(diff_hit_at(&app, area, 7, 35), Some(DiffHit::Patch));
     }
 }

@@ -139,12 +139,12 @@ impl GoalState {
     pub fn round_prompt(&self) -> String {
         if self.round <= 1 {
             format!(
-                "Goal: {}\n\nWork step by step toward this goal. The goal is user-owned: do not try to change or stop it with tools. When you believe it is achieved, summarize the evidence and stop; the user decides whether to end the goal.",
+                "Goal: {}\n\nWork step by step toward this goal. The goal is user-visible and user-controlled: do not try to change or stop it with tools. When you believe it is achieved, summarize the evidence and stop; the user decides whether to end the goal.",
                 self.objective
             )
         } else {
             format!(
-                "Continue working toward the goal (round {}/{}): {}\n\nVerify what has been done and take the next step. The goal is user-owned: do not try to change or stop it with tools. When you believe it is achieved, summarize the evidence and stop; the user decides whether to end the goal.",
+                "Continue working toward the goal (round {}/{}): {}\n\nVerify what has been done and take the next step. The goal is user-visible and user-controlled: do not try to change or stop it with tools. When you believe it is achieved, summarize the evidence and stop; the user decides whether to end the goal.",
                 self.round, MAX_GOAL_ROUNDS, self.objective
             )
         }
@@ -308,7 +308,7 @@ mod tests {
                 round,
             }
             .round_prompt();
-            assert!(prompt.contains("user-owned"), "{prompt}");
+            assert!(prompt.contains("user-controlled"), "{prompt}");
             assert!(
                 !prompt.contains("schedule_wakeup"),
                 "goal state is user-only: {prompt}"

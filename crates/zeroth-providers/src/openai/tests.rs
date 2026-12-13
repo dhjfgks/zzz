@@ -462,6 +462,42 @@ data: [DONE]
 }
 
 #[test]
+fn commandcode_muse_encrypted_reasoning_replays_on_its_route() {
+    // Muse 的推理只出现在 `reasoning_details`（加密块），不在
+    // `reasoning_content`；生产 drain 必须捕获它，工具轮才能原样带回。
+    let mut cfg = ModelConfig::fallback();
+    cfg.provider_id = "commandcode".into();
+    cfg.api_base = "https://api.commandcode.ai/provider/v1".into();
+    cfg.model = "meta/muse-ember-1.1".into();
+    let client = OpenAiClient::new(cfg);
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(br#"data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.encrypted","index":0,"data":"opaque-fixture"}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+data: [DONE]
+"#
+    .to_vec()))
+    .unwrap();
+    drop(tx);
+    let mut outcome = drain_stream(&rx, &CancelToken::new(), |_| {}).unwrap();
+    assert!(
+        outcome.chat_reasoning_details.is_some(),
+        "the production drain captured the encrypted block"
+    );
+    let mut assistant = ChatMessage::assistant_tool_calls(
+        "",
+        vec![crate::wire::ToolCallSpec::function("call_x", "read", "{}")],
+    );
+    assistant.provider_reasoning = client.provider_reasoning(&mut outcome);
+    let transcript = [assistant, ChatMessage::tool_result("call_x", "ok")];
+    let next = client.build_payload(&transcript);
+    assert_eq!(
+        next["messages"][0]["reasoning_details"][0]["data"],
+        "opaque-fixture"
+    );
+    assert!(next["messages"][0].get("reasoning_content").is_none());
+}
+
+#[test]
 fn an_ordinary_request_does_not_invent_reasoning_content() {
     // 其他所有 provider 的 assistant 消息保持原有形态。
     let messages = vec![ChatMessage::assistant("an answer")];
@@ -502,6 +538,17 @@ data: [DONE]
     other_cfg.model = "other-model".into();
     let switched = OpenAiClient::new(other_cfg).build_payload(&transcript);
     assert!(switched["messages"][0].get("reasoning_content").is_none());
+}
+
+#[test]
+fn commandcode_off_is_off_not_none() {
+    use crate::reasoning::ThinkingMode;
+    let mut cfg = ModelConfig::fallback();
+    cfg.reasoning_param = crate::config::ReasoningParam::ReasoningEffortOff;
+    cfg.thinking = Some(ThinkingMode::Off);
+    let payload = OpenAiClient::new(cfg).build_payload(&[ChatMessage::user("hi")]);
+    assert_eq!(payload["reasoning_effort"], json!("off"));
+    assert!(payload.get("reasoning").is_none());
 }
 
 #[test]

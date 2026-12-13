@@ -122,6 +122,11 @@ pub(super) fn session_backend(
     // 行提供 `remember` 工具。关闭后 memory 为只读——即用户编辑、
     // `/remember` 写入的那个文件，模型只读取它。
     backend = backend.with_memory(memory);
+    // Cross-session search for the model: keyword over past rollout message
+    // text, short excerpts only — a tool result, never prompt injection.
+    if let Some(root) = crate::tui::resume::sessions_root() {
+        backend = backend.with_sessions_root(root);
+    }
     // ask gate（docs/tools/ask.md）：启用 `askuserquestion` 工具——
     // 只要有人能作答就挂载（提问不是权限），
     // 除 headless 运行外处处如此（docs/cli/headless.md）。

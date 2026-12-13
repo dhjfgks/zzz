@@ -107,6 +107,12 @@ pub const WEB_FETCH_TOOL: &str = "web_fetch";
 /// See [`WEB_SEARCH_DISPLAY`].
 pub const WEB_FETCH_DISPLAY: &str = "WebFetch";
 
+/// Wire name for searching past sessions' message text (`/search` 的模型版）。
+pub const SESSION_SEARCH_TOOL: &str = "session_search";
+
+/// Display name for [`SESSION_SEARCH_TOOL`].
+pub const SESSION_SEARCH_DISPLAY: &str = "SessionSearch";
+
 /// Wire name for the on-demand tool loader.
 pub const TOOL_SEARCH_TOOL: &str = "tool_search";
 

@@ -1974,3 +1974,32 @@ fn a_title_append_never_lands_inside_another_writer_s_line() {
     assert_eq!(text.lines().count(), 200, "every append is one line");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn expand_session_slice_counts_only_user_assistant_messages() {
+    let root = std::env::temp_dir().join(format!("zeroth-expand-test-{}", std::process::id()));
+    let day = root.join("2026").join("07").join("06");
+    std::fs::create_dir_all(&day).expect("mkdir");
+    let meta = serde_json::json!({"type":"session_meta","timestamp":"2026-07-06T10:00:00.000Z","payload":{"id":"sess-e","timestamp":"2026-07-06T10:00:00.000Z","cwd":"/work/proj","model":"m","originator":"zeroth","version":"0.1.0"}});
+    let msg = |role: &str, text: &str| serde_json::json!({"type":"message","timestamp":"t","payload":{"role":role,"text":text}}).to_string();
+    let tool = serde_json::json!({"type":"tool_result","timestamp":"t","payload":{"call_id":"c","name":"grep","output":"TOOLSECRET","ok":true}}).to_string();
+    let lines = [meta.to_string(), msg("user", "q0"), tool, msg("assistant", "a1"), msg("system", "SYSSECRET"), msg("user", "q2")];
+    std::fs::write(day.join("rollout-2026-07-06T10-00-00-sess-e.jsonl"), lines.join("\n")).expect("write");
+
+    let hits = search_session_contents(&root, "q2", None, 8, &zeroth_model::cancel::CancelToken::new());
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].first_message_index, 2);
+    assert_eq!(hits[0].message_count, 3);
+
+    let slice = expand_session_slice(&root, "sess-e", 1, 1).expect("slice");
+    assert_eq!(slice.total_messages, 3);
+    assert_eq!(slice.messages.len(), 1);
+    assert_eq!(slice.messages[0].index, 1);
+    assert_eq!(slice.messages[0].role, "assistant");
+    assert_eq!(slice.messages[0].text, "a1");
+    assert!(!slice.truncated);
+    // Exact match required: a substring must not resolve.
+    assert!(expand_session_slice(&root, "sess", 0, 8).is_none());
+    assert!(expand_session_slice(&root, "../sess-e", 0, 8).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

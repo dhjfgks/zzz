@@ -1,7 +1,10 @@
 //! 已提交的对话行与重绘助手。
 
 use super::*;
-use crate::ui::theme::{ai_color, error_color, list_marker_color, system_color, user_bg_color};
+use crate::ui::theme::{
+    ai_color, error_color, list_marker_color, note_color, system_color, user_bg_color,
+};
+use crate::ui::message::interim_note_lines;
 use crate::ui::wrap::cols;
 
 /// 渲染行的纯文本，去掉每行的尾部空白。
@@ -638,4 +641,62 @@ fn between_turns_is_final() {
     assert!(texts.iter().any(|t| t == "● Reply a."), "{texts:?}");
     assert!(texts.iter().any(|t| t == "● Reply b."), "{texts:?}");
     assert!(!texts.iter().any(|t| t.starts_with('▹')), "{texts:?}");
+}
+
+#[test]
+fn narration_marker_is_accent_and_body_italic_unlike_final_reply() {
+    // 旁白与最终答复必须一眼可辨：标记 accent 粗斜、正文 accent 色斜体
+    // （无前景色的普通文本补 accent，行内代码等显式颜色保留）；
+    // 最终答复仍是正文色标记、直立正文。
+    let note = interim_note_lines("Checking `tree` first.", 44, None);
+    let bullet = &note[0].spans[0];
+    assert_eq!(bullet.content.as_ref(), "▹ ");
+    assert_eq!(bullet.style.fg, Some(note_color()));
+    assert!(
+        bullet
+            .style
+            .add_modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    // 普通正文 token：补上 accent 前景色 + 斜体
+    let plain_body = note[0]
+        .spans
+        .iter()
+        .skip(1)
+        .find(|s| s.content.as_ref() == "Checking ");
+    assert!(
+        plain_body.is_some_and(|s| s.style.fg == Some(note_color())
+            && s.style
+                .add_modifier
+                .contains(ratatui::style::Modifier::ITALIC)),
+        "{:?}",
+        note[0].spans
+    );
+    // 行内代码：已有显式前景色，保留原色不被 accent 覆盖，只加斜体
+    let code = note[0]
+        .spans
+        .iter()
+        .skip(1)
+        .find(|s| s.content.as_ref() == "tree");
+    assert!(
+        code.is_some_and(|s| s.style.fg == Some(ai_color())
+            && s.style
+                .add_modifier
+                .contains(ratatui::style::Modifier::ITALIC)),
+        "{:?}",
+        note[0].spans
+    );
+
+    let reply = message_lines(Role::Assistant, "Done.", 40);
+    assert_eq!(reply[0].spans[0].style.fg, Some(ai_color()));
+    assert!(
+        !reply[0]
+            .spans
+            .iter()
+            .skip(1)
+            .any(|s| s
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::ITALIC))
+    );
 }

@@ -404,6 +404,24 @@ impl Screen {
         self.headless
     }
 
+    /// 回合落定这种边缘事件的通知：BEL 与真出声两路一起。
+    ///
+    /// BEL（`\x07`）留给终端：kitty 在未聚焦标签上亮 `bell_on_tab` 标记。
+    /// 真出声不依赖终端的铃声设置——kitty 的系统默认铃在本机实际无声，
+    /// 所以 macOS 上另起一次性进程 `afplay` 播放系统提示音（见
+    /// [`play_bell_sound`]）；代价是 kitty 若也开了音频铃可能双响，关掉
+    /// kitty 的 `enable_audio_bell` 即可只留这一路。headless 无终端可响、
+    /// 纯属浪费；`ZEROTH_NO_BELL` 是两路的总开关（按回合读一次足够，
+    /// 因为这条路径每个回合至多走一次）。
+    pub fn bell(&mut self) {
+        if self.headless || std::env::var_os(NO_BELL_ENV).is_some() {
+            return;
+        }
+        let _ = write!(self.sink, "\x07");
+        let _ = Backend::flush(&mut self.sink);
+        play_bell_sound();
+    }
+
     /// [`init`] 的启动读取等待终端期间键入的按键，转换成循环的 `EventStream`
     /// 本会为它们读取的事件（`term::query::typed_events`）——只交付一次。读取
     /// 在光标报告处停止，因此这些内容出现在流读取到的任何内容之前。
@@ -865,6 +883,41 @@ fn install_panic_guard(kbd_flags: bool) {
 
 /// 环境逃生开关：在 kitty 协议行为异常的终端上，把此变量设为真值以保持键盘增强**关闭**。见 `docs/input/shift-enter.md`。
 const NO_KBD_ENV: &str = "ZEROTH_DISABLE_KEYBOARD_ENHANCEMENT";
+
+/// 设置它则回合结束既不向终端发 BEL、也不播放提示音（见 [`Screen::bell`]）。
+const NO_BELL_ENV: &str = "ZEROTH_NO_BELL";
+
+/// 覆盖提示音文件路径：设为音效文件路径（如 `/System/Library/Sounds/Glass.aiff`）
+/// 换声音，设为 `none` 只关进程出声这一路、保留 BEL 的标签标记（见 [`play_bell_sound`]）。
+const BELL_SOUND_ENV: &str = "ZEROTH_BELL_SOUND";
+
+/// 默认提示音：macOS 系统自带短音，音量跟随系统。
+#[cfg(target_os = "macos")]
+const DEFAULT_BELL_SOUND: &str = "/System/Library/Sounds/Ping.aiff";
+
+/// 以一次性子进程播放一记提示音，不等它播完就返回。
+///
+/// afplay 是 macOS 自带工具；spawn 后丢弃句柄，进程自己播完即退。
+/// 失败（找不到文件等）直接失败，日志只会添噪音。
+#[cfg(target_os = "macos")]
+fn play_bell_sound() {
+    use std::process::{Command, Stdio};
+
+    let sound = std::env::var(BELL_SOUND_ENV).unwrap_or_else(|_| DEFAULT_BELL_SOUND.to_owned());
+    if sound == "none" {
+        return;
+    }
+    let _ = Command::new("afplay")
+        .arg(&sound)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// 非 macOS 平台暂无进程出声，只靠 BEL 的终端呈现。
+#[cfg(not(target_os = "macos"))]
+fn play_bell_sound() {}
 
 /// 启动读取在放弃前等待光标报告的时间——crossterm 自己的 `position()` 拥有的预算，本次读取取代了它。
 const REPLY_WAIT: Duration = Duration::from_secs(2);

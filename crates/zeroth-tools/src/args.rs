@@ -364,15 +364,53 @@ impl EditArgs {
 /// `remember` 工具的参数（`docs/state/agent-memory.md`）。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct RememberArgs {
-    /// 事实，一行。写入前会经过 `agent_memory::check_entry` 检查；被拒绝属于
-    /// 可恢复的工具错误。
-    pub fact: String,
+    /// 操作：`add`（默认，追加 `fact`）、`search`（按 `query` 检索）、
+    /// `replace`（改写一条）、`forget`（删除一条）。
+    #[serde(default)]
+    pub op: Option<String>,
+    /// 事实，一行。`add` 时必填，`replace` 时是新正文。写入前会经过
+    /// `agent_memory::check_entry` 检查；被拒绝属于可恢复的工具错误。
+    #[serde(default)]
+    pub fact: Option<String>,
+    /// 检索关键词（`search` 用）；留空返回全部条目（上限截断）。
+    #[serde(default)]
+    pub query: Option<String>,
+    /// 条目 id（来自常驻索引或 `search` 结果，`replace`/`forget` 用；
+    /// 没有 id 时用 `query` 做子串匹配定位）。
+    #[serde(default)]
+    pub id: Option<String>,
     /// `"project"`（默认）或 `"user"`。
     #[serde(default)]
     pub scope: Option<String>,
     /// 加入记忆文件的哪个小节。缺省 → `Notes`。
     #[serde(default)]
     pub section: Option<String>,
+}
+
+/// `session_search` 工具的参数：在过去会话正文里按关键词检索（只读）。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SessionSearchArgs {
+    /// 要找的关键词（在用户/助手消息正文里做不区分大小写的子串匹配）。
+    /// 展开模式下可省略（缺省仅在提供了 `session_id` 时合法）。
+    #[serde(default)]
+    pub query: String,
+    /// 最多返回几个命中会话（缺省 8，上限由执行端钳制）。
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// 按项目过滤：会话 `cwd` 包含此子串才计入（大小写不敏感）。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 展开模式：之前搜索命中返回的会话 exact id。提供后返回该会话从
+    /// `message_offset` 起的一段用户/助手消息正文（有界切片，不整段倾泻）。
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// 展开模式：起始消息序号（0-based，只数用户/助手消息，与命中里的
+    /// `message_index` 同一编号）。缺省 0。
+    #[serde(default)]
+    pub message_offset: Option<usize>,
+    /// 展开模式：最多返回几条消息（缺省 8，上限由执行端钳制）。
+    #[serde(default)]
+    pub message_limit: Option<usize>,
 }
 
 /// 模型“差一点”写对时使用的宽容读取器。Schema 声明的是 `number` 和

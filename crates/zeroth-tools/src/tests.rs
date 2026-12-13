@@ -589,7 +589,16 @@ fn the_remember_spec_takes_a_fact_and_an_optional_section() {
         zeroth_model::tool_names::REMEMBER_TOOL_NAME
     );
     let params = &spec["function"]["parameters"];
-    assert_eq!(params["required"], serde_json::json!(["fact"]));
+    // op 分发后没有跨模式的必填参数：add 需要 fact、search 只读、不再有 required。
+    assert!(
+        params
+            .get("required")
+            .is_none_or(|r| r.as_array().is_none_or(|a| a.is_empty()))
+    );
+    assert_eq!(
+        params["properties"]["op"]["enum"],
+        serde_json::json!(["add", "search", "replace", "forget"])
+    );
     assert_eq!(
         params["properties"]["scope"]["enum"],
         serde_json::json!(["project", "user"])

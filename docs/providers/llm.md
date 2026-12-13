@@ -31,7 +31,7 @@ api_base = "https://api.deepseek.com"
 | --- | --- | --- |
 | 请求体的形状 | `wires.rs` 的 trait 实现：`openai.rs`、`anthropic.rs`、`responses.rs`、`ollama.rs` | Anthropic 的 `messages` 与它的 `system` 数组 |
 | 事件流的读法 | 同上 | SSE 帧、`output_item.done`、reasoning delta |
-| 拒绝的解释 | `advice.rs` + 各 wire 的 `explain` | Anthropic 的额度用尽、Cline 的 key 无效 |
+| 拒绝的解释 | `advice.rs` + 各 wire 的 `explain` | Anthropic 的额度用尽、Cline 的 key 无效、Command Code 的套餐/额度/ZDR |
 | 模型目录与能力 | `models.rs` + 各 wire 的 `models_url`/`parse_listing` | 上下文长度、是否支持图片/推理 |
 | 重试与退避 | `retry.rs` | 408/429/5xx 可重试 |
 
@@ -75,7 +75,7 @@ host 的用例，`models.rs` 有目录解析用例。
 ## 还没做的（明说）
 
 - 目录缓存没有过期策略：一份拉下来的模型表会一直用到进程结束。
-- `advice.rs` 目前只有两个供应商；新加一个要同时加语言键（`i18n`）。
+- `advice.rs` 目前有 Anthropic、Cline、Command Code 三个供应商；新加一个要同时加语言键（`i18n`）。
 - 没有"插件式"的动态注册：新增线格式仍然要改代码、重新编译。
 
 ## 约定一句话

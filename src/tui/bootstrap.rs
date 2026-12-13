@@ -403,7 +403,7 @@ impl<'t> Session<'t> {
         let (settings, tips_next) = match host {
             Some(host) => (host.settings, host.tips_next),
             None => {
-                let mut settings = config::load_settings_file(settings_path.as_deref())
+                let mut settings = config::load_settings_file_for(settings_path.as_deref(), &cwd)
                     .settings_for(&cwd.display().to_string());
                 // Likewise the Update check row's: update.json's (docs/ops/update.md).
                 settings.update_check =

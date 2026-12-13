@@ -37,6 +37,12 @@ pub enum Action {
     /// [`App::attach_image`] on success (or commits a red notice on failure). See
     /// `docs/input/image-paste.md`.
     PasteImage,
+    /// The user pressed ⌘V (SUPER+V): paste whatever the clipboard holds —
+    /// text first (the macOS convention; a terminal that forwards SUPER must
+    /// not type a literal `v`), image when there is no text. The loop reads
+    /// the clipboard on a worker and routes text through the same paste path
+    /// as bracketed paste. See `docs/input/image-paste.md`.
+    PasteClipboard,
     /// The user toggled the tool-output view (Ctrl+O, or Esc to leave it). The
     /// loop syncs the full-screen overlay to the now-updated [`App::nav`].
     ToggleToolView,

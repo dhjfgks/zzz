@@ -44,3 +44,6 @@ node_modules/
 __pycache__/
 *.pyc
 .impeccable/
+
+# 暂时不在主线
+/ios

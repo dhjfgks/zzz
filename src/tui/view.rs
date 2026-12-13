@@ -8,7 +8,7 @@
 
 use std::io;
 
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use zeroth_model::input::{KeyCode, KeyEvent, KeyModifiers};
 
 use zeroth::app::{App, DebugPage, HistoryItem, Role, View, edits_composer};
@@ -84,6 +84,11 @@ pub(crate) struct ConversationView {
     pub(crate) full_conv_h: usize,
     /// 本帧的流式行，追加在 [`full_tail`](Self::full_tail) 之后。
     pub(crate) full_stream_lines: Vec<ratatui::text::Line<'static>>,
+    /// 流式正文行的渲染缓存：`(正文, 宽度, 路径策略, 行, 安全复用边界)`。整段
+    /// 正文每帧重渲染是平方级开销（长回复时状态帧都跟着卡，#7）；文本没变就
+    /// 复用，没变整段但只是变长时，只重渲染已缓存安全边界之后的增量
+    /// （[`try_incremental_stream_render`]），其余情况整段重算。
+    pub(crate) full_stream_render_cache: Option<StreamRenderCache>,
     /// 与上一帧绘制时完全相同的会话行。
     pub(crate) full_window: Vec<ratatui::text::Line<'static>>,
     pub(crate) full_hover: Option<(u16, u16)>,
@@ -514,6 +519,345 @@ pub(crate) const SCHEDULE_FRAME_INTERVAL: std::time::Duration =
 /// resize / `/clear` / 历史回退后重新渲染的历史行数上限。整帧从 `App` 历史重建，这里设上限，使病态长的会话不会让一次重绘变成无界分配；对任何真实会话，10k 实际上就是“全部”。
 pub(crate) const RESIZE_REFLOW_MAX_ROWS: usize = 10_000;
 
+/// 流式渲染缓存里记录的**安全复用边界**（Task #14）：正文在字节
+/// [`byte`](Self::byte) 处切开时，前缀的渲染行与整段渲染完全一致——在
+/// [`lines`](Self::lines) 之后、下一块的分隔行（`separator` 为真时）或紧接
+/// 的下一行（为假时）开始拼接增量渲染即可。前缀部分（散文段落 + 其后的
+/// 空行）不含围栏代码或 `$$` 数学块（可能未闭合、其内容会被之后的行改写），
+/// 段落首行之前的空行保证根作用域容器（引用/列表/脚注定义）都已关闭、段落
+/// 首行本身是纯散文（不是列表项/标题/引用/表格行——那些会从容器状态读初始
+/// 横幅与编号）。详见 [`safe_stream_boundary`]。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StreamBoundary {
+    /// 字节偏移：`text[..byte]` 是可复用前缀，`text[byte..]` 是另行渲染的增量。
+    pub(crate) byte: usize,
+    /// 前缀渲染出的行数（已去掉最终渲染的尾随空行裁剪），拼接时取缓存的
+    /// 前 `lines` 行。
+    pub(crate) lines: usize,
+    /// `lines` 处是否还有一条分隔行（单个全空白缩进 span）属于下一块——
+    /// 增量渲染本身不产出这条，它在整段渲染里由“前一块已存在”触发，所以复用
+    /// 时要从缓存原样带上（或在缓存没有时补一条同构的行）。
+    pub(crate) separator: bool,
+}
+
+/// `(正文, 宽度, 路径策略, 渲染行, 安全复用边界)`；`repaint_conversation` 清空它。
+pub(crate) type StreamRenderCache = (
+    String,
+    u16,
+    zeroth_model::tools::PathDisplay,
+    Vec<Line<'static>>,
+    Option<StreamBoundary>,
+);
+
+/// 渲染一行普通消息正文的方式与 `update_full_stream_lines` 相同；增量渲染都
+/// 走这里，保证与全渲染逐行可比。
+fn render_stream_text(
+    text: &str,
+    width: u16,
+    paths: &zeroth_model::tools::PathDisplay,
+) -> Vec<Line<'static>> {
+    ui::message_lines_with_paths(Role::Assistant, text, width, Some(paths))
+}
+
+/// `ui` 渲染的块间分隔行：恰好一个等于 `INDENT`（`"  "`）的 span。
+fn is_separator_row(line: &Line<'static>) -> bool {
+    line.spans.len() == 1 && line.spans[0].content.as_ref() == "  "
+}
+
+/// 只含消息标记的首行占位——`ui` 对空/全空正文的渲染结果（增量全是空白或
+/// 未闭合围栏等不产出内容的增量时会得到它）。
+fn is_bullet_only_row(line: &Line<'static>) -> bool {
+    line.spans.len() == 1 && line.spans[0].content.as_ref() == "● "
+}
+
+/// 把一段单独渲染的增量整理成可拼接的形式（Task #14）。
+///
+/// 单独渲染时第一行带 `● ` 消息标记、其余行带两格缩进；拼接后第一行要改
+/// 回普通缩进。全部空白/不产出内容的增量渲染成单个标记行占位，归一化为空；
+/// 首行不合该形状（合并不了的单 span 内容行、空行首行、分隔行首行）返回
+/// `None`，交由调用方整段重渲染——保守失败好过拼错。
+fn normalize_stream_delta(mut lines: Vec<Line<'static>>) -> Option<Vec<Line<'static>>> {
+    if lines.len() == 1 && is_bullet_only_row(&lines[0]) {
+        return Some(Vec::new());
+    }
+    let first = lines.first()?;
+    if first.spans.is_empty() || is_separator_row(first) {
+        return None;
+    }
+    if first.spans.len() == 1 {
+        return None;
+    }
+    lines[0].spans[0] = Span::raw("  ");
+    Some(lines)
+}
+
+/// 一行会不会是纯散文文本（不是标题/引用/列表标记/围栏/表格行/缩进代码/
+/// 数学块）：这些行都从块状态读出自己的前缀或会改变块结构，含它们段落
+/// 不能用作复用边界的前缀段落。与 `ui::assistant` 的块分类保持一致的
+/// 保守子集——宁可漏判（不复用）也不要误判。
+fn plain_prose_line(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.is_empty() {
+        return false;
+    }
+    // 4+ 空格（或 tab）开头是缩进代码块。
+    if line.starts_with("    ") || line.starts_with('\t') {
+        return false;
+    }
+    if t.starts_with('#') || t.starts_with('>') {
+        return false;
+    }
+    if t == "$$" {
+        return false;
+    }
+    // 围栏行（至多 3 个空格后 ≥3 个 ` 或 ~）。
+    if fence_run(line).is_some() {
+        return false;
+    }
+    // 无序列表标记 / 有序列表标记（`3.` / `3)`，CommonMark 允许任意位数；
+    // 渲染器只认有界长度，这里宁可多排除）。
+    if (t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ "))
+        || t == "-"
+        || t == "*"
+        || t == "+"
+    {
+        return false;
+    }
+    let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0
+        && (t[digits..].starts_with(". ") || t[digits..].starts_with(") ") || &t[digits..] == ".")
+    {
+        return false;
+    }
+    // 表格行以 `|` 开头，或任意位置有 `|` 且有相邻分隔行——保守地只要含 `|`
+    // 就排除：散文里少见竖线，漏一次复用无碍，误判会让表格状态错位。
+    if t.starts_with('|') || t.contains('|') {
+        return false;
+    }
+    true
+}
+
+/// 行首至多 3 个空格之后的一串围栏字符（`` ` `` 或 `~`）：返回字符与长度；
+/// 少于 3 个、或前面缩进超过 3 格，都返回 `None`。
+fn fence_run(line: &str) -> Option<(u8, usize)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    if i > 3 || i >= bytes.len() {
+        return None;
+    }
+    let c = bytes[i];
+    if c != b'`' && c != b'~' {
+        return None;
+    }
+    let mut n = 0;
+    while i + n < bytes.len() && bytes[i + n] == c {
+        n += 1;
+    }
+    (n >= 3).then_some((c, n))
+}
+
+/// 找出正文里**最后一个安全复用边界**的字节偏移（Task #14），找不到返回
+/// `None`。边界必须是某行行首（或正文末尾），且满足
+/// [`StreamBoundary`] 文档里列的条件：边界处不在围栏代码 / `$$` 数学块内，
+/// 边界之前的最后一个非空行属于一个纯散文段落（[`plain_prose_line`]），
+/// 该段落之前是空行（或正文开头），且段落首行处也不在围栏/数学块内。
+/// 段落之后到边界之间可以有任意多空行。纯文本扫描即可，不依赖渲染器状态：
+/// 围栏与数学块的开合只由整行文本决定。
+fn safe_stream_boundary(text: &str) -> Option<usize> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut starts: Vec<usize> = Vec::with_capacity(lines.len());
+    let mut off = 0usize;
+    for line in &lines {
+        starts.push(off);
+        off += line.len() + 1;
+    }
+    // 每行行首时是否在围栏/数学块内（围栏按 CommonMark：同字符、长度
+    // 不小于开围栏、其余全空白才算闭合；更保守——任意同字符围栏行都闭合，
+    // 也就只会少找边界）。
+    let mut fence: Option<(u8, usize)> = None;
+    let mut math = false;
+    let mut clean_at: Vec<bool> = Vec::with_capacity(lines.len() + 1);
+    for line in &lines {
+        clean_at.push(fence.is_none() && !math);
+        match fence {
+            Some((c, n)) => {
+                if let Some((c2, n2)) = fence_run(line) {
+                    if c2 == c && n2 >= n && line.trim().trim_matches(c as char).trim().is_empty() {
+                        fence = None;
+                    }
+                }
+            }
+            None if math => {
+                if line.trim() == "$$" {
+                    math = false;
+                }
+            }
+            None if fence_run(line).is_some() => {
+                if let Some(r) = fence_run(line) {
+                    fence = Some(r);
+                }
+            }
+            None => {
+                if line.trim() == "$$" {
+                    math = true;
+                }
+            }
+        }
+    }
+    clean_at.push(fence.is_none() && !math);
+    // 候选边界是行首下标 i（1..=lines.len()，等于末尾是 sentinel）。
+    // 从后往前找第一个满足条件的。
+    let is_blank = |idx: usize| lines[idx].trim().is_empty();
+    for i in (1..=lines.len()).rev() {
+        let b = if i == lines.len() {
+            text.len()
+        } else {
+            starts[i]
+        };
+        if b == 0 || b > text.len() || !clean_at[i] {
+            continue;
+        }
+        // 边界紧前一行必须为空行（sentinel 即正文最后一行必须为空），
+        // 这样段落已确凿结束、pending 状态干净。
+        if !is_blank(i - 1) {
+            continue;
+        }
+        // 最后一个非空行 j 与它所在的连续非空段落 [k, j]。
+        let mut j = i - 1;
+        loop {
+            if !is_blank(j) {
+                break;
+            }
+            if j == 0 {
+                return None;
+            }
+            j -= 1;
+        }
+        let mut k = j;
+        while k > 0 && !is_blank(k - 1) {
+            k -= 1;
+        }
+        // 段落首行之前须是空行或正文开头（连续段落的定义已保证空行/开头，
+        // 写出来是为可读性）；段落必须全是纯散文，且首行处不在围栏/数学内。
+        if k > 0 && !is_blank(k - 1) {
+            continue;
+        }
+        if !clean_at[k] {
+            continue;
+        }
+        if (k..=j).all(|idx| plain_prose_line(lines[idx])) {
+            return Some(b);
+        }
+    }
+    None
+}
+
+/// 全渲染后为整段正文计算可供下次增量复用的边界（Task #14）：文本上找到安全
+/// 边界后，用前缀单独渲染一遍数行数、并确认全渲染在该行数处是否还有一条
+/// 分隔行属于下一块——行数映射以真实渲染为准，不在 `view` 里另维护一份
+/// 渲染器逻辑。探针渲染若得不到内容（不应发生）就放弃边界。
+fn stream_boundary_for(
+    text: &str,
+    lines: &[Line<'static>],
+    width: u16,
+    paths: &zeroth_model::tools::PathDisplay,
+) -> Option<StreamBoundary> {
+    let byte = safe_stream_boundary(text)?;
+    if byte == 0 {
+        return None;
+    }
+    let probe = render_stream_text(&text[..byte], width, paths);
+    if probe.len() == 1 && is_bullet_only_row(&probe[0]) {
+        return None;
+    }
+    let line_count = probe.len();
+    let separator = lines.get(line_count).is_some_and(is_separator_row);
+    Some(StreamBoundary {
+        byte,
+        lines: line_count,
+        separator,
+    })
+}
+
+/// 增量复用：新正文以缓存正文为前缀、宽度与路径策略相同时，只渲染缓存安全
+/// 边界之后的增量并拼到缓存的前缀行上（Task #14），返回拼接结果与新的安全
+/// 边界（若增量里出现了更新的边界就前进到那里，否则留在原边界）。任何
+/// 前置条件不满足——不是纯增长、缓存没有边界、缓存行数对不上边界、
+/// 增量渲染形状异常——都返回 `None`，调用方整段重渲染。
+fn try_incremental_stream_render(
+    cache: &StreamRenderCache,
+    text: &str,
+    width: u16,
+    paths: &zeroth_model::tools::PathDisplay,
+) -> Option<(Vec<Line<'static>>, Option<StreamBoundary>)> {
+    let (cached_text, cached_width, cached_paths, cached_lines, boundary) = cache;
+    if *cached_width != width || cached_paths != paths {
+        return None;
+    }
+    if text.len() <= cached_text.len() || !text.starts_with(cached_text.as_str()) {
+        return None;
+    }
+    let bnd = (*boundary)?;
+    if bnd.byte == 0 || bnd.byte > cached_text.len() {
+        return None;
+    }
+    if bnd.separator {
+        if !(cached_lines.get(bnd.lines).is_some_and(is_separator_row)) {
+            return None;
+        }
+    } else if bnd.lines != cached_lines.len() {
+        return None;
+    }
+    let delta = normalize_stream_delta(render_stream_text(&text[bnd.byte..], width, paths))?;
+    let delta_len = delta.len();
+    let mut out: Vec<Line<'static>> = cached_lines[..bnd.lines].to_vec();
+    let base_lines = out.len();
+    if delta_len > 0 {
+        out.push(if bnd.separator {
+            cached_lines[bnd.lines].clone()
+        } else {
+            Line::from(Span::raw("  "))
+        });
+        out.extend(delta);
+    }
+    // 增量里若出现了更新的安全边界就前进；探针得不到内容就留在原边界——
+    // 原边界在新正文里依然安全（新增长只是它之后的追加）。
+    let new_boundary = match safe_stream_boundary(text) {
+        Some(b2) if b2 > bnd.byte => {
+            let probe = render_stream_text(&text[bnd.byte..b2], width, paths);
+            if probe.len() == 1 && is_bullet_only_row(&probe[0]) {
+                Some(StreamBoundary {
+                    byte: bnd.byte,
+                    lines: base_lines,
+                    separator: delta_len > 0,
+                })
+            } else {
+                let kd = probe.len();
+                // `out` 里的增量行就是单独渲染归一化后的同一批行（带回插入的
+                // 分隔行偏移），`kd` 是增量口径的行数；越界到增量末尾即没有
+                // 分隔行，行数钳到 `out` 末尾。
+                let sep = out
+                    .get(base_lines + usize::from(delta_len > 0) + kd)
+                    .is_some_and(is_separator_row);
+                Some(StreamBoundary {
+                    byte: b2,
+                    lines: base_lines + usize::from(delta_len > 0) + kd,
+                    separator: sep,
+                })
+            }
+        }
+        _ => Some(StreamBoundary {
+            byte: bnd.byte,
+            lines: base_lines,
+            separator: delta_len > 0,
+        }),
+    };
+    Some((out, new_boundary))
+}
+
 impl Session<'_> {
     /// 当前状态与尺寸下实时区域的高度；绘制和鼠标命中共用同一个布局。
     pub(crate) fn live_region_height(&self) -> u16 {
@@ -770,7 +1114,12 @@ impl Session<'_> {
                 }
             }
         }
-        if view.full_top.is_none()
+        // 只在流式进行中**新**锚定：答复已经落地后才触发，等于事后把停在尾部的
+        // 读者拽回答复首行——task 工具紧跟正文时最容易显形（正文收尾、工具
+        // 结果又把尾部推过一屏，下一帧就跳回去）。已在锚定中的由上面那支延续
+        // （读者本来就停在答复上），不受这道门影响。
+        if streaming
+            && view.full_top.is_none()
             && let Some(answer_start) = answer_start
             && let Some(prompt) = last_prompt
             && view.full_paused_turn != Some(prompt.start)
@@ -821,12 +1170,34 @@ impl Session<'_> {
         };
         let mut stream = Vec::new();
         if let Some(text) = streaming {
-            stream.extend(ui::message_lines_with_paths(
-                Role::Assistant,
-                &text,
-                width,
-                Some(self.conversation.app.path_display()),
-            ));
+            let path_display = self.conversation.app.path_display().clone();
+            let hit = self.view.full_stream_render_cache.as_ref().is_some_and(
+                |(cached, cached_width, cached_path, ..)| {
+                    *cached_width == width && cached == &text && cached_path == &path_display
+                },
+            );
+            if hit {
+                let (_, _, _, lines, _) = self.view.full_stream_render_cache.as_ref().expect("hit");
+                stream.extend(lines.iter().cloned());
+            } else if let Some((lines, boundary)) = self
+                .view
+                .full_stream_render_cache
+                .as_ref()
+                .and_then(|cache| try_incremental_stream_render(cache, &text, width, &path_display))
+            {
+                // 纯增长：只重渲染了缓存安全边界之后的增量（Task #14）。
+                self.view.full_stream_render_cache =
+                    Some((text.clone(), width, path_display, lines.clone(), boundary));
+                stream.extend(lines);
+            } else {
+                let lines = render_stream_text(&text, width, &path_display);
+                let boundary = stream_boundary_for(&text, &lines, width, &path_display);
+                self.view.full_stream_render_cache =
+                    Some((text.clone(), width, path_display, lines.clone(), boundary));
+                stream.extend(lines);
+            }
+        } else {
+            self.view.full_stream_render_cache = None;
         }
         let history_len = self
             .view
@@ -1044,6 +1415,7 @@ impl Session<'_> {
     /// 尺寸、历史或主题变化后使缓存失效；下一帧同时重画历史和仍在增长的回复。
     pub(crate) fn repaint_conversation(&mut self) -> io::Result<()> {
         self.view.full_tail_dirty = true;
+        self.view.full_stream_render_cache = None;
         self.view.purge_surface_caches();
         self.draw_conversation()
     }

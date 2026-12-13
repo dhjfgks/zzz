@@ -1055,12 +1055,20 @@ impl PipeOutput {
     }
 
     /// Keep ended lines: for the model, both ends; for the running cell,
-    /// within the stream's cap.
+    /// within the stream's cap. The cell gets whole lines only: a line the
+    /// room cannot take entire is dropped entire (a shorter line after it
+    /// may still fit), never cut to a fragment — the receiver appends
+    /// settled text, so a newline-less fragment would glue itself onto
+    /// whatever line is kept next, and the model keeps the dropped lines
+    /// regardless (both ends, the cut marked).
     fn keep(&mut self, lines: &str) {
         self.kept.push(lines);
-        let room = self.cap.saturating_sub(self.streamed + self.pending.len());
-        let take = lines.floor_char_boundary(room);
-        self.pending.push_str(&lines[..take]);
+        for line in lines.split_inclusive('\n') {
+            let room = self.cap.saturating_sub(self.streamed + self.pending.len());
+            if line.len() <= room {
+                self.pending.push_str(line);
+            }
+        }
     }
 
     /// Send the running cell what changed since the last send — when the
@@ -1134,6 +1142,49 @@ pub fn run_session_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: past the stream cap, a settled line that does not fit
+    /// whole must be dropped whole — never cut to a fragment with no
+    /// newline, which the receiver would glue onto the next line kept.
+    #[test]
+    fn streaming_past_the_cap_never_splits_a_line() {
+        let mut streamed = String::new();
+        let mut out = PipeOutput::new(16);
+        {
+            let mut on_output = |progress: ToolProgress<'_>| {
+                if let ToolProgress::Screen { settled, .. } = progress {
+                    streamed.push_str(settled);
+                }
+            };
+            out.absorb(b"0123456789\n", &mut on_output);
+            // 11 bytes against a room of 5: dropped whole, not cut to "ABCDE".
+            out.absorb(b"ABCDEFGHIJ\n", &mut on_output);
+            out.absorb(b"xy\n", &mut on_output);
+            let text = out.finish(&mut on_output);
+            // The model still reads both ends of what was dropped.
+            assert!(text.contains("0123456789\n"), "{text:?}");
+            assert!(text.contains("xy\n"), "{text:?}");
+        }
+        assert_eq!(streamed, "0123456789\nxy\n");
+    }
+
+    /// Regression: the cap falling inside a multi-byte character must not
+    /// emit a split character or a partial line either.
+    #[test]
+    fn streaming_past_the_cap_never_splits_a_character() {
+        let mut streamed = String::new();
+        let mut out = PipeOutput::new(6);
+        let mut on_output = |progress: ToolProgress<'_>| {
+            if let ToolProgress::Screen { settled, .. } = progress {
+                streamed.push_str(settled);
+            }
+        };
+        // "ééé\n" is 7 bytes; the room after "ab\n" (3) is 3 bytes, which
+        // would cut the second `é` in half.
+        out.absorb("ab\nééé\n".as_bytes(), &mut on_output);
+        let _ = out.finish(&mut on_output);
+        assert_eq!(streamed, "ab\n");
+    }
 
     #[test]
     fn only_a_pure_sleep_counts_as_a_poll() {

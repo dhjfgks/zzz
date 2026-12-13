@@ -69,17 +69,13 @@ impl SessionLease {
             && pid != std::process::id()
             && pid_alive(pid)
         {
-            return Err(format!(
-                "this conversation is open in another process (pid {pid}). Close it there \
-                 first, or start a new conversation here — two writers on one rollout would \
-                 interleave their records."
-            ));
+            return Err(zeroth::i18n::tui::conversation_open_elsewhere(pid));
         }
         if let Some(parent) = marker.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         std::fs::write(&marker, std::process::id().to_string())
-            .map_err(|err| format!("cannot mark this conversation as open: {err}"))?;
+            .map_err(|err| zeroth::i18n::tui::conversation_open_marker_failed(&err.to_string()))?;
         Ok(Self {
             marker,
             owned: true,

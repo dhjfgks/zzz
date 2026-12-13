@@ -68,6 +68,10 @@ pub enum WireApi {
 pub enum ReasoningParam {
     /// OpenAI's top-level `reasoning_effort` string.
     ReasoningEffort,
+    /// The same top-level string, but the off level is spelled `off` rather
+    /// than `none` (Command Code).
+    #[serde(rename = "reasoning_effort_off")]
+    ReasoningEffortOff,
     /// Native DeepSeek's `thinking` object, with `reasoning_effort` beside
     /// it only for an explicit level.
     #[serde(rename = "deepseek")]
@@ -143,6 +147,9 @@ pub struct ProviderModel {
     pub vision: Option<bool>,
     #[serde(default)]
     pub reasoning: Vec<String>,
+    /// 推理是否允许关闭；`false` 表示服务端拒绝 off 档（例如 Muse）。
+    #[serde(default)]
+    pub reasoning_off: Option<bool>,
     #[serde(default)]
     pub context: Option<u64>,
     #[serde(default)]
@@ -1101,6 +1108,40 @@ api_base = "https://api.groq.com/openai/v1"
     }
 
     #[test]
+    fn commandcode_sends_claude_to_messages_and_the_rest_to_chat() {
+        // Command Code 的 Claude 只列 `/messages`；没有静态行时它会落到
+        // 默认 chat 并被 400 拒绝（docs/providers/commandcode.md）。
+        let file = deepseek();
+        let claude = file
+            .model_config(&pick("commandcode", "claude-sonnet-5-5"))
+            .expect("the row resolves");
+        assert_eq!(claude.wire_api, WireApi::Anthropic);
+        assert_eq!(
+            claude.api_base, "https://api.commandcode.ai/provider/v1",
+            "the Messages path is appended to the same base"
+        );
+        assert_eq!(claude.context, None, "the picker carries the window");
+        assert_eq!(
+            claude.reasoning_param,
+            ReasoningParam::ReasoningEffortOff,
+            "Command Code reads reasoning_effort and spells off `off`"
+        );
+
+        let deepseek = file
+            .model_config(&pick("commandcode", "deepseek/deepseek-v4.1-flash"))
+            .expect("the static row resolves");
+        assert_eq!(deepseek.wire_api, WireApi::Chat);
+        assert!(deepseek.thinks, "the static row declares its effort ladder");
+        assert_eq!(deepseek.reasoning_param, ReasoningParam::ReasoningEffortOff);
+
+        let muse = file
+            .model_config(&pick("commandcode", "meta/muse-ember-1.1"))
+            .expect("the static row resolves");
+        assert_eq!(muse.wire_api, WireApi::Chat);
+        assert!(muse.thinks, "the verified low..max ladder is offered (no off)");
+    }
+
+    #[test]
     fn a_shipped_block_carries_its_name_and_bases() {
         let file = deepseek();
         let openrouter = file.get("openrouter").expect("shipped");
@@ -1952,6 +1993,7 @@ api_base = "http://localhost:20128/v1"
         for (id, provider) in &shipped.providers {
             let expected = match id.as_str() {
                 "opencode_go" => ReasoningParam::ReasoningEffort,
+                "commandcode" => ReasoningParam::ReasoningEffortOff,
                 "deepseek" => ReasoningParam::DeepSeek,
                 _ => ReasoningParam::Reasoning,
             };

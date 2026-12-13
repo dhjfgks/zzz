@@ -186,6 +186,7 @@ cargo doc --workspace --no-deps
 cargo build && scripts/smoke.sh <id>        # 终端边界
 scripts/smoke.sh --list                     # 阶段、标签、耗时
 scripts/preflight.sh --smoke                # 本机是否够跑门禁
+scripts/install-local.sh                    # dist 构建并装到 ~/.local/bin
 ```
 
 根包是前端，`crates/` 是分层。`cargo build --release` 在 `target/release/zeroth`；发布档案用 `dist` profile。`crates/` 与 `src/` 不冲突，但包选择会冲突：不带 `--workspace` / `-p` 的 cargo 只选中根包。
@@ -238,6 +239,8 @@ Apple Silicon 与 Intel 都是发布目标；不要假设 `aarch64`。
 - 测试名和断言消息用英文；测试里的注释用中文。
 - smoke 阶段在 `scripts/smoke/phases/NNN-slug.sh`，可单独跑：`bash scripts/smoke/phases/055-permissions.sh`。需要串行的阶段在文件头写 `# smoke: tags=serial`。
 - 改 smoke 运行器本身，跑 `bash scripts/smoke/selftest.sh`。live 测试需要真实凭据；没跑就写“未跑”。
+- **实验、基准、抓包和一次性对比脚本一律放 `experiments/<slug>/`**，附 `README.md`（目的、复现命令、结果位置、已知限制）；不要塞进 `src/`、`tests/` 或 `scripts/`。该目录被 `.gitignore` 的 `/experiments/` **整体排除**（内部笔记，不入库），所以不要把实验当成交付物，也不要用 `git add -f` 强行提交；规则本身以本页为准。
+- key 只从环境变量或 0600 文件读；抓包落盘前脱敏 `authorization` / `x-api-key` / `cookie`。会写文件或开进程的实验只在一次性临时目录里跑。
 
 ## 9. 文档与提交
 
@@ -262,5 +265,6 @@ Apple Silicon 与 Intel 都是发布目标；不要假设 `aarch64`。
 - [ ] 新文件开头是中文注释，本次触碰的注释没有英文混排。
 - [ ] 没有新增第二种界面模式、没有新增 `--inline` 一类开关。
 - [ ] 相关单测通过；没跑的部分写明了原因。
+- [ ] 实验/基准放在 `experiments/<slug>/` 且带 README；没有 `git add -f` 入库，结果已脱敏、没有 key。
 - [ ] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过。
 - [ ] 收尾跑过 `cargo test --workspace`（或说明为什么没跑）；行为变化已写进 `docs/` 与 `CHANGELOG.md`。

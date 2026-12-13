@@ -20,7 +20,8 @@
 | `auth` | `api_key`（粘贴 key）、`optional_key`（本机服务），或订阅型方案；决定 `/login` 分组 |
 | `wire_api` | 请求形状：默认 chat，另有 `responses` / `anthropic` / `ollama` |
 | `drop_params` | 服务端拒绝的顶层字段（`prompt_cache_key`、`stream_options`…），请求组装完后统一剔除 |
-| `reasoning_param` | chat wire 从哪个字段读 Ctrl+T 级别：`reasoning`（默认）、`reasoning_effort`、`deepseek` |
+| `reasoning_param` | chat wire 从哪个字段读 Ctrl+T 级别：`reasoning`（默认）、`reasoning_effort`、`reasoning_effort_off`（off 拼成 `off`）、`deepseek` |
+| `reasoning` / `reasoning_off` | 模型行的档位列表；`reasoning_off = false` 表示服务端拒绝 off 档，Ctrl+T 不提供 Off |
 | `api_base` / `api_base_env` / `api_model_base` | 地址、提供地址的环境变量、单独的列表地址 |
 
 每一条 issue 行以 `~` 相对文件名开头，这样 toast 能说明问题来自哪个文件

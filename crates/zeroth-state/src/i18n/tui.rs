@@ -715,6 +715,71 @@ pub fn session_open_elsewhere(pid: &str) -> String {
     }
 }
 
+/// 这个会话正被另一个进程写：`lease` 占用标记的版本，英文与原字面量一致。
+pub fn conversation_open_elsewhere(pid: u32) -> String {
+    match lang() {
+        Lang::En => format!(
+            "this conversation is open in another process (pid {pid}). Close it there \
+             first, or start a new conversation here — two writers on one rollout would \
+             interleave their records."
+        ),
+        Lang::Zh => format!(
+            "这个对话正被另一个进程打开（pid {pid}）。请先在那里关掉它，或者在这里开一个新对话\
+             ——两个写者会把同一份记录交错在一起。"
+        ),
+    }
+}
+
+/// 无法写入会话占用标记。
+pub fn conversation_open_marker_failed(err: &str) -> String {
+    match lang() {
+        Lang::En => format!("cannot mark this conversation as open: {err}"),
+        Lang::Zh => format!("无法将此对话标记为打开状态：{err}"),
+    }
+}
+
+/// `--fallback-model` 的服务商不可用（无真实主端、被禁用或密钥被禁用）。
+pub fn fallback_unavailable() -> &'static str {
+    match lang() {
+        Lang::En => "Unavailable --fallback-model provider or primary model",
+        Lang::Zh => "--fallback-model 的服务商或主模型不可用",
+    }
+}
+
+/// `--fallback-model` 与主模型相同。
+pub fn fallback_must_differ() -> &'static str {
+    match lang() {
+        Lang::En => "--fallback-model must differ from the primary model",
+        Lang::Zh => "--fallback-model 必须与主模型不同",
+    }
+}
+
+/// `--fallback-model` 的服务商未知。
+pub fn fallback_unknown_provider(provider: &str) -> String {
+    match lang() {
+        Lang::En => format!("Unknown --fallback-model provider: {provider}"),
+        Lang::Zh => format!("未知的 --fallback-model 服务商：{provider}"),
+    }
+}
+
+/// `--fallback-model` 的服务商没有自己的凭证。
+pub fn fallback_no_credentials(provider: &str) -> String {
+    match lang() {
+        Lang::En => format!(
+            "Unavailable --fallback-model: configure {provider} with its own credentials"
+        ),
+        Lang::Zh => format!("--fallback-model 不可用：请为 {provider} 配置它自己的凭证"),
+    }
+}
+
+/// 主请求失败、已切到备用模型（headless 报告）。
+pub fn primary_failed_switched(name: &str) -> String {
+    match lang() {
+        Lang::En => format!("Primary request failed; switched to {name}"),
+        Lang::Zh => format!("主请求失败；已切换到 {name}"),
+    }
+}
+
 /// 读取会话文件失败。
 pub fn failed_read_session(path: &str, err: &str) -> String {
     match lang() {

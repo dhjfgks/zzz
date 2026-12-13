@@ -118,7 +118,7 @@ pub use self::conversation::{
     conversation_lines_expanded, conversation_lines_tracked, is_expandable, jump_hint_line,
     paint_card_backgrounds, pinned_prompt, pinned_prompt_line, repaint_lines, repaint_tail,
 };
-pub use self::diff_view::{diff_body_rows, render_diff_view};
+pub use self::diff_view::{DiffHit, diff_body_rows, diff_hit_at, render_diff_view};
 pub use self::donate_view::{donate_picker_height, donate_view_lines, render_donate_picker};
 pub use self::export_view::{
     export_picker_height, export_text, export_view_lines, render_export_picker,

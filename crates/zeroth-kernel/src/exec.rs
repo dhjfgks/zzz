@@ -76,6 +76,8 @@ pub struct RealToolExecutor {
     /// 以及提示是否会阻止它们。需要宿主所缺能力的工具会以可恢复方式失败，
     /// 而不是根据客户端类型分支。
     host: zeroth_tools::host::ToolHost,
+    /// Rollout root for `session_search`; `None` = spec not offered.
+    session_root: Option<std::path::PathBuf>,
 }
 
 impl RealToolExecutor {
@@ -109,6 +111,13 @@ impl RealToolExecutor {
     #[must_use]
     pub fn with_web(mut self, search: std::sync::Arc<zeroth_web::web::walk::Search>) -> Self {
         self.web = Some(search);
+        self
+    }
+
+    /// Attach the rollout root, **enabling `session_search`**.
+    #[must_use]
+    pub fn with_sessions_root(mut self, root: std::path::PathBuf) -> Self {
+        self.session_root = Some(root);
         self
     }
 
@@ -219,6 +228,9 @@ impl ToolExecutor for RealToolExecutor {
             crate::agent_memory::REMEMBER_TOOL_NAME => {
                 zeroth_tools_memory::run_remember(&call.arguments, Some(&work_dir))
             }
+            zeroth_model::tool_names::SESSION_SEARCH_TOOL => {
+                run_session_search(&call.arguments, self.session_root.as_deref(), cancel)
+            }
             "write" => zeroth_tools_file::run_write_in(&call.arguments, Some(&work_dir)),
             "edit" => zeroth_tools_file::run_edit_in(&call.arguments, Some(&work_dir)),
             zeroth_tools::GREP_TOOL => {
@@ -230,6 +242,120 @@ impl ToolExecutor for RealToolExecutor {
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
     }
+}
+
+/// Total rendered cap for `session_search` results (~4KB).
+const SESSION_SEARCH_OUTPUT_CAP: usize = 4096;
+/// Default hit-session limit when the model omits `limit`.
+const SESSION_SEARCH_DEFAULT_LIMIT: usize = 8;
+/// Hard hit-session limit regardless of the requested `limit`.
+const SESSION_SEARCH_MAX_LIMIT: usize = 20;
+/// Default expand message limit when the model omits `message_limit`.
+const SESSION_EXPAND_DEFAULT_LIMIT: usize = 8;
+/// Hard expand message limit regardless of the requested `message_limit`.
+const SESSION_EXPAND_MAX_LIMIT: usize = 20;
+/// Total rendered cap (chars) for one expanded slice (~8KB).
+const SESSION_EXPAND_OUTPUT_CAP: usize = 8192;
+
+/// `session_search` 的执行：扫 rollout 正文、只回短摘录，总长封顶。
+/// 工具结果路径——不进系统提示词、不进每回合上下文构建。
+fn run_session_search(
+    arguments: &str,
+    root: Option<&std::path::Path>,
+    cancel: &CancelToken,
+) -> ToolOutcome {
+    let Some(root) = root else {
+        return ToolOutcome::error("session_search is not available in this run".to_string());
+    };
+    let args: zeroth_tools::SessionSearchArgs =
+        match zeroth_tools::parse_args(arguments) {
+            Ok(args) => args,
+            Err(e) => return ToolOutcome::error(e),
+        };
+    // Expand mode: an exact session id (from a prior hit) returns one
+    // bounded user/assistant slice instead of a fresh keyword search.
+    if let Some(session_id) = args.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return run_session_expand(root, session_id, &args);
+    }
+    let query = args.query.trim();
+    if query.is_empty() {
+        return ToolOutcome::error(
+            "session_search: `query` must not be empty (or pass `session_id` to expand a hit)"
+                .to_string(),
+        );
+    }
+    let limit = args
+        .limit
+        .unwrap_or(SESSION_SEARCH_DEFAULT_LIMIT)
+        .clamp(1, SESSION_SEARCH_MAX_LIMIT);
+    let hits = crate::session::search_session_contents(
+        root,
+        query,
+        args.project.as_deref(),
+        limit,
+        cancel,
+    );
+    if hits.is_empty() {
+        return ToolOutcome::ok(format!("No past sessions mention “{query}”."));
+    }
+    let mut out = format!(
+        "{} past session(s) mention “{query}”. Excerpts are short; expand one \
+         with `session_id` + `message_offset` = its first-hit `message_index`, \
+         or use /resume <id> for the full transcript:\n",
+        hits.len()
+    );
+    for hit in &hits {
+        let when = if hit.timestamp.is_empty() {
+            "unknown time"
+        } else {
+            &hit.timestamp
+        };
+        let project = if hit.cwd.is_empty() {
+            "unknown project"
+        } else {
+            &hit.cwd
+        };
+        let line = format!(
+            "\n- [{when}] {project} (id {}, {} match(es), first hit at message_index {}, {} user/assistant message(s) total)\n  …{}…",
+            hit.id, hit.count, hit.first_message_index, hit.message_count, hit.excerpt
+        );
+        if out.len() + line.len() > SESSION_SEARCH_OUTPUT_CAP {
+            break;
+        }
+        out.push_str(&line);
+    }
+    ToolOutcome::ok(out)
+}
+
+/// `session_search` expand mode: render one bounded user/assistant slice
+/// of a single past session. Tool-result path only — never system prompt.
+fn run_session_expand(
+    root: &std::path::Path,
+    session_id: &str,
+    args: &zeroth_tools::SessionSearchArgs,
+) -> ToolOutcome {
+    let offset = args.message_offset.unwrap_or_default();
+    let limit = args.message_limit.unwrap_or(SESSION_EXPAND_DEFAULT_LIMIT).clamp(1, SESSION_EXPAND_MAX_LIMIT);
+    let Some(slice) = crate::session::expand_session_slice(root, session_id, offset, limit) else {
+        return ToolOutcome::error(format!("session_search: no past session with id “{session_id}” (use an exact id from a previous search hit)"));
+    };
+    let mut out = format!("Past session {} ({}, {} user/assistant message(s) total), showing messages from index {}:\n", slice.id, slice.timestamp, slice.total_messages, slice.offset);
+    if slice.messages.is_empty() {
+        out.push_str("\n(No user/assistant messages at or after this offset — try a smaller `message_offset`.)");
+    }
+    for msg in &slice.messages {
+        out.push_str(&format!("\n\n[{} #{}]\n{}", msg.role, msg.index, msg.text));
+    }
+    if slice.truncated {
+        out.push_str(&format!("\n\n[Truncated: showing part of this slice — continue with `message_offset` {} and/or a smaller `message_limit`.]", slice.messages.last().map_or(offset, |m| m.index + 1)));
+    }
+    // Final char cap (kernel already bounds message text; labels/notes add overhead).
+    if out.chars().count() > SESSION_EXPAND_OUTPUT_CAP {
+        let note = "\n\n[Truncated to the output cap — continue with a larger `message_offset`.]";
+        let keep = SESSION_EXPAND_OUTPUT_CAP - note.chars().count();
+        out = out.chars().take(keep).collect::<String>() + note;
+    }
+    ToolOutcome::ok(out)
 }
 
 /// 用户的凭据存储目录（当配置了持久化时）。

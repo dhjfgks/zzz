@@ -42,9 +42,12 @@
 #   - `reasoning_param` (optional) is the field a chat-completions server reads
 #     the Ctrl+T thinking level from: OpenRouter's `reasoning` object by
 #     default, `reasoning_effort` for OpenAI's own top-level string, which
-#     OmniRoute's route to Claude models reads, or `deepseek` for DeepSeek's
-#     own `thinking: {type: …}` object (docs/providers/user-providers.md,
-#     docs/research/deepseek-adaptation.md).
+#     OmniRoute's route to Claude models reads, `reasoning_effort_off` for the
+#     same string with its off level spelled `off` (Command Code), or `deepseek`
+#     for DeepSeek's own `thinking: {type: …}` object
+#     (docs/providers/user-providers.md, docs/research/deepseek-adaptation.md).
+#   - A model row's `reasoning_off = false` says the server rejects every off
+#     spelling, so Ctrl+T must not offer Off for that model (Muse).
 #
 # The active provider/model is chosen with `ZEROTH_PROVIDER` /
 # `ZEROTH_MODEL`, or interactively with the `/model` picker, and persists to
@@ -253,3 +256,146 @@ api_key_url = "https://app.cline.bot/dashboard/account"
 
 [providers.cline.kwargs]
 api_base = "https://api.cline.bot/api/v1"
+
+# Command Code's Provider API: one endpoint metering plan credits at list
+# price. The same key `cmd login` stores authenticates here. GOAT/Pro/Max/Team
+# allowances pay for API requests; the Go allowance never does — Go API calls
+# bill extra credits only (403 `upgrade_required`), and a Go key that needs
+# `/alpha/generate` instead is not served by this block.
+#
+# The live `/models` catalog supplies the open and non-Claude models, which
+# answer on chat/completions. Claude models are `/messages`-only, so each has
+# a row here switching its wire to `anthropic`; the ids and windows match
+# `/provider/v1/models` (checked 2026-12-13). `docs/providers/commandcode.md`
+# records the endpoint and the plan rule.
+[providers.commandcode]
+name = "Command Code"
+description = "Every top model behind Command Code's own CLI — Claude, GPT, DeepSeek, GLM, Kimi, Muse and more — metered against your GOAT/Pro/Max plan credits at list price."
+api_key_url = "https://commandcode.ai/settings/keys"
+api_key_env = "COMMANDCODE_API_KEY"
+api_model_base = "https://api.commandcode.ai/provider/v1"
+# Command Code's chat API reads the top-level `reasoning_effort`, not
+# OpenRouter's `reasoning` object, and spells its off level `off` rather than
+# `none` (direct API probe, 2026-12-13).
+reasoning_param = "reasoning_effort_off"
+
+[providers.commandcode.kwargs]
+api_base = "https://api.commandcode.ai/provider/v1"
+
+# Claude models serve Messages only; the other models default to chat.
+[[providers.commandcode.models]]
+id = "claude-sonnet-5-5"
+name = "Claude Sonnet 5.5"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-sonnet-5"
+name = "Claude Sonnet 5"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-sonnet-4-6"
+name = "Claude Sonnet 4.6"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-fable-5-2"
+name = "Claude Fable 5.2"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-fable-5-1"
+name = "Claude Fable 5.1"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-fable-5"
+name = "Claude Fable 5"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-opus-5-5"
+name = "Claude Opus 5.5"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-opus-5"
+name = "Claude Opus 5"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-opus-4-8"
+name = "Claude Opus 4.8"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-opus-4-7"
+name = "Claude Opus 4.7"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-haiku-5-5"
+name = "Claude Haiku 5.5"
+wire_api = "anthropic"
+vision = true
+context = 1000000
+
+[[providers.commandcode.models]]
+id = "claude-haiku-4-5-20251001"
+name = "Claude Haiku 4.5"
+wire_api = "anthropic"
+vision = true
+context = 200000
+
+# The catalog does not return a reasoning ladder. These rows come from
+# Command Code's CLI table and direct probes. 2026-12-14 probe: the server
+# enum is off|low|medium|high|xhigh|max; off is rejected by Muse models,
+# minimal/none are not in the enum, and low..max all return 200 text on a
+# simple prompt. On a hard prompt with a 6000-token cap, high truncated and
+# max spent the whole budget on reasoning (0 chars of text), so treat the
+# top rungs as real but starvation-prone at small output caps
+# (`docs/providers/commandcode.md`).
+[[providers.commandcode.models]]
+id = "deepseek/deepseek-v4.1-flash"
+name = "DeepSeek V4.1 Flash"
+reasoning = ["low", "high", "max"]
+vision = true
+context = 1000000
+
+# Muse accepts low..max but rejects `off` (400 unsupported): it has no off
+# level. The UI must not offer Off for it.
+[[providers.commandcode.models]]
+id = "meta/muse-ember-1.1"
+name = "Muse Ember 1.1"
+reasoning = ["low", "medium", "high", "xhigh", "max"]
+reasoning_off = false
+vision = true
+context = 1048576
+
+[[providers.commandcode.models]]
+id = "meta/muse-ember-1.1:free"
+name = "Muse Ember 1.1 (free)"
+reasoning = ["low", "medium", "high", "xhigh", "max"]
+reasoning_off = false
+vision = true
+context = 1048576

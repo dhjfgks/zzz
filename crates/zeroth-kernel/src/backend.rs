@@ -79,6 +79,8 @@ struct ToolRuntimeContext {
     /// 的 **Project memory** 行，默认开启。关闭时记忆变成只读文件，
     /// 由用户编辑或 `/remember` 追加。
     memory: bool,
+    /// Rollout root enabling `session_search`; `None` = spec not offered.
+    session_root: Option<std::path::PathBuf>,
 }
 
 impl Default for ToolRuntimeContext {
@@ -98,6 +100,7 @@ impl Default for ToolRuntimeContext {
             wakeup: None,
             work_dir: None,
             memory: false,
+            session_root: None,
         }
     }
 }
@@ -430,6 +433,17 @@ impl LlmBackend {
         self
     }
 
+    /// Attach the rollout root, offering `session_search` (keyword search over
+    /// past conversations; short excerpts only, never injected into the prompt).
+    #[must_use]
+    pub fn with_sessions_root(mut self, root: std::path::PathBuf) -> Self {
+        if self.tools_enabled {
+            self.runtime.session_root = Some(root);
+            self.sync_tool_specs();
+        }
+        self
+    }
+
     /// 根据已附加的内容重建客户端的工具集 —— 有 subagent 注册表时加
     /// `agent` 规格，有 ask 门控时加 ask 规格，有任务注册表时加任务规格 ——
     /// 使 [`with_agents`](Self::with_agents)/[`with_ask`](Self::with_ask)/
@@ -451,6 +465,9 @@ impl LlmBackend {
         }
         if self.runtime.memory {
             specs.push(zeroth_tools::remember_spec());
+        }
+        if self.runtime.session_root.is_some() {
+            specs.push(zeroth_tools::session_search_spec());
         }
         #[cfg(feature = "web-tools")]
         if self.runtime.web.is_some() {
@@ -878,6 +895,7 @@ impl ReplySource for LlmBackend {
         // `self` 绝不能逸出到线程中（`docs/tools/web-search.md`）。
         #[cfg(feature = "web-tools")]
         let web = self.runtime.web.clone();
+        let session_root = self.runtime.session_root.clone();
         let work_dir = self.runtime.work_dir.clone();
         thread::spawn(move || {
             // 编码附件需要读取文件 —— 在后端线程上完成，使大图片绝不会
@@ -960,6 +978,9 @@ impl ReplySource for LlmBackend {
             #[cfg(feature = "web-tools")]
             if let Some(search) = web.clone() {
                 executor = executor.with_web(search);
+            }
+            if let Some(root) = session_root.clone() {
+                executor = executor.with_sessions_root(root);
             }
             let notices = background.clone();
             if let Some(registry) = background.clone() {

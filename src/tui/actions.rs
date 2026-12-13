@@ -148,6 +148,14 @@ impl Session<'_> {
                     self.conversation.worker_tx.clone(),
                 );
             }
+            Action::PasteClipboard => {
+                // ⌘V：同样的分离，只是 worker 先问文本、没有再问图片，
+                // 文本结果回到 bracketed paste 的路由（`docs/input/image-paste.md`）。
+                workers::spawn_cmd_paste(
+                    self.conversation.paste_dir.clone(),
+                    self.conversation.worker_tx.clone(),
+                );
+            }
             Action::RunShell(command) => {
                 // 空闲 composer 中的 `!command`：先回显，然后在本地
                 // 作为回合运行（docs/input/shell-command.md）。复用流式回复
@@ -707,9 +715,12 @@ impl Session<'_> {
         // （docs/state/agent-memory.md）：`repo/src` 和 `repo` 读取同一个文件，
         // `~/scratch` 只读取用户级那个。现在就重新读取，这样 Ctrl+D 会在
         // 下一回合无论如何刷新它之前显示新作用域。
+        // 目录已变：放开冻结，下一回合按新项目重新加载并再冻结。
+        self.conversation.app.memory_frozen = false;
         self.conversation
             .app
             .set_memory(super::config::load_memory_on_demand(&resolved));
+        self.conversation.app.memory_frozen = true;
         let display = ui::display_cwd(&resolved, home.as_deref());
         self.conversation.work_dir_display = display.clone();
         // footer 的路径以及对话绘制的每个 `file://` 链接
@@ -781,7 +792,7 @@ impl Session<'_> {
     /// 绝不会到达下面的 composer 草稿。`/resume` picker 的
     /// 输入即搜索也接受粘贴；
     /// 只有 overlay 会忽略它们，就像在那里打字一样。
-    fn on_paste(&mut self, pasted: &str) {
+    pub(crate) fn on_paste(&mut self, pasted: &str) {
         match self.conversation.app.nav.view {
             // ask 模态框拥有每个按键，因此也拥有粘贴：实时
             // 输入字段接收它们（超过阈值时折叠为
@@ -981,8 +992,34 @@ impl Session<'_> {
     }
 
     pub(crate) fn on_wakeup_request(&mut self, req: zeroth::llm::tools::WakeupRequest) {
+        if let Some(objective) = req.start_goal.clone() {
+            // 模型保命入口：只能新建，不能改写/停止已有自动化状态。
+            if req.stop {
+                return;
+            }
+            if self.conversation.app.panels.active_loop.is_some() {
+                self.toast(zeroth::i18n::tui::loop_active(), ToastKind::Info);
+                return;
+            }
+            if self.conversation.app.panels.active_goal.is_some() {
+                return;
+            }
+            let state = zeroth::app::GoalState {
+                objective: objective.clone(),
+                round: 1,
+            };
+            let prompt = state.round_prompt();
+            self.conversation.app.panels.active_goal = Some(state);
+            self.toast(zeroth::i18n::tui::goal_started(), ToastKind::Info);
+            // 当前回合进行中由 turn-end 的 dispatch_loop_or_goal_after_turn
+            // 续跑；若请求在回合结束后才到边界处理，立刻派发首轮，避免只挂状态。
+            if self.conversation.inflight.is_none() {
+                self.dispatch_scheduled_prompt(prompt);
+            }
+            return;
+        }
         if req.stop {
-            // `stop` scopes to the loop. A goal is user-owned state: only
+            // `stop` scopes to the loop. A goal is user-controlled state: only
             // `/goal off` (or its round ceiling) may clear it.
             if self.conversation.app.panels.active_loop.is_some() {
                 self.conversation.app.panels.active_loop = None;

@@ -94,8 +94,9 @@ impl Palette {
                 "#b58900", "#6c71c4", "#b58900",
             ],
             CodeTheme::Monokai => [
-                "#f8f8f2", "#f92672", "#66d9ef", "#a6e22e", "#e6db74", "#75715e", "#ae81ff",
-                "#f92672", "#66d9ef", "#e6db74",
+                // 与 palette.rs 的 Monokai 全套重调对齐：注释提亮、荧光绿/粉柔和
+                "#f2ecdc", "#ff5c8a", "#78dce8", "#b5d96b", "#e8dc8a", "#9c9478", "#c4a0f0",
+                "#ff5c8a", "#78dce8", "#e8dc8a",
             ],
             // Focus: three chromatic anchors (keyword cyan, string sage,
             // number sand), neutral types/functions/tags, and a dim comment.

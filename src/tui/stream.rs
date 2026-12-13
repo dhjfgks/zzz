@@ -493,6 +493,7 @@ impl Session<'_> {
                         .map(|start| start.elapsed()),
                 );
                 let failed = self.conversation.app.fail_stream(&message);
+                let failed_turn = failed.is_some();
                 if let Some(failure) = failed {
                     // 在用户处理它之前，herdr 面板把该回合显示为需要注意，
                     // 而不是已完成（docs/architecture/herdr.md）。
@@ -508,6 +509,11 @@ impl Session<'_> {
                     }
                 }
                 self.conversation.clocks.end_turn();
+                // 失败落定同样是一记边缘事件，值得一声铃（kitty 未聚焦
+                // 时亮 🔔）；空闲时 fail_stream 返回 None，这次不响。
+                if failed_turn {
+                    self.screen.bell();
+                }
                 true
             }
         }
@@ -565,6 +571,10 @@ impl Session<'_> {
             self.commit_turn_summary(summary);
         }
         self.conversation.clocks.end_turn();
+        // 回合正常落定：向终端发一记 BEL。持续输出时它不响，只有收尾
+        // 这一个边沿响。聚焦时由终端按其铃铛设置呈现、未聚焦时 kitty
+        // 亮 `bell_on_tab` 标记；上方 `/compact` 路径安静返回，不响。
+        self.screen.bell();
         true
     }
     /// 结束打开的思考阶段：停止时钟，把该阶段记录成

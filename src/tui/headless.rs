@@ -478,9 +478,9 @@ pub(crate) async fn run_job(mut startup: Startup, host: Option<&super::host::Hos
         .conversation
         .emit_settled(&mut reporter, run_start, &mut emitted);
     if let Some(name) = session.conversation.models.active_fallback() {
-        write(&[core::warning(&format!(
-            "Primary request failed; switched to {name}"
-        ))]);
+        write(&[core::warning(
+            &zeroth::i18n::tui::primary_failed_switched(&name),
+        )]);
         start.model = name;
     }
     session.finish(

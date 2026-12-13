@@ -113,7 +113,7 @@ pub trait Wire: Sync {
     }
 }
 
-/// 多数 wire 共用的失败提示：本机关闭、Cline 拒绝、可选 key 的 `/login`。
+/// 多数 wire 共用的失败提示：本机关闭、Cline / Command Code 拒绝、可选 key 的 `/login`。
 pub(crate) fn generic_explain(cfg: &ModelConfig, base: &str, error: LlmError) -> LlmError {
     // 本机无 key 的服务连不上，通常只是没启动：给出有界重试提示。
     if cfg.auth.key_optional()
@@ -129,6 +129,10 @@ pub(crate) fn generic_explain(cfg: &ModelConfig, base: &str, error: LlmError) ->
         // 用户自己的 Cline key：套餐与额度拒绝。
         AuthScheme::ApiKey if crate::advice::is_cline_base(&cfg.api_base) => {
             crate::advice::cline_advice(*status, body)
+        }
+        // Command Code 的 Provider API：套餐、模型权限、额度、窗口与 ZDR。
+        AuthScheme::ApiKey if crate::advice::is_commandcode_base(&cfg.api_base) => {
+            crate::advice::commandcode_advice(*status, body)
         }
         // 用户自己跑的服务：上下文超限、后来才要求 token。
         AuthScheme::OptionalKey => {

@@ -2,8 +2,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::{
-    ConversationView, FULL_TAIL_MAX_LINES, Session, frame_history, live_region_height,
-    trim_full_tail_to_cap,
+    ConversationView, FULL_TAIL_MAX_LINES, Session, StreamRenderCache, frame_history,
+    live_region_height, render_stream_text, stream_boundary_for, trim_full_tail_to_cap,
+    try_incremental_stream_render,
 };
 use zeroth::app::App;
 use zeroth::ui;
@@ -520,4 +521,184 @@ fn the_anchor_releases_when_the_turn_moves_on_to_tools() {
     super::Session::update_turn_top_anchor(&mut view, 90, 20, true, 32);
     assert_eq!(view.full_top, Some(58));
     assert!(view.full_auto_anchor);
+}
+
+/// Task #14: 前缀增量渲染必须与整段渲染逐行一致。两个阶段：先渲染一段流式
+/// 前缀并为它建缓存，再喂一段以它开头的长文本——若增量路径被走通（返回
+/// `Some`），其结果必须与直接整段渲染的输出完全相同。samples 覆盖围栏、
+/// 列表、引用、标题、表格、数学块、病态长段落，以及故意选在不安全点（围栏
+/// 内、列表中间、表格中间）的缓存边界。
+#[test]
+fn incremental_stream_render_matches_full_render() {
+    use zeroth_model::tools::PathDisplay as PD;
+
+    const WIDTH: u16 = 40;
+    let pd = PD::VERBATIM;
+
+    // 缓存条目从真整段渲染构建——与生产路径完全一样。
+    fn cache_for(text: &str, width: u16, pd: &PD) -> StreamRenderCache {
+        let lines = render_stream_text(text, width, pd);
+        let boundary = stream_boundary_for(text, &lines, width, pd);
+        (text.to_string(), width, pd.clone(), lines, boundary)
+    }
+
+    let cases: &[(&str, &str)] = &[
+        // 普通散文段落 + 后续散文。
+        (
+            "First paragraph here.\n\nSecond para",
+            "First paragraph here.\n\nSecond paragraph continues\nwith more lines of prose.\n\nThird block.",
+        ),
+        // 围栏代码块之后的一整段。
+        (
+            "Intro.\n\n```rust\nfn main() {\n    let x = 1;\n}\n```\n\nAfter the code",
+            "Intro.\n\n```rust\nfn main() {\n    let x = 1;\n}\n```\n\nAfter the code block\nmore prose follows here.\n\n## Heading\n\n- one\n- two and more",
+        ),
+        // 列表（有序 + 任务）之后。
+        (
+            "Steps:\n\n1. first step\n2. second step\n- [ ] pending\n- [x] done\n\nClosing",
+            "Steps:\n\n1. first step\n2. second step\n- [ ] pending\n- [x] done\n\nClosing paragraph\nwraps here.\n\n> a quote\n> second line",
+        ),
+        // 缓存边界落在围栏内部：必须拒绝增量（返回 None）而不是错切。
+        (
+            "Before.\n\n```\nsome code",
+            "Before.\n\n```\nsome code\nmore code\n```\n\nAfter fence.",
+        ),
+        // 缓存边界落在列表中间（没有空行）：拒绝增量。
+        (
+            "- item one\n- item two",
+            "- item one\n- item two\n- item three\n\nA paragraph after.",
+        ),
+        // 标题 + 引用。
+        (
+            "# Title\n\n> quoted text\n> more quote\n\nBody",
+            "# Title\n\n> quoted text\n> more quote\n\nBody text\ncontinues.\n\nNew para.",
+        ),
+        // 表格区之后。
+        (
+            "Data:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nNotes",
+            "Data:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nNotes here\nand there.\n\n| x | y |\n|---|---|\n| 3 | 4 |",
+        ),
+        // 缓存边界落在表格中间：拒绝增量（表还 open着，不能在中途切）。
+        (
+            "| a | b |\n|---|---|\n| 1 | 2 |",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAfter table.",
+        ),
+        // 数学块之后。
+        (
+            "Math:\n\n$$\nx + y\n$$\n\nDone",
+            "Math:\n\n$$\nx + y\n$$\n\nDone deal.\n\n```\ncode\n```",
+        ),
+        // 缩进代码块之后。
+        (
+            "Text.\n\n    indented code\n    more code\n\nProse",
+            "Text.\n\n    indented code\n    more code\n\nProse again\nmore prose.\n\n- a\n- b",
+        ),
+        // 无空行、单段长文本：没有安全边界 ⇒ 拒绝增量并安全回落。
+        (
+            "one long paragraph with no breaks at all in it whatsoever yes",
+            "one long paragraph with no breaks at all in it whatsoever yes indeed and more to come",
+        ),
+        // 增量最终在新文本里打开一个围栏。
+        (
+            "Opening.\n\nMiddle",
+            "Opening.\n\nMiddle\n\n```python\nprint('hi')\nprint('bye')\n```\n\nTail notes.",
+        ),
+        // 旧缓存是新文本的前缀，但边界在解析上不安全（引用内部）。
+        (
+            "> quote line one\n> quote line two",
+            "> quote line one\n> quote line two\n> quote line three\n\nOutside.",
+        ),
+        // 前缀里有行尾 `\r`（CR 会被渲染器忽略的部分也要一致）。
+        (
+            "CRLF before.\r\n\r\nNext part",
+            "CRLF before.\r\n\r\nNext part\ncontinues.\n\nAnother.",
+        ),
+        // 非 ASCII 文本。
+        (
+            "你好世界，这是第一段。\n\n第二段在这里，继续写下去。",
+            "你好世界，这是第一段。\n\n第二段在这里，继续写下去。\n\n第三段开始了，还有更多。",
+        ),
+        // 边界后恰好追加一个空行（分隔行补偿路径）。
+        ("Para one.\n\nPara two", "Para one.\n\nPara two\n\n"),
+    ];
+
+    for (cached_text, long_text) in cases {
+        assert!(
+            long_text.starts_with(cached_text),
+            "fixture bug: long={long_text:?} cached={cached_text:?}"
+        );
+        let cache = cache_for(cached_text, WIDTH, &pd);
+        // 完整渲染是真理。
+        let full = render_stream_text(long_text, WIDTH, &pd);
+        match try_incremental_stream_render(&cache, long_text, WIDTH, &pd) {
+            Some((lines, new_boundary)) => {
+                assert_eq!(
+                    lines, full,
+                    "incremental output must equal full render.\ncached={cached_text:?}\nlong={long_text:?}"
+                );
+                // 且新边界要能继续往后链式增量：再长一截做同一断言。
+                let longer = format!("{long_text}\n\nA further paragraph\nwith lines.");
+                let full2 = render_stream_text(&longer, WIDTH, &pd);
+                let cache2 = (
+                    long_text.to_string(),
+                    WIDTH,
+                    pd.clone(),
+                    lines,
+                    new_boundary,
+                );
+                if let Some((lines2, _)) =
+                    try_incremental_stream_render(&cache2, &longer, WIDTH, &pd)
+                {
+                    assert_eq!(
+                        lines2, full2,
+                        "chained incremental output must equal full render.\ncached={cached_text:?}"
+                    );
+                }
+            }
+            None => {
+                // 回落整段渲染是允许的（安全起见降级），但生产路径直接走整段，
+                // 不需要断言等式；可以断言的是：拒绝增量时不要 panic/越界。
+            }
+        }
+    }
+
+    // 长增长回复（300 段交替散文/围栏/列表逐段增长）：每一步要么回落整段、
+    // 要么增量结果与整段完全一致，且至少有若干步真正走了增量——否则 O(n²)
+    // 没治好，守恒等式只是摆设。
+    let mut text = String::from("Opening paragraph of the growing reply.\n");
+    let mut cache: Option<StreamRenderCache> = None;
+    let mut incremental_steps = 0usize;
+    for i in 0..300 {
+        text.push_str(&format!(
+            "\nParagraph {i} with some prose that keeps going and going.\n\n"
+        ));
+        if i % 7 == 3 {
+            text.push_str(&format!("```rust\nlet v{i} = {i};\n```\n\n"));
+        }
+        if i % 11 == 5 {
+            text.push_str("- alpha item\n- beta item\n\n");
+        }
+        let full = render_stream_text(&text, WIDTH, &pd);
+        match cache
+            .as_ref()
+            .and_then(|c| try_incremental_stream_render(c, &text, WIDTH, &pd))
+        {
+            Some((lines, boundary)) => {
+                incremental_steps += 1;
+                assert_eq!(
+                    lines, full,
+                    "step {i} incremental diverged from full render"
+                );
+                cache = Some((text.clone(), WIDTH, pd.clone(), lines, boundary));
+            }
+            None => {
+                let boundary = stream_boundary_for(&text, &full, WIDTH, &pd);
+                cache = Some((text.clone(), WIDTH, pd.clone(), full, boundary));
+            }
+        }
+    }
+    assert!(
+        incremental_steps >= 250,
+        "expected most growth steps to take the incremental path, got {incremental_steps}"
+    );
 }

@@ -149,9 +149,19 @@ fn remember_request(
     work_dir: Option<&std::path::Path>,
 ) -> Option<PermissionRequest> {
     let args: zeroth_tools::RememberArgs = zeroth_tools::parse_args(&call.arguments).ok()?;
-    let fact = args.fact.trim();
+    let op = args
+        .op
+        .as_deref()
+        .unwrap_or("add")
+        .trim()
+        .to_ascii_lowercase();
+    // 检索是只读的，不需要审批；执行器会直接返回命中条目。
+    if op == "search" {
+        return None;
+    }
+    let fact = args.fact.as_deref().unwrap_or("").trim();
     // 没什么可批的——执行器会拒绝它，也就没有提示可弹。
-    if crate::agent_memory::check_entry(fact).is_err() {
+    if op != "forget" && crate::agent_memory::check_entry(fact).is_err() {
         return None;
     }
     let cwd = work_dir
@@ -160,12 +170,28 @@ fn remember_request(
     let (scope, path, subject) =
         crate::agent_memory::resolve_remember_target(args.scope.as_deref(), &cwd).ok()?;
     let old = std::fs::read_to_string(&path).unwrap_or_default();
-    let section = args
-        .section
+    let entry_id = args.id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let needle = args
+        .query
         .as_deref()
-        .filter(|section| scope.sections().contains(section))
-        .unwrap_or(scope.free_form_section());
-    let updated = crate::agent_memory::append_entry(&old, scope, &subject, section, fact);
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let updated = match op.as_str() {
+        "replace" => crate::agent_memory::replace_entry(&old, entry_id, needle, fact)
+            .map(|(text, _, _)| text)
+            .unwrap_or_else(|_| old.clone()),
+        "forget" => crate::agent_memory::forget_entry(&old, entry_id, needle)
+            .map(|(text, _)| text)
+            .unwrap_or_else(|_| old.clone()),
+        _ => {
+            let section = args
+                .section
+                .as_deref()
+                .filter(|section| scope.sections().contains(section))
+                .unwrap_or(scope.free_form_section());
+            crate::agent_memory::append_entry(&old, scope, &subject, section, fact)
+        }
+    };
     Some(PermissionRequest {
         id: String::new(),
         call_id: Some(call.id.clone()),

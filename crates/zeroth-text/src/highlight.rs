@@ -254,8 +254,16 @@ struct Frontier {
 #[derive(Debug, Clone)]
 struct Partial {
     bytes: usize,
+    /// 实际送去高亮的 `rest` 字节数：超长单行只高亮前缀（见
+    /// [`PARTIAL_HIGHLIGHT_CAP`]），其余靠完整行到达时补齐。
+    rest_bytes: usize,
     segs: Vec<Seg>,
 }
+
+/// 未完成行每帧重切词的字节上限：终端一行再长也只显示得下几百列，
+/// 8 KiB 前缀足够覆盖任何可见宽度；超出就不再为每个新字节把整行
+/// 重新喂一遍扫描器（那是平方级的，快速模型写长行时立刻显形）。
+const PARTIAL_HIGHLIGHT_CAP: usize = 8192;
 
 impl std::fmt::Debug for LineCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -323,11 +331,31 @@ impl LineCache {
             .as_ref()
             .is_none_or(|partial| partial.bytes != text.len())
         {
-            self.partial = Some(Partial {
-                bytes: text.len(),
-                // 半行在**状态的一份副本**上高亮：没完成的行不能推进跨行状态。
-                segs: state.clone().line(&spaced(rest, tab_width)),
+            // 超长单行只切前缀：每帧把整行重切是平方级，快速模型写长行时
+            // 立刻拖慢事件循环（#9）。前缀不变就沿用，后续字节等行写完走
+            // 完整行路径补齐；可见宽度远在封顶之下。
+            let cap_at = {
+                let mut n = rest.len().min(PARTIAL_HIGHLIGHT_CAP);
+                while n > 0 && !rest.is_char_boundary(n) {
+                    n -= 1;
+                }
+                n
+            };
+            let keep = self.partial.as_ref().is_some_and(|p| {
+                p.rest_bytes >= PARTIAL_HIGHLIGHT_CAP && cap_at >= PARTIAL_HIGHLIGHT_CAP
             });
+            if keep {
+                if let Some(p) = &mut self.partial {
+                    p.bytes = text.len();
+                }
+            } else {
+                self.partial = Some(Partial {
+                    bytes: text.len(),
+                    rest_bytes: cap_at,
+                    // 半行在**状态的一份副本**上高亮：没完成的行不能推进跨行状态。
+                    segs: state.clone().line(&spaced(&rest[..cap_at], tab_width)),
+                });
+            }
         }
     }
 
@@ -492,6 +520,42 @@ mod tests {
                 .unwrap();
             assert_eq!(joined(&segs), line, "能拼回去");
         }
+    }
+
+    #[test]
+    fn a_very_long_partial_line_highlights_once_and_completes_in_full() {
+        // 快速模型写超长单行时，每帧把整行重切是平方级（#9）。封顶后前缀算
+        // 一次就沿用；行写完后走完整行路径，一字不缺。
+        let theme = CodeTheme::default();
+        let mut cache = LineCache::default();
+        let first = "a".repeat(PARTIAL_HIGHLIGHT_CAP + 1000);
+        cache.update(&first, Some("python"), theme, 4);
+        let prefix_len: usize = cache
+            .partial()
+            .expect("未写完的行有片段")
+            .iter()
+            .map(|seg| seg.text.len())
+            .sum();
+        assert_eq!(prefix_len, PARTIAL_HIGHLIGHT_CAP, "只切前缀");
+
+        cache.update(&format!("{first}b"), Some("python"), theme, 4);
+        let again_len: usize = cache
+            .partial()
+            .expect("仍未写完")
+            .iter()
+            .map(|seg| seg.text.len())
+            .sum();
+        assert_eq!(again_len, PARTIAL_HIGHLIGHT_CAP, "前缀沿用，不重切");
+
+        let done = format!("{first}b\n");
+        cache.update(&done, Some("python"), theme, 4);
+        let full_len: usize = cache
+            .line(0)
+            .expect("完整行")
+            .iter()
+            .map(|seg| seg.text.len())
+            .sum();
+        assert_eq!(full_len, done.len() - 1, "行完成时补齐全文");
     }
 
     #[test]

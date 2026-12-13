@@ -170,7 +170,8 @@ pub fn static_entries(provider: &str, models: &[crate::config::ProviderModel]) -
             display_name: model.name.clone().unwrap_or_else(|| model.id.clone()),
             reasoning: (!ladder.is_empty()).then_some(ReasoningSupport {
                 efforts: ladder,
-                can_disable: true,
+                // 服务端拒绝 off 档的模型（Muse）显式写 `reasoning_off = false`。
+                can_disable: model.reasoning_off.unwrap_or(true),
                 default_effort: None,
             }),
             vision: model.vision,
@@ -1214,6 +1215,7 @@ mod tests {
             id: id.to_string(),
             name: Some(format!("{id} friendly")),
             reasoning: efforts.iter().map(|e| (*e).to_string()).collect(),
+            reasoning_off: None,
             vision,
             context,
             max_output: Some(384_000),
@@ -1287,6 +1289,18 @@ mod tests {
         assert_eq!(item.vision, Some(true));
         assert_eq!(item.context, Some(1_000_000));
         assert!(item.service_tiers.is_empty());
+    }
+
+    #[test]
+    fn a_static_row_can_say_its_reasoning_cannot_be_turned_off() {
+        // Muse rejects both `none` and `off` with 400; the picker must not
+        // offer Off for it (`providers.toml`).
+        let mut model = config_model("muse", &["low"], Some(true), Some(1_048_576));
+        model.reasoning_off = Some(false);
+        let items = static_entries("commandcode", &[model]);
+        let support = items[0].reasoning.as_ref().expect("it reasons");
+        assert!(!support.can_disable, "Muse rejects every off spelling");
+        assert_eq!(support.efforts, vec![Low]);
     }
 
     #[test]

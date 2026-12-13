@@ -83,17 +83,27 @@ pub fn message_lines_with_paths(
     lines
 }
 
-/// Turn narration (C2b, `docs/ui/redesign.md` §1.3.1): one line shown to the
-/// user between tool calls while a turn runs. The body renders as assistant
-/// markdown, but the marker is a hollow `▹` in body ink — this is neither a
-/// conclusion nor tool output.
+/// 回合旁白（C2b，`docs/ui/redesign.md` §1.3.1）：回合运行中、工具调用之间
+/// 给用户看的一行。正文仍走助手 markdown 渲染，但身份必须独立——标记是
+/// accent 粗斜的空心 `▹`，正文是 accent 色斜体（与标记同色、整行一色），
+/// 既不是最终答复也不是工具输出。已有显式前景色的 span（链接、引用、
+/// 列表标记、代码）保留原色，只补斜体。
 #[must_use]
 pub fn interim_note_lines(
     text: &str,
     width: u16,
     paths: Option<&zeroth_model::tools::PathDisplay>,
 ) -> Vec<Line<'static>> {
-    assistant_lines_with_paths(text, width, NOTE_BULLET, ai_color(), paths)
+    let mut lines = assistant_lines_with_paths(text, width, NOTE_BULLET, note_color(), paths);
+    for line in &mut lines {
+        for span in &mut line.spans {
+            if span.style.fg.is_none() {
+                span.style = span.style.fg(note_color());
+            }
+            span.style = span.style.add_modifier(Modifier::ITALIC);
+        }
+    }
+    lines
 }
 
 /// Wrap `text` under the role bullet's indent and paint every row dim. Shared

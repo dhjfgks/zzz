@@ -177,6 +177,9 @@ pub fn display_name(name: &str) -> String {
         AGENT_KILL_TOOL => AGENT_KILL_DISPLAY.to_string(),
         AGENT_LIST_TOOL => AGENT_LIST_DISPLAY.to_string(),
         TOOL_SEARCH_TOOL => TOOL_SEARCH_DISPLAY.to_string(),
+        zeroth_model::tool_names::SESSION_SEARCH_TOOL => {
+            zeroth_model::tool_names::SESSION_SEARCH_DISPLAY.to_string()
+        }
         other => other.to_string(),
     }
 }

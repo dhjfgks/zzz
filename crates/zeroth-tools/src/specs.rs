@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use zeroth_model::tool_names::{
     AGENT_KILL_TOOL, AGENT_LIST_TOOL, AGENT_OUTPUT_TOOL, AGENT_SEND_TOOL, BASH_KILL_TOOL,
-    BASH_LIST_TOOL, BASH_SEND_TOOL, BASH_WAIT_TOOL, TOOL_SEARCH_TOOL, WEB_FETCH_TOOL,
+    BASH_LIST_TOOL, BASH_SEND_TOOL, BASH_WAIT_TOOL, SESSION_SEARCH_TOOL, TOOL_SEARCH_TOOL,
+    WEB_FETCH_TOOL,
     WEB_SEARCH_TOOL,
 };
 
@@ -262,8 +263,12 @@ pub fn schedule_wakeup_spec() -> Value {
         "Schedule a future wakeup turn for the active `/loop`, or stop it. \
          Use this to check back on long-running workflows, CI builds, or \
          deploys after `delay_seconds` (clamped to 60-3600s). Pass \
-         `stop: true` when the loop is complete. Goal state is user-only: \
-         do not try to create or change a `/goal`; ask the user instead.",
+         `stop: true` when the loop is complete. When the user tells you to \
+         keep going autonomously (e.g. they are stepping away), pass `goal` \
+         with a concrete objective to start a user-visible `/goal` that keeps \
+         the work alive after this turn; if a goal is already active the TUI \
+         ignores the request. The model may start a goal but may never stop \
+         or rewrite one — only the user (`/goal off`) or the round cap ends it.",
         json!({
             "type": "object",
             "properties": {
@@ -275,13 +280,17 @@ pub fn schedule_wakeup_spec() -> Value {
                     "type": "string",
                     "description": "Optional prompt for the next wakeup turn."
                 },
+                "goal": {
+                    "type": "string",
+                    "description": "Start a new user-visible goal with this objective (autonomous-continuation safeguard). Ignored if a loop or goal is already active; never stops or rewrites an existing goal."
+                },
                 "reason": {
                     "type": "string",
                     "description": "Short reason for scheduling, updating, or stopping."
                 },
                 "stop": {
                     "type": "boolean",
-                    "description": "Set true to stop the active loop or goal."
+                    "description": "Set true to stop the active loop only. A goal can only be stopped by the user (/goal off) or its round cap."
                 }
             }
         }),
@@ -365,8 +374,14 @@ pub fn ask_spec() -> Value {
          question shows 2-4 options plus an automatic free-text entry — never \
          add a catch-all \"Other\" option yourself. The user may instead \
          decline or ask to chat; the result then tells you how to proceed. \
-         Do not use this for questions you can answer by exploring the code, \
-         or for permission to proceed with the obvious next step.",
+         Prefer asking over guessing when the user's intent is ambiguous \
+         (read-only vs. change, which approach, which style/color) and over \
+         ending the turn on a conditional promise (\"say the word and I'll \
+         do X\"): if the pending decision is the user's, put it to them here \
+         instead of trailing off. But do not use this for questions you can \
+         answer by exploring the code, for permission to proceed with the \
+         obvious next step, or while the user has asked you to just push \
+         through without asking.",
         json!({
             "type": "object",
             "properties": {
@@ -440,6 +455,44 @@ pub fn ask_spec() -> Value {
     )
 }
 
+/// `session_search` 工具定义：模型按需检索过去会话的消息正文，搜索只返回
+/// 命中 ±上下文短摘录；展开（exact `session_id` + `message_offset`）只返回
+/// 一段有界的用户/助手消息切片（由执行端封顶，截断会注明）。两者都是
+/// 工具结果回注，从不整段倾泻、也不进系统提示词。
+#[must_use]
+pub fn session_search_spec() -> Value {
+    function_spec(
+        SESSION_SEARCH_TOOL,
+        "Search past conversations (rollout files) for a keyword and get short \
+         excerpts around each hit, with the session id, time and project. Use it \
+         when the user refers to something discussed in an earlier session \
+         (\"what did we decide last time…\") instead of asking them to repeat it. \
+         Results are capped and excerpt-only — never full transcripts. \
+         Each hit carries `message_index` (0-based among user/assistant messages) \
+         and `message_count`; to read more around a hit, expand that session: \
+         repeat the call with `session_id` = the hit's exact `id` and \
+         `message_offset` = its `message_index` (or further along) with an \
+         optional `message_limit`. Expansion returns one bounded slice of \
+         user/assistant message text (tool/system/reasoning records are \
+         excluded; a note marks truncation) — page with `message_offset` \
+         to continue. `project` narrows search to sessions whose working \
+         directory contains it.",
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keyword to find in user/assistant message text (case-insensitive substring). Omit only when expanding via `session_id`."},
+                "limit": {"type": "integer", "description": "Max sessions to return (default 8, clamped 1-20)."},
+                "project": {"type": "string", "description": "Optional substring filter on the session's working directory."},
+                "session_id": {"type": "string", "description": "Expand mode: exact session id from a previous search hit. Returns a bounded slice of that session's user/assistant messages starting at `message_offset`."},
+                "message_offset": {"type": "integer", "description": "Expand mode: 0-based index of the first message to return, counting user/assistant messages only (same numbering as a hit's `message_index`). Default 0."},
+                "message_limit": {"type": "integer", "description": "Expand mode: max messages to return (default 8, clamped 1-20)."}
+            },
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
 /// `remember` 工具定义（`docs/state/agent-memory.md`）——只在 **Project
 /// memory** 设置开启时提供（`LlmBackend::with_memory`）：关闭时，记忆是用户
 /// 手动编辑的只读文件。描述刻意写得很窄，因为真正要防的失败是模型把用户刚
@@ -449,20 +502,36 @@ pub fn ask_spec() -> Value {
 pub fn remember_spec() -> Value {
     function_spec(
         zeroth_model::tool_names::REMEMBER_TOOL_NAME,
-        "Proactively save one durable fact to memory (`project` or `user` scope) — \
+        "Manage agent memory (`project` or `user` scope). Default `op: \"add\"`: proactively save one durable fact — \
          deciding what is worth remembering is yours, not the user's; do not ask them. \
          Use `scope: \"project\"` for repository facts you learned while working \
          (build/test quirks, conventions, decisions, pitfalls) and `scope: \"user\"` \
          for durable personal preferences or corrections the user stated across projects. \
          Do NOT record transient task requests, URLs, pasted output, or multi-line summaries. \
          One concise line per call (under 400 bytes); duplicates are ignored and full files \
-         compact automatically.",
+         compact automatically. \
+         `op: \"search\"` retrieves entries by keyword (results carry a coarse age bucket, never a date); \
+         `op: \"replace\"` rewrites one entry by `id` (or `query` substring) with `fact` as the new text; \
+         `op: \"forget\"` deletes one entry by `id`/`query`.",
         json!({
             "type": "object",
             "properties": {
+                "op": {
+                    "type": "string",
+                    "enum": ["add", "search", "replace", "forget"],
+                    "description": "Operation. Defaults to \"add\"."
+                },
                 "fact": {
                     "type": "string",
-                    "description": "One durable fact, one line, under 400 bytes."
+                    "description": "One durable fact, one line, under 400 bytes. Required for add; the new text for replace."
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Keywords for search; substring locator for replace/forget when no id is given. Empty search returns all entries."
+                },
+                "id": {
+                    "type": "string",
+                    "description": "Entry id from the resident index or a search result (replace/forget)."
                 },
                 "scope": {
                     "type": "string",
@@ -475,7 +544,6 @@ pub fn remember_spec() -> Value {
                     "description": "Which section of the memory file it belongs in. Defaults to Notes."
                 }
             },
-            "required": ["fact"],
             "additionalProperties": false
         }),
     )

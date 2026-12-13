@@ -670,6 +670,104 @@ pub fn clinepass_not_subscribed() -> &'static str {
     }
 }
 
+/// Command Code 拒绝了这把 API key。
+pub fn commandcode_rejected_key() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "Command Code rejected this API key — check it at commandcode.ai/settings/keys, \
+             then run /login and enter it again."
+        }
+        Lang::Zh => {
+            "Command Code 拒绝了这把 API key — 请在 commandcode.ai/settings/keys 检查，\
+             然后运行 /login 重新填写。"
+        }
+    }
+}
+
+/// Go 套餐没有 Provider API 权限。
+pub fn commandcode_go_plan() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "this Go plan has no Provider API access — its allowance never pays for API \
+             requests. Add extra credits or upgrade to GOAT/Pro/Max, or switch model with /model."
+        }
+        Lang::Zh => {
+            "Go 套餐不包含 Provider API 权限 — Go 的套餐额度永远不支付 API 请求。\
+             请加购 extra credits 或升级到 GOAT/Pro/Max，或用 /model 切换模型。"
+        }
+    }
+}
+
+/// 当前套餐不包含这个模型。
+pub fn commandcode_model_not_in_plan() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "this model isn't included in your Command Code plan — pick another with /model, \
+             or upgrade the plan at commandcode.ai/billing."
+        }
+        Lang::Zh => {
+            "这个模型不在当前 Command Code 套餐里 — 请用 /model 换一个，\
+             或在 commandcode.ai/billing 升级套餐。"
+        }
+    }
+}
+
+/// Command Code 账户余额不足。
+pub fn commandcode_out_of_credits() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "this Command Code account is out of credits — top up at commandcode.ai/billing, \
+             or switch provider with /model."
+        }
+        Lang::Zh => {
+            "此 Command Code 账户余额不足 — 请在 commandcode.ai/billing 充值，\
+             或用 /model 切换 provider。"
+        }
+    }
+}
+
+/// Command Code 的滚动窗口限流。
+pub fn commandcode_rate_limited() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "Command Code is rate-limiting this request — wait for the 5-hour or weekly \
+             window to reset, or switch provider with /model."
+        }
+        Lang::Zh => {
+            "Command Code 正在限流 — 请等 5 小时或周窗口重置，\
+             或用 /model 切换 provider。"
+        }
+    }
+}
+
+/// 零数据保留请求没有可用上游。
+pub fn commandcode_zdr_no_providers() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "no zero-data-retention upstream serves this model — remove x-cmd-zdr, or pick \
+             another model with /model."
+        }
+        Lang::Zh => {
+            "没有支持零数据保留的上游能服务这个模型 — 请去掉 x-cmd-zdr，\
+             或用 /model 换一个模型。"
+        }
+    }
+}
+
+/// 请求体超过 Command Code 的上限。
+pub fn commandcode_request_too_large() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "this request is over Command Code's 32 MiB limit — drop earlier images, compact \
+             the conversation, or start a new session."
+        }
+        Lang::Zh => {
+            "请求超过 Command Code 的 32 MiB 上限 — 请去掉较早的图片、压缩对话，\
+             或开一个新会话。"
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

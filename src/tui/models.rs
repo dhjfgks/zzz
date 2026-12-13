@@ -990,19 +990,17 @@ impl ModelSession {
             || self.env_file.is_disabled(provider)
             || self.env_file.key_disabled(&key)
         {
-            return Err("Unavailable --fallback-model provider or primary model".into());
+            return Err(zeroth::i18n::tui::fallback_unavailable().into());
         }
         if self.active_provider.as_deref() == Some(provider) && self.active_model == model {
-            return Err("--fallback-model must differ from the primary model".into());
+            return Err(zeroth::i18n::tui::fallback_must_differ().into());
         }
         let mut cfg = self
             .config_for(provider, model, None, None, None, None, None)
-            .ok_or_else(|| format!("Unknown --fallback-model provider: {provider}"))?;
+            .ok_or_else(|| zeroth::i18n::tui::fallback_unknown_provider(provider))?;
         cfg.api_key = config::resolve_env(&self.env_file, &key);
         if !cfg.is_usable() {
-            return Err(format!(
-                "Unavailable --fallback-model: configure {provider} with its own credentials"
-            ));
+            return Err(zeroth::i18n::tui::fallback_no_credentials(provider));
         }
         self.fallback = Some(llm::backend::FallbackRoute::new(cfg));
         self.refresh_backend();
