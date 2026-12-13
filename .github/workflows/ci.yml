@@ -66,7 +66,7 @@ jobs:
       - name: smoke selftest
         run: scripts/smoke/selftest.sh
       - name: build the debug binary
-        run: cargo build -p zeroth-app
+        run: cargo build
       - name: smoke suite
         run: |
           if ! scripts/smoke.sh -j 2; then
