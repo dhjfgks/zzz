@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Zeroth" width="76" />
+<img src="assets/logo.png" alt="ZZZ" width="76" />
 
-# Zeroth
+# ZZZ
 
 **终端里的 AI 编程助手** —— 读代码、改文件、跑命令、验结果。
 
@@ -11,7 +11,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-A6E3A1?style=flat-square&labelColor=181825" alt="License: Apache 2.0"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-89B4FA?style=flat-square&labelColor=181825" alt="Platforms: Linux and macOS"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.100.1-F5A97F?style=flat-square&logo=rust&logoColor=white&labelColor=181825" alt="Rust"></a>
-  <a href="https://github.com/dhjfgks/zzz/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev.20261214.1-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev.20261214.1"></a>
+  <a href="https://github.com/dhjfgks/zzz/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev.20261214.3-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev.20261214.3"></a>
+  <a href="https://deepwiki.com/dhjfgks/zzz"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
 </p>
 
 <p>
@@ -30,7 +31,7 @@ curl -fsSL https://zeroth.yxxbc.bid/install.sh | sh
 ```
 
 
-<img src="assets/web/shots/demo.gif" alt="Zeroth 演示：工具调用、子代理、Web 搜索" width="100%" />
+<img src="assets/web/shots/demo.gif" alt="ZZZ 演示：工具调用、子代理、Web 搜索" width="100%" />
 
 启动后三步：
 
@@ -50,9 +51,9 @@ curl -fsSL https://zeroth.yxxbc.bid/install.sh | sh
 - **可扩展** —— Subagents、Skills、Hooks，以及 `AGENTS.md` 项目规范。
 - **轻** —— 单个二进制，空闲时零 CPU、内存约 3 MB。
 
-> **Why "Zeroth"?**  
-> 在计算机里，起点不是 `1`，而是 `0`；在物理学里，比第一定律更晚被写下、却比一切定律更底层的公理，被称为“第零定律”。  
-> **Zeroth** 诞生于一次彻底的归零。我们放弃了在既有图纸上修修补补的惯性，把历史包袱、臃肿抽象和多余的遥测一并清零，从第 `0` 行代码开始重新构建二十余个独立模块——只为让终端里的 Agent 回到最本真的状态：极轻、极静、空闲如零，且从第一行起便完全属于自己。
+> **Why "ZZZ"?**  
+> `zzz` 是仓库名，也是这台 Agent 的气质：睡着的时候也可靠——空闲时零 CPU、内存约 3 MB，像睡着了一样安静；被叫醒时，第一行代码就干活。  
+> 项目原名 **Zeroth**，诞生于一次彻底的归零：放弃在既有图纸上修修补补的惯性，把历史包袱、臃肿抽象和多余遥测一并清零，从第 `0` 行开始重建二十余个独立模块，只为让终端里的 Agent 回到最本真的状态——极轻、极静、空闲如零，且从第一行起便完全属于自己。
 
 ## 模型接入
 
