@@ -521,7 +521,7 @@ impl Conversation {
                 .set_user_instructions(project_doc::load_user_instructions_on_demand(&cwd));
             if !self.app.memory_frozen {
                 self.app
-                    .set_memory(super::config::load_memory_on_demand(&cwd));
+                    .set_memory(super::config::load_memory_for_task(&cwd, &turn.prompt));
                 self.app.memory_frozen = true;
             }
         }

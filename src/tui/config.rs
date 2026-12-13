@@ -1017,8 +1017,7 @@ fn rekey_by_identity<V>(
     current: &str,
 ) -> bool {
     let (current_id, _) = super::resume::resolve_project_identity(Path::new(current));
-    let known =
-        super::resume::known_project_identities(super::resume::sessions_root().as_deref());
+    let known = super::resume::known_project_identities(super::resume::sessions_root().as_deref());
     rekey_by_identity_with(projects, current, &current_id, &known)
 }
 
@@ -1063,8 +1062,7 @@ pub(crate) fn load_settings_file_for(path: Option<&Path>, cwd: &Path) -> Setting
     let cwd_str = cwd.display().to_string();
     let moved = rekey_project_entries(&mut file.projects, &cwd_str)
         || rekey_by_identity(&mut file.projects, &cwd_str);
-    if moved && let Some(path) = path
-    {
+    if moved && let Some(path) = path {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -1389,6 +1387,42 @@ pub(crate) fn load_memory_on_demand(cwd: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
+/// Task-aware variant: over the inline threshold, inject only the entries
+/// relevant to `task` (hard byte budget per file) instead of a bare index.
+/// Under the threshold the full section is inlined as before. Called once
+/// per session (the snapshot is then frozen), so the system prefix never
+/// changes mid-session.
+pub(crate) fn load_memory_for_task(cwd: &Path, task: &str) -> Option<String> {
+    let home = zeroth_model::paths::home_dir();
+    migrate_project_memory_if_needed(cwd, home.as_deref());
+    let cfg = config_home();
+    let budget = memory_budget();
+    let full = load_memory_in(cwd, home.as_deref(), cfg.as_deref(), budget)?;
+    if full.len() <= memory_inline_threshold(budget) {
+        return Some(full);
+    }
+    let project_path = project_memory_file_at(cwd, home.as_deref());
+    let user_path = user_memory_file_in(cfg.as_deref());
+    let mut parts: Vec<String> = Vec::new();
+    for (scope, path) in [
+        (
+            zeroth::agent_memory::Scope::Project,
+            project_path.as_deref(),
+        ),
+        (zeroth::agent_memory::Scope::User, user_path.as_deref()),
+    ] {
+        let Some(path) = path else { continue };
+        let Some(text) = std::fs::read_to_string(path).ok() else {
+            continue;
+        };
+        if let Some(section) = zeroth::agent_memory::memory_recall_section(scope, path, &text, task)
+        {
+            parts.push(section);
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
 /// [`load_memory_on_demand`] with explicit paths and budget — the reduced seam
 /// the tests drive.
 fn load_memory_in(
@@ -1483,7 +1517,10 @@ fn remember_in(
     // Compaction can only make room by dropping older items. If the entry just
     // written didn't survive, refuse the write — reporting success while
     // discarding what was just said would be a lie.
-    if budget != 0 && (fitted.text.len() > budget || !fitted.text.contains(entry.trim())) {
+    if budget != 0
+        && (fitted.text.len() > zeroth::agent_memory::canonical_cap(budget)
+            || !fitted.text.contains(entry.trim()))
+    {
         return Err(zeroth::i18n::tui::memory_full().to_string());
     }
     let note = if fitted.dropped > 0 {
@@ -1632,7 +1669,9 @@ mod tests {
             _ => None,
         };
         let mut m: std::collections::BTreeMap<String, u32> =
-            [("/old".into(), 1), ("/other".into(), 2)].into_iter().collect();
+            [("/old".into(), 1), ("/other".into(), 2)]
+                .into_iter()
+                .collect();
         assert!(rekey_project_entries_with(&mut m, "/new", fp));
         assert_eq!(m.get("/new"), Some(&1));
         assert!(!m.contains_key("/old"));
@@ -1709,32 +1748,59 @@ mod tests {
         }
     }
 
-        #[test]
+    #[test]
     fn stored_identity_rekeys_a_vanished_old_path() {
         let mut projects = std::collections::BTreeMap::new();
         projects.insert("/gone/old".to_string(), "kept");
         let known = vec![
-            (std::path::PathBuf::from("/gone/old"), "git-remote:example.com/repo".to_string()),
-            (std::path::PathBuf::from("/elsewhere"), "git-remote:example.com/other".to_string()),
+            (
+                std::path::PathBuf::from("/gone/old"),
+                "git-remote:example.com/repo".to_string(),
+            ),
+            (
+                std::path::PathBuf::from("/elsewhere"),
+                "git-remote:example.com/other".to_string(),
+            ),
         ];
-        assert!(rekey_by_identity_with(&mut projects, "/new/home", "git-remote:example.com/repo", &known));
+        assert!(rekey_by_identity_with(
+            &mut projects,
+            "/new/home",
+            "git-remote:example.com/repo",
+            &known
+        ));
         assert_eq!(projects.get("/new/home"), Some(&"kept"));
         assert!(!projects.contains_key("/gone/old"));
         let mut p2 = std::collections::BTreeMap::new();
         p2.insert("/gone/old".to_string(), 1);
-        assert!(!rekey_by_identity_with(&mut p2, "/new/home", "path:/new/home", &known));
+        assert!(!rekey_by_identity_with(
+            &mut p2,
+            "/new/home",
+            "path:/new/home",
+            &known
+        ));
         let mut p3 = std::collections::BTreeMap::new();
         p3.insert("/gone/old".to_string(), 1);
         p3.insert("/gone/older".to_string(), 2);
         let known3 = vec![
-            (std::path::PathBuf::from("/gone/old"), "git-remote:example.com/repo".to_string()),
-            (std::path::PathBuf::from("/gone/older"), "git-remote:example.com/repo".to_string()),
+            (
+                std::path::PathBuf::from("/gone/old"),
+                "git-remote:example.com/repo".to_string(),
+            ),
+            (
+                std::path::PathBuf::from("/gone/older"),
+                "git-remote:example.com/repo".to_string(),
+            ),
         ];
-        assert!(!rekey_by_identity_with(&mut p3, "/new/home", "git-remote:example.com/repo", &known3));
+        assert!(!rekey_by_identity_with(
+            &mut p3,
+            "/new/home",
+            "git-remote:example.com/repo",
+            &known3
+        ));
         assert_eq!(p3.len(), 2);
     }
 
-#[test]
+    #[test]
     fn logout_masks_specific_and_generic_credentials_and_login_restores_resolution() {
         let dir = tempfile::tempdir().unwrap();
         let env_path = dir.path().join(".env");
@@ -1896,10 +1962,16 @@ mod tests {
     #[test]
     fn a_full_file_compacts_keeps_the_new_entry_and_saves_a_backup() {
         let fixture = Layout::new();
-        // The budget fits the skeleton plus one entry; a second one overflows.
-        fixture.remember_with(480, None, &"a".repeat(150)).unwrap();
+        // Canonical cap is 8× the context budget (see `canonical_cap`): size
+        // the budget so the cap fits the skeleton plus one entry, then the
+        // second entry overflows it and compacts.
+        let budget = 60;
+        let cap = zeroth::agent_memory::canonical_cap(budget);
+        fixture
+            .remember_with(budget, None, &"a".repeat(150))
+            .unwrap();
         let (_, note) = fixture
-            .remember_with(480, None, &"b".repeat(150))
+            .remember_with(budget, None, &"b".repeat(150))
             .expect("the second write compacts rather than refuses");
         let note = note.expect("compaction reports what it dropped");
         assert!(
@@ -1908,7 +1980,7 @@ mod tests {
         );
 
         let seen = std::fs::read_to_string(fixture.project_file()).unwrap();
-        assert!(seen.len() <= 480, "{}", seen.len());
+        assert!(seen.len() <= cap, "{}", seen.len());
         assert!(
             !seen.contains(&"a".repeat(150)),
             "the oldest entry made room"
