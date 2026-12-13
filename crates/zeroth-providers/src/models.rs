@@ -231,6 +231,28 @@ pub fn merge_static(listed: Vec<ModelEntry>, statics: Vec<ModelEntry>) -> Vec<Mo
     out
 }
 
+/// Overlay only the static reasoning ladder/`can_disable` onto fetched rows.
+/// The full-row `merge_static` above would also overwrite vision/context/
+/// max_output the server advertised fresh — a stale static row must not
+/// shadow those. What the file *does* own is the ladder: `providers.toml`
+/// probes what the endpoint actually accepts (e.g. Muse advertises only
+/// `["low"]` while accepting the full ladder), and `fetch_models` is the
+/// production path pickers read, so the overlay has to happen here.
+pub fn apply_static_reasoning(
+    mut listed: Vec<ModelEntry>,
+    statics: &[ModelEntry],
+) -> Vec<ModelEntry> {
+    for entry in &mut listed {
+        let Some(row) = statics.iter().find(|row| row.id == entry.id) else {
+            continue;
+        };
+        if let Some(reasoning) = &row.reasoning {
+            entry.reasoning = Some(reasoning.clone());
+        }
+    }
+    listed
+}
+
 /// Convert one listing record into a [`ModelEntry`], or `None` when it has no
 /// usable string id — skipped, never fatal, because aggregator lists contain
 /// the occasional malformed row.
@@ -1041,7 +1063,9 @@ pub fn fetch_models(cfg: &ModelConfig, cancel: &CancelToken) -> Result<Vec<Model
         .base
         .clone()
         .unwrap_or_else(|| cfg.api_model_base.clone());
-    wire.parse_listing(&client, cfg, &auth, &base, &body, cancel)
+    let listed = wire.parse_listing(&client, cfg, &auth, &base, &body, cancel)?;
+    let statics = static_entries(&cfg.provider_id, &cfg.static_models);
+    Ok(apply_static_reasoning(listed, &statics))
 }
 
 /// Perform one listing GET and return its body, with the caller's identity
@@ -2103,6 +2127,46 @@ mod tests {
         let names: Vec<&str> = rows.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(names, ["qwen3-8b"]);
         assert_eq!(*seen.lock().unwrap(), ["/api/v1/models", "/v1/models"]);
+    }
+
+    #[test]
+    fn static_reasoning_ladder_overlays_fetched_rows_only() {
+        let fetched = ModelEntry {
+            id: "meta/muse-ember-1.1".into(),
+            provider: "commandcode".into(),
+            display_name: "Muse Ember".into(),
+            reasoning: Some(ReasoningSupport {
+                efforts: vec![ReasoningEffort::Low],
+                can_disable: true,
+                default_effort: None,
+            }),
+            vision: Some(true),
+            context: Some(200_000),
+            max_output: None,
+            service_tiers: Vec::new(),
+        };
+        let row = crate::config::ProviderModel {
+            id: "meta/muse-ember-1.1".into(),
+            name: None,
+            vision: None,
+            reasoning: ["low", "medium", "high", "xhigh", "max"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            reasoning_off: Some(false),
+            context: None,
+            max_output: None,
+            wire_api: None,
+        };
+        let statics = static_entries("commandcode", std::slice::from_ref(&row));
+        let out = apply_static_reasoning(vec![fetched.clone()], &statics);
+        assert_eq!(out.len(), 1);
+        let reasoning = out[0].reasoning.as_ref().unwrap();
+        assert_eq!(reasoning.efforts.len(), 5);
+        assert!(!reasoning.can_disable);
+        // Non-reasoning fetched facts survive the overlay.
+        assert_eq!(out[0].vision, fetched.vision);
+        assert_eq!(out[0].context, fetched.context);
     }
 
     #[test]

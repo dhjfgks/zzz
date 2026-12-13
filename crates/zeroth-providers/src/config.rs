@@ -458,7 +458,10 @@ impl ProvidersFile {
             || static_row(provider, &self.models, &selection.model)
                 .is_some_and(|row| !row.reasoning.is_empty());
 
+        let mut static_models = self.models.clone();
+        static_models.extend(provider.models.iter().cloned());
         Some(ModelConfig {
+            static_models,
             provider_id: selection.provider_id.clone(),
             provider_name: provider.name.clone(),
             model: selection.model.clone(),
@@ -886,6 +889,11 @@ pub struct RouteKey {
 /// Everything a client needs to make a request.
 #[derive(Debug, Clone, Default)]
 pub struct ModelConfig {
+    /// Static `[[models]]`/provider rows for this provider (shared first,
+    /// block rows after). The picker overlays their reasoning ladder onto
+    /// fetched rows — the server's advertised ladder loses to the file's,
+    /// which is the owner's probe of what the endpoint actually accepts.
+    pub static_models: Vec<ProviderModel>,
     pub provider_id: String,
     pub provider_name: String,
     pub model: String,
@@ -948,6 +956,7 @@ impl ModelConfig {
     #[must_use]
     pub fn fallback() -> Self {
         Self {
+            static_models: Vec::new(),
             provider_id: "openai".into(),
             provider_name: "OpenAI".into(),
             model: "gpt-4o-mini".into(),
@@ -1138,7 +1147,10 @@ api_base = "https://api.groq.com/openai/v1"
             .model_config(&pick("commandcode", "meta/muse-ember-1.1"))
             .expect("the static row resolves");
         assert_eq!(muse.wire_api, WireApi::Chat);
-        assert!(muse.thinks, "the verified low..max ladder is offered (no off)");
+        assert!(
+            muse.thinks,
+            "the verified low..max ladder is offered (no off)"
+        );
     }
 
     #[test]
