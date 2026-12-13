@@ -55,7 +55,7 @@ open_picker() {
 	confirm_palette
 }
 
-launch "$S110" 90 30 "$app"
+launch -e "$S110" 90 30 "$app"
 ask_palette
 echo "==== Phase 110: the palette filtered to /spinner ===="
 printf '%s\n' "$frame"
@@ -143,7 +143,7 @@ tmux kill-session -t "$S110" 2>/dev/null
 
 # A fresh process on the same config home opens seated on dots, wearing the ✓
 # the bootstrap seed put there.
-launch "$S110" 90 30 "$app"
+launch -e "$S110" 90 30 "$app"
 open_picker
 echo "==== Phase 110: a fresh launch keeps the saved style ===="
 printf '%s\n' "$frame"

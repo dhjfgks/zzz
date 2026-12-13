@@ -19,7 +19,7 @@ sid="${S}_bandpreview"
 # 用 ZEROTH_CHUNK_DELAY_MS=120 让表格慢流，等待时间足够打开 band。
 for band_key in "/" "?" "@s"; do
 	tmux kill-session -t "$sid" 2>/dev/null
-	launch "$sid" 51 24 "env $CFG_ENV_NOHIST ZEROTH_CHUNK_DELAY_MS=120 $BIN"
+	launch -e "$sid" 51 24 "env $CFG_ENV_NOHIST ZEROTH_CHUNK_DELAY_MS=120 $BIN"
 	submit "$sid" "response again but now with table"
 
 	# 全屏的主会话没有独立的预览槽：流式回复就在会话窗口里，窗口自动锚在

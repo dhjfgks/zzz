@@ -28,11 +28,12 @@ po_round_trip() {
 	local sess="$1" rows="$2" cue="$3" label="$4"
 	local before screen_open restored_o restored_d sb_restored
 
-	launch -n "$sess" 100 "$rows" "$APP_PERM"
+	launch -n -e "$sess" 100 "$rows" "$APP_PERM"
 	sleep 0.4
 	submit "$sess" "$cue"
 	if ! wait_for 12 "$sess" -F "Do you want to create"; then
 		fail "($label) the permission prompt never showed"
+		dump "($label) pane when the prompt was expected" "$(pane "$sess")"
 		tmux kill-session -t "$sess" 2>/dev/null
 		return
 	fi

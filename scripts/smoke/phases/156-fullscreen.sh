@@ -264,6 +264,12 @@ tmux new-session -d -s "$S_NOSIDE" -x 140 -y 30 "$APP_ABS"
 if ! wait_for 10 "$S_NOSIDE" -E '^❯'; then
 	fail "the fullscreen fixture never came up"
 fi
+# 共享 cfg 里留有未结算会话时启动会先弹恢复 picker（docs/state/resume.md），
+# 关掉它再看 welcome hero。
+if tmux capture-pane -p -t "$S_NOSIDE" | grep -qF "R E S U M E"; then
+	tmux send-keys -t "$S_NOSIDE" Escape
+	wait_for 10 "$S_NOSIDE" -E '^❯' || fail "the welcome screen never came up after dismissing recovery"
+fi
 noside="$(tmux capture-pane -p -t "$S_NOSIDE")"
 echo "==== Phase 156: captured pane (140 columns — no sidebar) ===="
 printf '%s\n' "$noside" | sed -n '1,9p'

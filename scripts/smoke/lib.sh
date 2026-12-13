@@ -511,18 +511,23 @@ dump() {
 # ---------------------------------------------------------------------------
 # Driving the app.
 # ---------------------------------------------------------------------------
-# launch [-c DIR] [-w PATTERN | -n] SESSION COLS ROWS [COMMAND]
+# launch [-c DIR] [-w PATTERN | -n] [-e] SESSION COLS ROWS [COMMAND]
 #   Start a tmux session of the given size running COMMAND (default $APP),
 #   then wait for the composer prompt `❯` at the start of a row rather than
 #   sleeping a fixed 0.4s and hoping. -w waits for another grep -E pattern;
-#   -n skips the wait entirely (a shell pane, a --help run).
+#   -n skips the wait entirely (a shell pane, a --help run). -e dismisses
+#   the startup recovery picker (docs/state/resume.md): a relaunch whose
+#   config home still holds an unsettled session opens it over the
+#   composer, and Escape leaves a fresh conversation. Phases that test
+#   that picker itself (170) launch without -e.
 launch() {
-	local cwd="" needle='^❯' flag
-	while getopts ':c:w:n' flag; do
+	local cwd="" needle='^❯' flag escape_picker=0
+	while getopts ':c:w:ne' flag; do
 		case "$flag" in
 		c) cwd="$OPTARG" ;;
 		w) needle="$OPTARG" ;;
 		n) needle="" ;;
+		e) escape_picker=1 ;;
 		*) ;;
 		esac
 	done
@@ -537,6 +542,28 @@ launch() {
 	if [ -n "$needle" ]; then
 		if ! wait_for "$SMOKE_STARTUP_WAIT" "$sess" -E "$needle"; then
 			fail "the app never came up in session $sess (no '$needle' within ${SMOKE_STARTUP_WAIT}s)"
+			return 1
+		fi
+	fi
+	if [ "$escape_picker" = 1 ]; then
+		local try composer_seen=0
+		for try in $(seq 1 50); do
+			local shot
+			shot="$(pane "$sess" 2>/dev/null)"
+			if printf '%s' "$shot" | grep -qF "R E S U M E"; then
+				tmux send-keys -t "$sess" Escape
+				break
+			elif printf '%s' "$shot" | grep -qE '^❯'; then
+				# The first frame paints the composer before the picker
+				# overlay lands on it; two sightings 0.1s apart mean the
+				# screen settled without a picker.
+				composer_seen=$((composer_seen + 1))
+				[ "$composer_seen" -ge 2 ] && break
+			fi
+			sleep 0.1
+		done
+		if ! wait_for "$SMOKE_STARTUP_WAIT" "$sess" -E '^❯'; then
+			fail "the composer never came back in session $sess after dismissing the recovery picker"
 			return 1
 		fi
 	fi
