@@ -83,6 +83,7 @@ impl ConfigSpec {
 
     fn build(self) -> ModelConfig {
         ModelConfig {
+            static_models: Vec::new(),
             provider_id: self.provider,
             provider_name: self.name,
             model: self.model,

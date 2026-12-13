@@ -3863,7 +3863,7 @@ checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
 
 [[package]]
 name = "zeroth"
-version = "0.0.0-dev.20261214.1"
+version = "0.0.0-dev.20261214.2"
 dependencies = [
  "chrono",
  "crossterm",
