@@ -63,6 +63,9 @@ pub(crate) struct ModelSession {
     /// Web 工具的搜索状态（`docs/tools/web-search.md`）——持有它，好让每次
     /// 重建都重新附加同一张 cooldown 表。
     pub(crate) web_search: Option<std::sync::Arc<zeroth::web::walk::Search>>,
+    /// 已连接的 MCP 服务器（`docs/tools/mcp.md`）：`Some` 时其工具进目录
+    /// 并可执行；`/mcp trust` 批准后由 `set_mcp` 换入新注册表。
+    pub(crate) mcp: Option<std::sync::Arc<zeroth_mcp::McpRegistry>>,
     /// provider 表：内置项叠加用户自己的 `providers.toml`，
     /// 或者仅使用 `ZEROTH_PROVIDERS_FILE`（`docs/providers/user-providers.md`）。
     /// 每当 `/login` 或 `/model` 打开时重新读取，因此会话中途新增的
@@ -258,6 +261,7 @@ impl ModelSession {
         round_budget: Option<&zeroth::llm::agent::RoundBudget>,
         host: Option<&super::host::Host>,
         work_dir: Option<&zeroth::workdir::WorkDir>,
+        mcp: Option<&std::sync::Arc<zeroth_mcp::McpRegistry>>,
     ) -> Self {
         let (providers, provider_issues) = match host {
             Some(host) => (host.providers.clone(), host.provider_issues.clone()),
@@ -462,6 +466,7 @@ impl ModelSession {
                 None,
                 work_dir,
                 memory_enabled,
+                mcp,
             )),
             (None, None) => {
                 // The subagent registry rides along with the dummy too: the
@@ -525,6 +530,7 @@ impl ModelSession {
         });
         Self {
             web_search: web_search.cloned(),
+            mcp: mcp.cloned(),
             providers,
             provider_issues,
             home: home.map(Path::to_path_buf),
@@ -979,11 +985,31 @@ impl ModelSession {
             self.wakeup.as_ref(),
             self.work_dir.as_ref(),
             self.memory_enabled,
+            self.mcp.as_ref(),
         );
         self.backend = Box::new(backend.with_fallback(self.fallback.clone()));
     }
 
     /// 备用端只使用自己的凭证，绝不将主端通用密钥转交给另一个地址。
+    /// 换入新连上的 MCP 注册表并重建后端（`/mcp trust` 批准后）：工具目录
+    /// 随之刷新，下一回合即可调用。
+    pub(crate) fn set_mcp(&mut self, registry: Option<std::sync::Arc<zeroth_mcp::McpRegistry>>) {
+        self.mcp = registry;
+        if let Some(cfg) = self.title_model_config() {
+            self.rebuild_backend(cfg);
+        }
+    }
+
+    /// 本次会话的工作目录（信任审查拼接 `.mcp.json` 路径用）。
+    pub(crate) fn work_dir(&self) -> Option<&zeroth::workdir::WorkDir> {
+        self.work_dir.as_ref()
+    }
+
+    /// 当前 MCP 注册表（`/mcp` 状态显示用）；没有服务器连着时为 `None`。
+    pub(crate) fn mcp_registry(&self) -> Option<&std::sync::Arc<zeroth_mcp::McpRegistry>> {
+        self.mcp.as_ref()
+    }
+
     pub(crate) fn configure_fallback(&mut self, provider: &str, model: &str) -> Result<(), String> {
         let key = config::key_env_name(&self.providers, provider);
         if !self.real_backend

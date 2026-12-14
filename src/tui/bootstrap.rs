@@ -489,6 +489,23 @@ impl<'t> Session<'t> {
 
         // The reply backend and everything that selects it (docs/providers/llm.md).
         let _t = super::timing::TimingGuard::new("startup.model");
+        // MCP 客户端（`docs/tools/mcp.md`）：用户配置直接加载；项目
+        // `.mcp.json` 只有指纹已被信任时才连，其余等启动审查里决定。
+        let (mcp_registry, mcp_notes) = match config_home.as_deref() {
+            Some(home) => {
+                let project_config = cwd.join(".mcp.json");
+                let trusted = zeroth_mcp::project_mcp_trusted(home, &project_config);
+                let (registry, notes) = zeroth_mcp::load_registry(
+                    Some(&home.join("mcp.json")),
+                    Some(&project_config),
+                    trusted,
+                );
+                let option = (!registry.is_empty()).then(|| std::sync::Arc::new(registry));
+                (option, notes)
+            }
+            None => (None, Vec::new()),
+        };
+
         let mut models = ModelSession::resolve(
             &cwd,
             home.as_deref(),
@@ -508,6 +525,7 @@ impl<'t> Session<'t> {
             round_budget.as_ref(),
             host,
             Some(&work_dir),
+            mcp_registry.as_ref(),
         );
 
         // The `@` file-search pipeline (docs/input/file-search.md): a background worker
@@ -705,6 +723,11 @@ impl<'t> Session<'t> {
         // `search.toml` (or the shipped file) could not be used — say which
         // key or which file, the way the provider file does
         // (`docs/tools/web-search.md` *Configuration*).
+        // MCP 加载的第一个问题（配置读坏或服务器没连上）用 toast 说一句；
+        // 完整列表在 `/mcp` 里看。
+        if let Some(note) = mcp_notes.first() {
+            session.toast(note.clone(), ToastKind::Error);
+        }
         if let Some(issue) = web_issue {
             session.toast(issue, ToastKind::Error);
         }

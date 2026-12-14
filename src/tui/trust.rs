@@ -338,13 +338,129 @@ impl Session<'_> {
     pub(crate) fn review_pages(&self, hooks: bool) -> Vec<ReviewPage> {
         let home = zeroth_model::paths::home_dir();
         let mut pages = Vec::new();
-        if !hooks || !self.conversation.models.hooks_enabled() {
-            return pages;
+        if hooks
+            && self.conversation.models.hooks_enabled()
+            && let Some(page) = self.trust.hooks_page(home.as_deref())
+        {
+            pages.push(page);
         }
-        if let Some(page) = self.trust.hooks_page(home.as_deref()) {
+        if let Some(page) = self.mcp_page(home.as_deref()) {
             pages.push(page);
         }
         pages
+    }
+
+    /// The project MCP page for the startup review: project-declared MCP
+    /// servers waiting for trust (`docs/tools/mcp.md`). None when the
+    /// project config declares no servers or its fingerprint is already
+    /// trusted. With `hooks == false` (the `/hooks` request) MCP is not
+    /// offered — the caller asks for hooks only; startup passes `true`.
+    pub(crate) fn mcp_page(&self, home: Option<&Path>) -> Option<ReviewPage> {
+        let home = home?;
+        let project_config = self
+            .conversation
+            .models
+            .work_dir()?
+            .path()
+            .join(".mcp.json");
+        let (servers, _) = zeroth_mcp::config::read_config(&project_config);
+        if servers.is_empty() || zeroth_mcp::project_mcp_trusted(home, &project_config) {
+            return None;
+        }
+        let fingerprint = zeroth_mcp::config::config_fingerprint(&servers);
+        let items: Vec<ReviewItem> = servers
+            .iter()
+            .map(|server| {
+                let detail = match &server.transport {
+                    zeroth_mcp::McpTransportConfig::Stdio { command, args, .. } => {
+                        let mut line = command.clone();
+                        if !args.is_empty() {
+                            line.push(' ');
+                            line.push_str(&args.join(" "));
+                        }
+                        vec![line]
+                    }
+                    zeroth_mcp::McpTransportConfig::Http { url, .. } => vec![url.clone()],
+                };
+                ReviewItem {
+                    key: ReviewKey::McpServer {
+                        source: project_config.display().to_string(),
+                        fingerprint: fingerprint.clone(),
+                    },
+                    title: format!("MCP server · {}", server.name),
+                    detail,
+                    change: None,
+                    checked: true,
+                }
+            })
+            .collect();
+        Some(ReviewPage::new(
+            ReviewKind::McpServers,
+            vec![ReviewSection {
+                scope: Some("Project".to_string()),
+                path: project_config.display().to_string(),
+                items,
+            }],
+        ))
+    }
+
+    /// (Re)connect the MCP servers — user config plus the project config
+    /// once trusted — and swap the registry into the backend
+    /// (`/mcp trust`, after a startup-review approval, `docs/tools/mcp.md`).
+    pub(crate) fn reload_mcp(&mut self) {
+        let Some(home) = zeroth_model::paths::home_dir() else {
+            return;
+        };
+        let Some(project_config) = self
+            .conversation
+            .models
+            .work_dir()
+            .map(|dir| dir.path().join(".mcp.json"))
+        else {
+            return;
+        };
+        let trusted = zeroth_mcp::project_mcp_trusted(&home, &project_config);
+        let (registry, notes) =
+            zeroth_mcp::load_registry(Some(&home.join("mcp.json")), Some(&project_config), trusted);
+        if let Some(note) = notes.first() {
+            self.toast(note.clone(), ToastKind::Error);
+        }
+        let option = (!registry.is_empty()).then(|| std::sync::Arc::new(registry));
+        self.conversation.models.set_mcp(option);
+    }
+
+    /// Record trust for the checked project MCP keys and reconnect
+    /// (`docs/tools/mcp.md`). Mirrors the hooks arm of
+    /// [`apply_review_answer`](Self::apply_review_answer).
+    fn apply_mcp_answer(&mut self, answer: &ReviewAnswer) -> Result<(), String> {
+        if !answer.confirmed {
+            return Ok(());
+        }
+        let Some(home) = zeroth_model::paths::home_dir() else {
+            return Err("no home directory".to_string());
+        };
+        let mut outcome = Ok(());
+        for (key, checked) in &answer.choices {
+            let (
+                ReviewKey::McpServer {
+                    source,
+                    fingerprint,
+                },
+                true,
+            ) = (key, checked)
+            else {
+                continue;
+            };
+            if let Err(error) =
+                zeroth_mcp::config::record_trust(&home, Path::new(source), fingerprint)
+            {
+                outcome = Err(error.to_string());
+            }
+        }
+        if outcome.is_ok() {
+            self.reload_mcp();
+        }
+        outcome
     }
 
     /// Open the startup review over everything awaiting a decision, holding
@@ -372,6 +488,7 @@ impl Session<'_> {
     pub(crate) fn apply_review_answer(&mut self, answer: ReviewAnswer) {
         let outcome = match answer.kind {
             ReviewKind::Hooks => self.apply_hooks_answer(&answer),
+            ReviewKind::McpServers => self.apply_mcp_answer(&answer),
         };
         if let Err(error) = outcome {
             self.toast(error, ToastKind::Error);

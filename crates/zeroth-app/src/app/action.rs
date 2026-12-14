@@ -495,4 +495,7 @@ pub enum Action {
     Loop(crate::app::LoopCommand),
     /// Start, stop, or show help for `/goal`.
     Goal(crate::app::GoalCommand),
+    /// Run `/mcp [status|trust]` (the rest of the line verbatim): show the
+    /// connected MCP servers, or trust the project `.mcp.json`.
+    Mcp(String),
 }

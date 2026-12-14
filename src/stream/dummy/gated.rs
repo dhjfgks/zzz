@@ -37,6 +37,8 @@ pub(in crate::stream) fn unattended_refusal(
             "bashsend",
             serde_json::json!({ "session_id": request.target }),
         ),
+        // MCP 工具：目标就是完整工具名，参数原样透传。
+        PermissionKind::Mcp => (request.target.as_str(), serde_json::json!(request.detail)),
     };
     crate::permission::UnattendedRefusal {
         request: request.clone(),

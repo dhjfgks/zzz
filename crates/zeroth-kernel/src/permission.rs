@@ -153,6 +153,9 @@ impl PermissionRules {
                 .detail
                 .as_deref()
                 .is_some_and(|command| self.allows_command(command)),
+            // MCP 工具的长期授权按服务器范围记在门上（`PermissionGate`），不进
+            // 持久规则——外部服务器不在工作区里，没有值得落盘的范围。
+            PermissionKind::Mcp => false,
         }
     }
 
@@ -173,7 +176,7 @@ impl PermissionRules {
         match request.kind {
             // 会话的许可不是持久规则：门自己把它记在内存里
             // （[`PermissionGate::remember`]），`permissions.json` 不添一笔。
-            PermissionKind::Session => {}
+            PermissionKind::Session | PermissionKind::Mcp => {}
             PermissionKind::Write | PermissionKind::Edit => self.mode = PermissionMode::Edit,
             PermissionKind::Bash => self.remember_command(&request.target),
         }
@@ -411,6 +414,10 @@ struct GateInner {
     /// 用户永久批准了输入的交互会话（“这个会话别再问”）——只存内存里的 id：会话
     /// 随进程结束，它的 id 对下一次运行毫无意义。
     sessions: HashSet<String>,
+    /// 用户对某个 MCP 服务器选了“别再问”（`docs/tools/mcp.md`）——按服务器名
+    /// 键控，只存内存：服务器自报只读的工具本就不问，其余工具在手动模式下
+    /// 每个都要问，这一档让长期决定按服务器范围生效（与 `sessions` 同源）。
+    mcp_servers: HashSet<String>,
     /// 会话的工作区根：`write`/`edit` 落在它之外时，即使在 `auto`/`edit` 模式下
     /// 也要问项目（`docs/state/permissions.md`）。`None` 保持旧姿态——没有工作区
     /// 的门（测试、从未设置过的调用方）不限制路径。
@@ -470,7 +477,11 @@ impl PermissionGate {
         let inner = self.lock();
         let covered = inner.rules.allows(request)
             || (request.kind == PermissionKind::Session
-                && inner.sessions.contains(&request.target));
+                && inner.sessions.contains(&request.target))
+            || (request.kind == PermissionKind::Mcp
+                && inner
+                    .mcp_servers
+                    .contains(zeroth_model::permission::mcp_scope(&request.target)));
         // 路径牢笼：工作区之外的文件改动即使在 `auto`/`edit` 模式下也必须走提示
         // （无人值守时走拒绝）。克隆来的仓库里的 AGENTS.md 可以诱导一次对
         // `~/.bashrc`、`.git/hooks/*` 或 `authorized_keys` 的静默写入；模式的
@@ -498,6 +509,11 @@ impl PermissionGate {
         match request.kind {
             PermissionKind::Session => {
                 inner.sessions.insert(request.target.clone());
+            }
+            PermissionKind::Mcp => {
+                inner
+                    .mcp_servers
+                    .insert(zeroth_model::permission::mcp_scope(&request.target).to_string());
             }
             _ => inner.rules.remember(request),
         }

@@ -702,10 +702,12 @@ fn safe_stream_boundary(text: &str) -> Option<usize> {
         clean_at.push(fence.is_none() && !math);
         match fence {
             Some((c, n)) => {
-                if let Some((c2, n2)) = fence_run(line) {
-                    if c2 == c && n2 >= n && line.trim().trim_matches(c as char).trim().is_empty() {
-                        fence = None;
-                    }
+                if let Some((c2, n2)) = fence_run(line)
+                    && c2 == c
+                    && n2 >= n
+                    && line.trim().trim_matches(c as char).trim().is_empty()
+                {
+                    fence = None;
                 }
             }
             None if math => {

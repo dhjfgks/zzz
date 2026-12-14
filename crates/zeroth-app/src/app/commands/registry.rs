@@ -221,6 +221,11 @@ pub enum CommandEffect {
     Loop,
     /// Work iteratively toward a `/goal`.
     Goal,
+    /// Show or manage the connected MCP servers (`/mcp`,
+    /// `docs/tools/mcp.md`): status, tools, trust for the project
+    /// config. Works mid-turn like `/skills` — it only reads (and,
+    /// for `trust`, rebuilds) the backend, never the running turn.
+    Mcp,
 }
 
 /// One entry in the slash-command palette: how it shows (`name`/`description`)
@@ -458,6 +463,11 @@ pub const COMMANDS: &[SlashCommand] = &[
         "goal",
         "Work iteratively toward a goal",
         CommandEffect::Goal,
+    ),
+    SlashCommand::builtin(
+        "mcp",
+        "Connected MCP servers and their tools",
+        CommandEffect::Mcp,
     ),
     SlashCommand::builtin_with_aliases("quit", &["exit"], "Exit the app", CommandEffect::Quit),
 ];

@@ -199,6 +199,8 @@ pub fn agent_busy(run: &AgentRun) -> bool {
 fn permission_message(request: &PermissionRequest, paths: &PathDisplay) -> String {
     let subject = match request.kind {
         PermissionKind::Write | PermissionKind::Edit => paths.display(&request.target),
+        // MCP 工具名（`mcp__<server>__<tool>`）原样，目标里就是全名。
+        PermissionKind::Mcp => request.target.clone(),
         PermissionKind::Bash => request.target.clone(),
         PermissionKind::Session => request
             .detail

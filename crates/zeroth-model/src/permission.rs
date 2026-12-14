@@ -20,6 +20,11 @@ pub enum PermissionKind {
     /// covers this input too — `python3 *` already trusts the program with
     /// anything.
     Session,
+    /// 一次调用外部 MCP 服务器的工具（`mcp__<server>__<tool>`，
+    /// `docs/tools/mcp.md`）。`target` 是完整工具名——长期授权按服务器范围
+    /// 记住（见 [`mcp_scope`]）；`body` 是参数的 JSON；`detail` 是工具描述。
+    /// 服务器自报只读的工具不会走到这里（见 kernel 的审批接缝）。
+    Mcp,
 }
 
 /// A tool call that is blocked awaiting the user's yes or no.
@@ -211,7 +216,18 @@ pub fn title(kind: PermissionKind) -> &'static str {
         PermissionKind::Edit => app::permission_title_edit(),
         PermissionKind::Bash => app::permission_title_bash(),
         PermissionKind::Session => app::permission_title_session(),
+        PermissionKind::Mcp => app::permission_title_mcp(),
     }
+}
+
+/// The server name inside an MCP tool's full name (`mcp__<server>__<tool>`
+/// → `<server>`) — the scope "don't ask again" remembers for that server.
+/// A name that does not parse scopes to itself.
+pub fn mcp_scope(full_name: &str) -> &str {
+    full_name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+        .map_or(full_name, |(server, _)| server)
 }
 
 /// The final component of `path`, which is the name the question mentions.
@@ -229,6 +245,7 @@ pub fn question(request: &PermissionRequest) -> String {
         PermissionKind::Edit => app::permission_question_edit(file_name(&request.target)),
         PermissionKind::Bash => app::permission_question_proceed().to_string(),
         PermissionKind::Session => app::permission_question_send_input().to_string(),
+        PermissionKind::Mcp => app::permission_question_mcp(&request.target),
     }
 }
 
@@ -256,6 +273,7 @@ pub fn options(request: &PermissionRequest, _project: Option<&str>) -> [String; 
         // A session is its own scope: its id stays in memory while it runs
         // and never becomes a rule (docs/tools/interactive-shell.md).
         PermissionKind::Session => app::permission_option_remember_session().to_string(),
+        PermissionKind::Mcp => app::permission_option_remember_mcp(mcp_scope(&request.target)),
         PermissionKind::Write | PermissionKind::Edit => {
             app::permission_option_allow_edits().to_string()
         }
@@ -300,6 +318,7 @@ pub fn denied_display(request: &PermissionRequest, feedback: Option<&str>) -> St
         PermissionKind::Edit => app::permission_denied_edit(file_name(&request.target)),
         PermissionKind::Bash => app::permission_denied_command().to_string(),
         PermissionKind::Session => app::permission_denied_input().to_string(),
+        PermissionKind::Mcp => app::permission_denied_mcp(&request.target),
     };
     match trimmed(feedback) {
         Some(text) => format!("{headline}\n{}{text}", amend_display_label()),

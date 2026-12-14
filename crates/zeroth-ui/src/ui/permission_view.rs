@@ -834,8 +834,22 @@ fn painted_option_rows(
     painted
 }
 
-/// The `bash` "don't ask again" label — the stored rule exactly as the option
-/// showed it (`{prefix} *`, or the exact command) — for the boundary's toast
+/// The server name inside an MCP tool's full name (`mcp__<server>__<tool>`
+/// → `<server>`) for the permission toast. Mirrors the gate's remember
+/// option (`docs/tools/mcp.md`).
+#[must_use]
+fn mcp_scope_label(target: &str) -> String {
+    match target.strip_prefix("mcp__") {
+        Some(rest) => match rest.split_once("__") {
+            Some((server, _)) if !server.is_empty() => format!("server {server}"),
+            _ => format!("server {target}"),
+        },
+        None => format!("server {target}"),
+    }
+}
+
+/// The `bash` "don't ask again" label — the stored rule exactly as the
+/// option showed it (`{prefix} *`, or the exact command) — for the boundary's toast
 /// after [`zeroth_model::permission::PermissionDecision::ApproveAlways`].
 #[must_use]
 pub fn permission_remember_label(request: &PermissionRequest) -> String {
@@ -843,5 +857,8 @@ pub fn permission_remember_label(request: &PermissionRequest) -> String {
         PermissionKind::Bash => command_scope(&request.target).display(),
         PermissionKind::Session => permission_session_scope().to_string(),
         PermissionKind::Write | PermissionKind::Edit => permission_edits_scope().to_string(),
+        // MCP 工具的"别再问"按服务器范围存（`docs/tools/mcp.md`）：给
+        // toast 一个与门控选项一致的标签。
+        PermissionKind::Mcp => mcp_scope_label(&request.target),
     }
 }

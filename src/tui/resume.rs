@@ -486,7 +486,6 @@ pub(crate) fn find_session_by_id(root: Option<&Path>, id: &str) -> Result<PathBu
 /// `main` (`docs/cli/cli.md`). It used to fall back to `$HOME` regardless of the
 /// config home, so every session the smoke suite recorded behind its throwaway
 /// config dir landed in the developer's own `/resume` picker.
-
 /// Distinct former cwds recorded in the session index, most recent first —
 /// the candidate old locations for project-memory / per-project-settings
 /// migration after a directory move. Read-only; empty without an index.
@@ -504,7 +503,7 @@ pub(crate) fn known_project_identities(root: Option<&Path>) -> Vec<(PathBuf, Str
 /// The pure half of [`known_project_identities`].
 fn identities_from_index(index: &SessionIndex) -> Vec<(PathBuf, String)> {
     let mut entries: Vec<&IndexEntry> = index.entries.values().collect();
-    entries.sort_by(|a, b| (b.mtime_secs, b.mtime_nanos).cmp(&(a.mtime_secs, a.mtime_nanos)));
+    entries.sort_by_key(|e| std::cmp::Reverse((e.mtime_secs, e.mtime_nanos)));
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for e in entries {

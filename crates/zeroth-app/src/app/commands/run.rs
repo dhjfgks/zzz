@@ -401,6 +401,7 @@ impl App {
             CommandEffect::Quit => Action::Quit,
             CommandEffect::Loop => Action::Loop(LoopCommand::Autonomous),
             CommandEffect::Goal => Action::Goal(GoalCommand::Help),
+            CommandEffect::Mcp => Action::Mcp(String::new()),
         }
     }
 
@@ -414,6 +415,10 @@ impl App {
         };
         let action = match cmd {
             "/loop" => Action::Loop(parse_loop_command(rest)),
+            // `/mcp [status|trust]` — 管理已连接的 MCP 服务器
+            // （`docs/tools/mcp.md`）。只读与重连都在边界层做纯状态
+            // 操作，故回合进行中可用，如 `/skills`。
+            "/mcp" => Action::Mcp(rest.to_string()),
             "/goal" => Action::Goal(parse_goal_command(rest)),
             // Mid-turn the move is refused like /resume: a running turn's tools
             // are resolved on the backend thread on its own schedule, and half

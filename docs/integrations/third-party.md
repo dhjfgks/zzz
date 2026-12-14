@@ -24,15 +24,14 @@
 - `seq` 跨重启的持久化，等 herdr 提供水位查询。
 - 恢复命令后补（会话写盘前先不带）。
 
-### 2. MCP（`docs/tools/mcp.md` 还没有页）
+### 2. MCP 客户端（已完成，见 `docs/tools/mcp.md`）
 
-现状：并行的 MCP 批次在界面里已经按一个单元格收拢，但没有一本完整的协议页，也没有
-端到端验证的服务器 fixture。要做的：
-
-- 一份 `docs/tools/mcp.md`：`stdio` 与 HTTP 两种传输、`initialize` 握手、工具名
-  前缀（避免与内置工具撞名）、结果折叠成一个单元格、失败怎么报。
-- 一个仓库内的最小 MCP 服务器（`tests/support/`）供集成测试；现在只能靠真实
-  服务器验证，等于没有回归。
+`crates/zeroth-mcp/` 是完整的客户端：stdio 与 Streamable HTTP 两种传输、
+`initialize` 握手、`tools/list` 分页、工具以 `mcp__<server>__<tool>` 注入
+工具循环，只读工具免问、其余逐次批准（按服务器记住）。项目 `.mcp.json`
+按内容指纹信任。仓库内最小服务器 `tests/support/mcp_echo_server.py` 供
+`crates/zeroth-mcp/tests/end_to_end.rs` 回归；界面把同批 MCP 调用收拢成一个
+单元格。剩下的边界（服务器回调、断线重连、旧式 SSE 传输）列在协议页末尾。
 
 ### 3. Claude Code 兼容面（只读公开格式）
 

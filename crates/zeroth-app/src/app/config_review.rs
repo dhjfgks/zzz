@@ -16,6 +16,9 @@ use zeroth_model::trust::HookIdentity;
 pub enum ReviewKind {
     /// 等待信任的 hooks：用户自己的与项目里的。
     Hooks,
+    /// 等待信任的项目 MCP 配置（`.mcp.json`）：确认后才会拉起项目声明的
+    /// 服务器子进程（`docs/tools/mcp.md`）。
+    McpServers,
 }
 
 /// 条目身份，边界据此记录答案。
@@ -26,6 +29,9 @@ pub enum ReviewKey {
         source: String,
         identity: HookIdentity,
     },
+    /// 一份项目 `.mcp.json`：配置文件的绝对路径，以及批准时的内容指纹
+    /// （内容一变指纹就对不上，重新询问）。
+    McpServer { source: String, fingerprint: String },
 }
 
 /// 一个待决定的条目。

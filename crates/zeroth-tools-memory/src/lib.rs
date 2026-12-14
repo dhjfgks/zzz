@@ -1110,12 +1110,11 @@ pub fn index_sidecar_path(memory_path: &std::path::Path) -> std::path::PathBuf {
 pub fn load_or_build_index(path: &std::path::Path, text: &str) -> MemoryIndex {
     let fingerprint = memory_fingerprint(text);
     let sidecar = index_sidecar_path(path);
-    if let Ok(raw) = std::fs::read_to_string(&sidecar) {
-        if let Some(index) = MemoryIndex::from_sidecar(&raw, parse_entries(text)) {
-            if index.fingerprint() == fingerprint {
-                return index;
-            }
-        }
+    if let Ok(raw) = std::fs::read_to_string(&sidecar)
+        && let Some(index) = MemoryIndex::from_sidecar(&raw, parse_entries(text))
+        && index.fingerprint() == fingerprint
+    {
+        return index;
     }
     let index = MemoryIndex::build(text);
     let _ = zeroth_fs::fsutil::write_atomic(&sidecar, index.to_sidecar().as_bytes());

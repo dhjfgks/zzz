@@ -17,6 +17,7 @@ members = [
     "crates/zeroth-fs",
     "crates/zeroth-ipc",
     "crates/zeroth-inbox",
+    "crates/zeroth-mcp",
 ]
 default-members = ["."]
 resolver = "3"
@@ -60,6 +61,7 @@ zeroth-app = { path = "crates/zeroth-app" }
 zeroth-host = { path = "crates/zeroth-host" }
 zeroth-ui = { path = "crates/zeroth-ui" }
 zeroth-kernel = { path = "crates/zeroth-kernel" }
+zeroth-mcp = { path = "crates/zeroth-mcp" }
 zeroth-tools = { path = "crates/zeroth-tools" }
 zeroth-state = { path = "crates/zeroth-state" }
 zeroth-fs = { path = "crates/zeroth-fs" }

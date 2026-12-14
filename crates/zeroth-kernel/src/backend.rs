@@ -69,6 +69,10 @@ struct ToolRuntimeContext {
     skills: Option<crate::skills::SkillRegistry>,
     #[cfg(feature = "web-tools")]
     web: Option<std::sync::Arc<zeroth_web::web::walk::Search>>,
+    /// 已连接的 MCP 服务器（`docs/tools/mcp.md`）：规格注入工具目录，调用在
+    /// 执行器与审批接缝路由到同一份注册表。
+    #[cfg(feature = "mcp")]
+    mcp: Option<std::sync::Arc<zeroth_mcp::McpRegistry>>,
     hooks: Arc<dyn HookSink>,
     secrets: Option<zeroth_model::secrets::SecretRegistry>,
     wakeup: Option<zeroth_tools::WakeupSink>,
@@ -95,6 +99,8 @@ impl Default for ToolRuntimeContext {
             skills: None,
             #[cfg(feature = "web-tools")]
             web: None,
+            #[cfg(feature = "mcp")]
+            mcp: None,
             hooks: Arc::new(NoHooks),
             secrets: None,
             wakeup: None,
@@ -261,6 +267,19 @@ impl LlmBackend {
     #[must_use]
     pub fn with_background(mut self, registry: crate::background::BackgroundRegistry) -> Self {
         self.runtime.background = Some(registry);
+        self
+    }
+
+    /// 附加已连接的 MCP 服务器注册表（`docs/tools/mcp.md`）：工具目录随之
+    /// 获得 `mcp__<server>__<tool>` 规格（工具须已启用）。空注册表不附加——
+    /// 给模型下发一堆执行时必然 “unknown MCP tool” 的死规格只浪费上下文。
+    #[cfg(feature = "mcp")]
+    #[must_use]
+    pub fn with_mcp(mut self, mcp: std::sync::Arc<zeroth_mcp::McpRegistry>) -> Self {
+        if self.tools_enabled && !mcp.is_empty() {
+            self.runtime.mcp = Some(mcp);
+            self.sync_tool_specs();
+        }
         self
     }
 
@@ -472,6 +491,10 @@ impl LlmBackend {
         #[cfg(feature = "web-tools")]
         if self.runtime.web.is_some() {
             specs.extend(zeroth_tools::web_specs());
+        }
+        #[cfg(feature = "mcp")]
+        if let Some(registry) = &self.runtime.mcp {
+            specs.extend(registry.specs());
         }
         if self.runtime.wakeup.is_some() {
             specs.push(zeroth_tools::schedule_wakeup_spec());
@@ -895,6 +918,8 @@ impl ReplySource for LlmBackend {
         // `self` 绝不能逸出到线程中（`docs/tools/web-search.md`）。
         #[cfg(feature = "web-tools")]
         let web = self.runtime.web.clone();
+        #[cfg(feature = "mcp")]
+        let mcp = self.runtime.mcp.clone();
         let session_root = self.runtime.session_root.clone();
         let work_dir = self.runtime.work_dir.clone();
         thread::spawn(move || {
@@ -978,6 +1003,10 @@ impl ReplySource for LlmBackend {
             #[cfg(feature = "web-tools")]
             if let Some(search) = web.clone() {
                 executor = executor.with_web(search);
+            }
+            #[cfg(feature = "mcp")]
+            if let Some(registry) = mcp.clone() {
+                executor = executor.with_mcp(registry);
             }
             if let Some(root) = session_root.clone() {
                 executor = executor.with_sessions_root(root);
@@ -1095,6 +1124,8 @@ impl ReplySource for LlmBackend {
                             calls,
                             secrets.as_ref(),
                             cwd.as_deref(),
+                            #[cfg(feature = "mcp")]
+                            mcp.as_deref(),
                         );
                         if pending_classify.len() >= 2 {
                             let context = turn_context
@@ -1292,6 +1323,8 @@ impl ReplySource for LlmBackend {
                         call,
                         secrets.as_ref(),
                         cwd.as_deref(),
+                        #[cfg(feature = "mcp")]
+                        mcp.as_deref(),
                     );
                     // 拒绝绝不会到达执行器，因此在这里记录 —— 带标记，因为
                     // agent 重试被拒调用的变体时应能被看到。

@@ -7,10 +7,13 @@ license = "Apache-2.0"
 publish = false
 
 [features]
-default = ["web-tools", "images"]
+default = ["web-tools", "images", "mcp"]
 # The search/fetch tools and their rules. A slim/embedded build turns this
 # off and gets no web specs, no executor and no `zeroth_web` link.
 web-tools = ["dep:zeroth-tools-web", "dep:zeroth-web"]
+# MCP client (external servers over stdio/HTTP, `docs/tools/mcp.md`). A slim
+# build turns this off and gets no MCP specs, no executor arm, no link.
+mcp = ["dep:zeroth-mcp"]
 # Inline pictures and pasted attachments. Off in a slim/embedded build: no
 # attachment encoding, no `zeroth-media` link.
 images = ["dep:zeroth-media"]
@@ -34,6 +37,7 @@ zeroth-tools-ask = { path = "../zeroth-tools-ask" }
 zeroth-tools-tasks = { path = "../zeroth-tools-tasks" }
 zeroth-tools-search = { path = "../zeroth-tools-search" }
 zeroth-tools-web = { path = "../zeroth-tools-web", optional = true }
+zeroth-mcp = { path = "../zeroth-mcp", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "signal"] }

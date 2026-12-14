@@ -50,7 +50,14 @@ pub fn permission_request(
     agent: Option<&str>,
     describe: Option<&DescribeTool<'_>>,
 ) -> Option<PermissionRequest> {
-    permission_request_in(call, agent, describe, None)
+    permission_request_in(
+        call,
+        agent,
+        describe,
+        None,
+        #[cfg(feature = "mcp")]
+        None,
+    )
 }
 
 /// 带会话 `/cd` 目录的 [`permission_request`]（`docs/state/change-directory.md`）：
@@ -62,6 +69,7 @@ pub fn permission_request_in(
     agent: Option<&str>,
     describe: Option<&DescribeTool<'_>>,
     work_dir: Option<&std::path::Path>,
+    #[cfg(feature = "mcp")] mcp: Option<&zeroth_mcp::McpRegistry>,
 ) -> Option<PermissionRequest> {
     let agent = agent.map(str::to_string);
     match call.name.as_str() {
@@ -95,8 +103,48 @@ pub fn permission_request_in(
             request.call_id = Some(call.id.clone());
             Some(request)
         }
+        // MCP 工具（`docs/tools/mcp.md`）：按服务器的只读自报分档在下面
+        // `mcp_tool_request` 里定——只读的不发问、其余每个都问。名字带前缀
+        // 但注册表里没有（未连接/已下线）时同样不发问：执行器那半会给出
+        // 可恢复错误，没有可批的动作。
+        #[cfg(feature = "mcp")]
+        name if name.starts_with(zeroth_mcp::MCP_TOOL_PREFIX) => {
+            mcp_tool_request(call, name, agent, mcp)
+        }
         _ => None,
     }
+}
+
+/// MCP 工具的请求（`docs/tools/mcp.md`）：服务器自报只读（`annotations.readOnlyHint`）
+/// 的工具不发问、直接跑——信任面与 `read` 同级；其余工具每个都要问，正文是
+/// 参数 JSON 并明示所在服务器，`detail` 是工具自己的描述。注册表里没有这个
+/// 工具时返回 `None`（见分发处注释）。
+#[cfg(feature = "mcp")]
+fn mcp_tool_request(
+    call: &ToolCallRequest,
+    name: &str,
+    agent: Option<String>,
+    mcp: Option<&zeroth_mcp::McpRegistry>,
+) -> Option<PermissionRequest> {
+    let registry = mcp?;
+    let (server, tool) = registry.find(name)?;
+    if tool.read_only_hint {
+        return None;
+    }
+    let pretty = serde_json::from_str::<serde_json::Value>(&call.arguments)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| call.arguments.clone());
+    Some(PermissionRequest {
+        id: String::new(),
+        call_id: Some(call.id.clone()),
+        kind: PermissionKind::Mcp,
+        target: name.to_string(),
+        body: format!("server: {}\n{pretty}", server.display_name()),
+        detail: (!tool.description.is_empty()).then(|| tool.description.clone()),
+        agent,
+        agent_id: None,
+    })
 }
 
 /// `write` 的请求：已有文件展示 diff（并按 `Edit` 计），新文件展示带编号的正文。
@@ -278,7 +326,19 @@ pub fn approve_call(
     secrets: Option<&zeroth_model::secrets::SecretRegistry>,
 ) -> Approval {
     approve_call_in(
-        gate, classify, describe, hooks, force_ask, tx, cancel, agent, call, secrets, None,
+        gate,
+        classify,
+        describe,
+        hooks,
+        force_ask,
+        tx,
+        cancel,
+        agent,
+        call,
+        secrets,
+        None,
+        #[cfg(feature = "mcp")]
+        None,
     )
 }
 
@@ -292,6 +352,7 @@ pub fn collect_batch_classifier_requests(
     calls: &[ToolCallRequest],
     secrets: Option<&zeroth_model::secrets::SecretRegistry>,
     work_dir: Option<&std::path::Path>,
+    #[cfg(feature = "mcp")] mcp: Option<&zeroth_mcp::McpRegistry>,
 ) -> Vec<PermissionRequest> {
     let Some(gate) = gate else {
         return Vec::new();
@@ -309,9 +370,14 @@ pub fn collect_batch_classifier_requests(
             Some(Err(_)) => continue,
             None => None,
         };
-        let Some(mut request) =
-            permission_request_in(expanded.as_ref().unwrap_or(call), None, describe, work_dir)
-        else {
+        let Some(mut request) = permission_request_in(
+            expanded.as_ref().unwrap_or(call),
+            None,
+            describe,
+            work_dir,
+            #[cfg(feature = "mcp")]
+            mcp,
+        ) else {
             continue;
         };
         if let Some(secrets) = secrets {
@@ -352,6 +418,7 @@ pub fn approve_call_in(
     call: &ToolCallRequest,
     secrets: Option<&zeroth_model::secrets::SecretRegistry>,
     work_dir: Option<&std::path::Path>,
+    #[cfg(feature = "mcp")] mcp: Option<&zeroth_mcp::McpRegistry>,
 ) -> Approval {
     let Some(gate) = gate else {
         return Approval::Allow;
@@ -381,9 +448,14 @@ pub fn approve_call_in(
     {
         return Approval::Allow;
     }
-    let Some(mut request) =
-        permission_request_in(expanded.as_ref().unwrap_or(call), agent, describe, work_dir)
-    else {
+    let Some(mut request) = permission_request_in(
+        expanded.as_ref().unwrap_or(call),
+        agent,
+        describe,
+        work_dir,
+        #[cfg(feature = "mcp")]
+        mcp,
+    ) else {
         return Approval::Allow;
     };
     if let Some(secrets) = secrets {

@@ -123,6 +123,9 @@ impl PermissionStore {
             }
             // A session approval is not a rule; there is nothing to save.
             PermissionKind::Session => {}
+            // An MCP approval remembers a server scope in the gate only;
+            // like a session approval there is nothing to save.
+            PermissionKind::Mcp => {}
         }
     }
 
@@ -235,6 +238,12 @@ impl Session<'_> {
                         .set_permission_mode(Some(PermissionMode::Edit));
                     zeroth::i18n::tui::mode_edit_switch().to_string()
                 }
+                // An MCP approval remembers the server scope in the gate
+                // only (docs/tools/mcp.md).
+                PermissionKind::Mcp => format!(
+                    "MCP tools allowed: {}",
+                    ui::permission_remember_label(request)
+                ),
             };
             self.toast(toast, ToastKind::Info);
         }

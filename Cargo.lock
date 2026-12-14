@@ -3887,6 +3887,7 @@ dependencies = [
  "zeroth-heap",
  "zeroth-host",
  "zeroth-kernel",
+ "zeroth-mcp",
  "zeroth-media",
  "zeroth-model",
  "zeroth-providers",
@@ -3980,6 +3981,7 @@ dependencies = [
  "unicode-width",
  "zeroth-context",
  "zeroth-fs",
+ "zeroth-mcp",
  "zeroth-media",
  "zeroth-model",
  "zeroth-providers",
@@ -3996,6 +3998,15 @@ dependencies = [
  "zeroth-tools-tasks",
  "zeroth-tools-web",
  "zeroth-web",
+]
+
+[[package]]
+name = "zeroth-mcp"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -78,6 +78,11 @@ pub struct RealToolExecutor {
     host: zeroth_tools::host::ToolHost,
     /// Rollout root for `session_search`; `None` = spec not offered.
     session_root: Option<std::path::PathBuf>,
+    /// 已连接的 MCP 服务器（`docs/tools/mcp.md`）：`mcp__*` 调用按完整名
+    /// 路由到对应服务器。`None` 时这些工具不可达——后端也从不提供它们的
+    /// 规格（`sync_tool_specs` 只在注册表非空时注入）。
+    #[cfg(feature = "mcp")]
+    mcp: Option<std::sync::Arc<zeroth_mcp::McpRegistry>>,
 }
 
 impl RealToolExecutor {
@@ -118,6 +123,16 @@ impl RealToolExecutor {
     #[must_use]
     pub fn with_sessions_root(mut self, root: std::path::PathBuf) -> Self {
         self.session_root = Some(root);
+        self
+    }
+
+    /// 附加已连接的 MCP 服务器注册表，**启用 `mcp__<server>__<tool>` 调用**
+    /// （`docs/tools/mcp.md`）：模型发的完整名先在注册表里找服务器与工具，
+    /// 找不到就是可恢复的 “unknown MCP tool”——和未知工具同一个下场。
+    #[cfg(feature = "mcp")]
+    #[must_use]
+    pub fn with_mcp(mut self, mcp: std::sync::Arc<zeroth_mcp::McpRegistry>) -> Self {
+        self.mcp = Some(mcp);
         self
     }
 
@@ -239,8 +254,32 @@ impl ToolExecutor for RealToolExecutor {
             zeroth_tools::GLOB_TOOL => {
                 zeroth_tools_search::run_glob(&call.arguments, &work_dir, cancel)
             }
+            #[cfg(feature = "mcp")]
+            name if name.starts_with(zeroth_mcp::MCP_TOOL_PREFIX) => {
+                run_mcp_tool(name, &call.arguments, self.mcp.as_deref())
+            }
             other => ToolOutcome::error(format!("unknown tool: {other}")),
         }
+    }
+}
+
+/// 一次 MCP 工具调用：注册表按完整名路由到服务器，回来的文本原样给模型，
+/// 服务器的 `isError` 决定成败（`docs/tools/mcp.md`）。没有注册表时不可达
+/// ——规格根本不会下发给模型，这里的错误只是兜底。
+#[cfg(feature = "mcp")]
+fn run_mcp_tool(name: &str, arguments: &str, mcp: Option<&zeroth_mcp::McpRegistry>) -> ToolOutcome {
+    match mcp {
+        Some(registry) => {
+            let (text, is_error) = registry.call(name, arguments);
+            if is_error {
+                ToolOutcome::error(text)
+            } else {
+                ToolOutcome::ok(text)
+            }
+        }
+        None => ToolOutcome::error(format!(
+            "MCP tool `{name}` is not available: no MCP servers are connected"
+        )),
     }
 }
 
@@ -267,14 +306,18 @@ fn run_session_search(
     let Some(root) = root else {
         return ToolOutcome::error("session_search is not available in this run".to_string());
     };
-    let args: zeroth_tools::SessionSearchArgs =
-        match zeroth_tools::parse_args(arguments) {
-            Ok(args) => args,
-            Err(e) => return ToolOutcome::error(e),
-        };
+    let args: zeroth_tools::SessionSearchArgs = match zeroth_tools::parse_args(arguments) {
+        Ok(args) => args,
+        Err(e) => return ToolOutcome::error(e),
+    };
     // Expand mode: an exact session id (from a prior hit) returns one
     // bounded user/assistant slice instead of a fresh keyword search.
-    if let Some(session_id) = args.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(session_id) = args
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return run_session_expand(root, session_id, &args);
     }
     let query = args.query.trim();
@@ -335,11 +378,19 @@ fn run_session_expand(
     args: &zeroth_tools::SessionSearchArgs,
 ) -> ToolOutcome {
     let offset = args.message_offset.unwrap_or_default();
-    let limit = args.message_limit.unwrap_or(SESSION_EXPAND_DEFAULT_LIMIT).clamp(1, SESSION_EXPAND_MAX_LIMIT);
+    let limit = args
+        .message_limit
+        .unwrap_or(SESSION_EXPAND_DEFAULT_LIMIT)
+        .clamp(1, SESSION_EXPAND_MAX_LIMIT);
     let Some(slice) = crate::session::expand_session_slice(root, session_id, offset, limit) else {
-        return ToolOutcome::error(format!("session_search: no past session with id “{session_id}” (use an exact id from a previous search hit)"));
+        return ToolOutcome::error(format!(
+            "session_search: no past session with id “{session_id}” (use an exact id from a previous search hit)"
+        ));
     };
-    let mut out = format!("Past session {} ({}, {} user/assistant message(s) total), showing messages from index {}:\n", slice.id, slice.timestamp, slice.total_messages, slice.offset);
+    let mut out = format!(
+        "Past session {} ({}, {} user/assistant message(s) total), showing messages from index {}:\n",
+        slice.id, slice.timestamp, slice.total_messages, slice.offset
+    );
     if slice.messages.is_empty() {
         out.push_str("\n(No user/assistant messages at or after this offset — try a smaller `message_offset`.)");
     }

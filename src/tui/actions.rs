@@ -219,6 +219,7 @@ impl Session<'_> {
             Action::Remember(scope, fact) => self.remember(scope, &fact),
             Action::Loop(cmd) => self.handle_loop_command(cmd),
             Action::Goal(cmd) => self.handle_goal_command(cmd),
+            Action::Mcp(args) => self.handle_mcp_command(&args),
             Action::KillBackground(id) => self.conversation.kill_background(&id),
             Action::MoveToBackground => self.conversation.move_to_background(),
             Action::ScrollPageUp => self.scroll_full(Scroll::PageUp),
@@ -884,6 +885,46 @@ impl super::conversation::Conversation {
     /// 事件到达 `App`。
     pub(crate) fn sync_task_registry(&self) {
         self.task_registry.replace(self.app.tasks().clone());
+    }
+}
+
+impl Session<'_> {
+    /// `/mcp [status|trust]` (`docs/tools/mcp.md`): show the connected MCP
+    /// servers and their tools, or trust the project `.mcp.json` (records
+    /// the fingerprint and reconnects). A read-only view of the registry
+    /// the backend already holds, so it is safe mid-turn like `/skills`.
+    fn handle_mcp_command(&mut self, args: &str) {
+        match args.trim() {
+            "" | "status" => {
+                let text = match self.conversation.models.mcp_registry() {
+                    Some(registry) => {
+                        let lines = registry.status_lines();
+                        if lines.is_empty() {
+                            "No MCP servers connected (see ~/.zeroth/mcp.json or /mcp trust)"
+                                .to_string()
+                        } else {
+                            lines.join("\n")
+                        }
+                    }
+                    None => "No MCP servers connected (see ~/.zeroth/mcp.json or /mcp trust)"
+                        .to_string(),
+                };
+                self.toast(text, ToastKind::Info);
+            }
+            "trust" => {
+                self.reload_mcp();
+                self.toast(
+                    "Project MCP config trusted; servers reconnected",
+                    ToastKind::Info,
+                );
+            }
+            other => {
+                self.toast(
+                    format!("usage: /mcp [status|trust] (got `{other}`)"),
+                    ToastKind::Error,
+                );
+            }
+        }
     }
 }
 

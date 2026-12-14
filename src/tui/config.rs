@@ -954,7 +954,6 @@ pub(crate) fn save_skills_file(
 /// the cwd's entry and applies [`apply_setting_overrides`] on top. Absent,
 /// unreadable, or corrupt gives the defaults — startup is never blocked.
 /// See `docs/state/per-directory-state.md`.
-
 /// Git fingerprint of a `projects`-map key (an absolute path), when it is a
 /// real git fingerprint — `path:` fallbacks never match across a move, and a
 /// key whose directory no longer exists has no fingerprint at all, so its

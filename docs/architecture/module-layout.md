@@ -35,8 +35,8 @@ re-export 只有调用方要那个符号时才暴露，而 `main.rs` 只用其�
 ## 与原设计的差异
 
 程序只有全屏一种界面（AGENTS.md §0.2）：`src/term.rs` 只有 `Screen`，整帧合成、
-差分绘制、退出恢复；`-p` 用同一结构的无屏输出端。MCP 集成已移除
-（`docs/tools/mcp.md`），wire 注册表见
+差分绘制、退出恢复；`-p` 用同一结构的无屏输出端。MCP 客户端在
+`crates/zeroth-mcp/`（协议页 `docs/tools/mcp.md`），wire 注册表见
 `crates/zeroth-providers/src/wires.rs`。读地图以代码为准。
 
 ## 测试对应

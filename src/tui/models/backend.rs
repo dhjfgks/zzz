@@ -71,6 +71,7 @@ pub(super) fn session_backend(
     wakeup: Option<&zeroth::llm::tools::WakeupSink>,
     work_dir: Option<&zeroth::workdir::WorkDir>,
     memory: bool,
+    mcp: Option<&std::sync::Arc<zeroth_mcp::McpRegistry>>,
 ) -> LlmBackend {
     // 在 `configure` 消费 config 之前捕获：hooks payload
     // 要指明即将作答的 model（docs/tools/hooks.md）。
@@ -117,6 +118,11 @@ pub(super) fn session_backend(
     // 下一次工具调用。
     if let Some(dir) = work_dir {
         backend = backend.with_work_dir(dir.clone());
+    }
+    // MCP 客户端（`docs/tools/mcp.md`）：已连接的服务器注册表——工具
+    // 进目录并可执行；`None` 时两样都不提供。
+    if let Some(registry) = mcp {
+        backend = backend.with_mcp(registry.clone());
     }
     // Agent memory（docs/state/agent-memory.md）：`/settings` 的 **Memory**
     // 行提供 `remember` 工具。关闭后 memory 为只读——即用户编辑、

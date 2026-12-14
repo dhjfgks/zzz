@@ -204,17 +204,20 @@ fn typing_a_slash_opens_the_command_palette_at_the_top() {
     );
 }
 
-/// mcp 不再是命令。
+/// `/mcp` 是命令：查看已连接的 MCP 服务器与它们的工具
+/// （`docs/tools/mcp.md`）。
 #[test]
-fn mcp_is_no_longer_a_command() {
-    assert!(COMMANDS.iter().all(|command| command.name != "mcp"));
+fn mcp_is_a_command() {
+    assert!(COMMANDS.iter().any(|command| command.name == "mcp"));
     let mut app = App::new();
-    assert!(app.commands().iter().all(|command| command.name != "mcp"));
+    assert!(app.commands().iter().any(|command| command.name == "mcp"));
     type_chars(&mut app, "/mcp");
     assert!(app.command_menu.is_some());
-    assert!(app.highlighted_command().is_none());
-    assert_eq!(app.on_key(key(KeyCode::Enter)), Action::None);
-    assert_eq!(app.editor.input.text(), "/mcp");
+    assert_eq!(
+        app.highlighted_command().map(|c| c.name.into_owned()),
+        Some("mcp".to_string())
+    );
+    assert_eq!(app.on_key(key(KeyCode::Enter)), Action::Mcp(String::new()));
 }
 
 /// help 不再是命令。

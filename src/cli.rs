@@ -944,7 +944,9 @@ mod tests {
     }
 
     #[test]
-    fn mcp_is_a_prompt_not_a_subcommand() {
+    fn mcp_bare_word_is_a_prompt() {
+        // `/mcp` 是 TUI 斜杠命令（`docs/tools/mcp.md`），但裸字 `mcp`
+        // 仍是给模型的普通提示——那是斜杠在编辑器的职责，不是 CLI 的。
         assert_eq!(cli(&["mcp"]), tui(SessionStart::Fresh, Some("mcp")));
     }
 

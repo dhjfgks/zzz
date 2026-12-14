@@ -419,6 +419,7 @@ impl From<&crate::permission::UnattendedRefusal> for Denial {
             PermissionKind::Edit => "edit",
             PermissionKind::Bash => "bash",
             PermissionKind::Session => "session",
+            PermissionKind::Mcp => "mcp",
         };
         Self {
             tool_name: refusal.tool_name.clone(),

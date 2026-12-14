@@ -37,6 +37,10 @@ pub(super) struct SubagentConfig {
     /// 冷却表进行搜索 (`docs/tools/web-search.md` *Subagents*)。
     #[cfg(feature = "web-tools")]
     pub(super) web: Option<std::sync::Arc<zeroth_web::web::walk::Search>>,
+    /// 已连接的 MCP 服务器（`docs/tools/mcp.md`）：子 agent 与主回合共用同一
+    /// 份注册表，规格已在父后端注入时一并带到这里。
+    #[cfg(feature = "mcp")]
+    pub(super) mcp: Option<std::sync::Arc<zeroth_mcp::McpRegistry>>,
     /// 会话的 skills，使子 agent 也能加载 (`docs/tools/skills.md`)
     /// ——side agent 从作者编写的 `SKILL.md` 中获益，正如主 agent
     /// 一样，而加载只是纯文本，因此无需自己的门控。
@@ -80,6 +84,8 @@ impl LlmBackend {
             classifier: self.classifier.clone(),
             #[cfg(feature = "web-tools")]
             web: self.runtime.web.clone(),
+            #[cfg(feature = "mcp")]
+            mcp: self.runtime.mcp.clone(),
             skills: self.runtime.skills.clone(),
             max_retries: self.max_retries,
             max_tool_calls: self.max_tool_calls,
@@ -539,6 +545,8 @@ pub(super) fn spawn_subagent_run(
     let skills = config.skills.clone();
     #[cfg(feature = "web-tools")]
     let web = config.web.clone();
+    #[cfg(feature = "mcp")]
+    let mcp = config.mcp.clone();
     let secrets = config.secrets.clone();
     // 完整保留，供最底部的 settle 窗口续接使用。
     let respawn_config = config.clone();
@@ -663,6 +671,10 @@ pub(super) fn spawn_subagent_run(
         #[cfg(feature = "web-tools")]
         if let Some(search) = web.clone() {
             executor = executor.with_web(search);
+        }
+        #[cfg(feature = "mcp")]
+        if let Some(registry) = mcp.clone() {
+            executor = executor.with_mcp(registry);
         }
         // 共享的后台注册表一并传入，使子 agent 的 `bash`
         // 能 `run_in_background`——每次启动都归属此 agent，
@@ -791,6 +803,8 @@ pub(super) fn spawn_subagent_run(
                     call,
                     secrets.as_ref(),
                     cwd.as_deref(),
+                    #[cfg(feature = "mcp")]
+                    mcp.as_deref(),
                 );
                 // 拒绝绝不会到达 executor——在此记录并标记。
                 if matches!(approval, crate::permission::Approval::Reject { .. })

@@ -101,6 +101,14 @@ pub fn permission_title_edit() -> &'static str {
     }
 }
 
+/// 权限提示标题：调用 MCP 服务器工具（`docs/tools/mcp.md`）。
+pub fn permission_title_mcp() -> &'static str {
+    match lang() {
+        Lang::En => "MCP tool",
+        Lang::Zh => "MCP 工具",
+    }
+}
+
 /// 权限提示标题：执行命令。
 pub fn permission_title_bash() -> &'static str {
     match lang() {
@@ -174,6 +182,14 @@ pub fn permission_option_remember_bash(scope: &str) -> String {
 }
 
 /// 权限提示选项：允许，且本会话不再询问。
+/// 权限提示选项：允许 MCP 工具，并按服务器范围记住不再询问。
+pub fn permission_option_remember_mcp(scope: &str) -> String {
+    match lang() {
+        Lang::En => format!("Yes, and don't ask again for server `{scope}`"),
+        Lang::Zh => format!("是，且此服务器 `{scope}` 不再询问"),
+    }
+}
+
 pub fn permission_option_remember_session() -> &'static str {
     match lang() {
         Lang::En => "Yes, and don't ask again for this session",
@@ -238,6 +254,22 @@ pub fn permission_denied_edit(name: &str) -> String {
 }
 
 /// 用户拒绝了命令时的单元格文字。
+/// 权限提示问题行：确认运行某个 MCP 工具。
+pub fn permission_question_mcp(tool: &str) -> String {
+    match lang() {
+        Lang::En => format!("Run MCP tool `{tool}`?"),
+        Lang::Zh => format!("运行 MCP 工具 `{tool}`？"),
+    }
+}
+
+/// 被拒绝的 MCP 工具调用留在转录里的短文本。
+pub fn permission_denied_mcp(tool: &str) -> String {
+    match lang() {
+        Lang::En => format!("Didn't run MCP tool `{tool}`"),
+        Lang::Zh => format!("未运行 MCP 工具 `{tool}`"),
+    }
+}
+
 pub fn permission_denied_command() -> &'static str {
     match lang() {
         Lang::En => "User rejected command",
