@@ -39,8 +39,7 @@ mod tests;
 pub use args::{
     AgentArgs, AgentIdArgs, AgentOutputArgs, AgentSendArgs, BashArgs, EditArgs, GlobArgs, GrepArgs,
     KillArgs, ReadArgs, RememberArgs, SendArgs, SessionArgs, SessionSearchArgs, ShowImageArgs,
-    WaitArgs, WebFetchArgs,
-    WebSearchArgs, WriteArgs, parse_args,
+    WaitArgs, WebFetchArgs, WebSearchArgs, WriteArgs, parse_args,
 };
 pub use diff::{
     DIFF_CONTEXT_LINES, DIFF_MAX_LINES, Diff, DiffLine, FILE_STATE_NOTE, diff_lines, diff_summary,
@@ -62,8 +61,8 @@ pub use specs::{
     SHOW_IMAGE_TOOL, TOOL_NAMES, WAKEUP_TOOL_NAME, agent_companion_specs, allowed_specs, ask_spec,
     format_hits, is_agent_companion, is_deferred_tool, partition_initial_specs, remember_spec,
     schedule_wakeup_spec, search_deferred_specs, session_search_spec, skill_spec,
-    subagent_tool_specs, task_specs,
-    tool_search_spec, tool_specs, tool_specs_with_agents, web_specs,
+    subagent_tool_specs, task_specs, tool_search_spec, tool_specs, tool_specs_with_agents,
+    web_specs,
 };
 pub use summary::{
     WEB_HEADER_URL_CHARS, batch_is_parallelizable, call_description, display_name,

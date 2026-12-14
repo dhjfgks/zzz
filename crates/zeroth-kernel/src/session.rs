@@ -1637,9 +1637,9 @@ fn numeric_dirs_desc(dir: &Path) -> Vec<PathBuf> {
                 .map(|e| e.path())
                 .filter(|p| {
                     p.is_dir()
-                        && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                            !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
-                        })
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
                 })
                 .collect()
         })
@@ -1709,7 +1709,10 @@ pub const SESSION_EXPAND_MESSAGE_CAP: usize = 20;
 /// error and shell rows are excluded for the same reason search excludes
 /// them — see [`search_session_contents`].
 fn eligible_message_role(value: &serde_json::Value) -> Option<Role> {
-    match value.pointer("/payload/role").and_then(serde_json::Value::as_str) {
+    match value
+        .pointer("/payload/role")
+        .and_then(serde_json::Value::as_str)
+    {
         Some("user") => Some(Role::User),
         Some("assistant") => Some(Role::Assistant),
         _ => None,
@@ -1773,7 +1776,9 @@ pub fn search_session_contents(
         return Vec::new();
     }
     let needle = query.to_lowercase();
-    let proj = project.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
+    let proj = project
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty());
     // YYYY/MM/DD walk, newest first (name embeds the stamp), capped.
     let files = rollout_files_desc(root);
     let mut hits = Vec::new();
@@ -1781,14 +1786,18 @@ pub fn search_session_contents(
         if cancel.is_cancelled() || hits.len() >= limit {
             break;
         }
-        let Ok(file) = std::fs::File::open(&path) else { continue };
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
         let mut meta: Option<SessionMeta> = None;
         let mut count = 0usize;
         let mut excerpt = String::new();
         let mut message_index = 0usize;
         let mut first_message_index: Option<usize> = None;
         for line in BufReader::new(file).lines().map_while(Result::ok) {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
             match v.get("type").and_then(serde_json::Value::as_str) {
                 Some("session_meta") => {
                     meta = serde_json::from_value::<SessionMeta>(
@@ -1805,7 +1814,9 @@ pub fn search_session_contents(
                     }
                     let this_index = message_index;
                     message_index += 1;
-                    let Some(pos) = content.to_lowercase().find(&needle) else { continue };
+                    let Some(pos) = content.to_lowercase().find(&needle) else {
+                        continue;
+                    };
                     if first_message_index.is_none() {
                         first_message_index = Some(this_index);
                     }
@@ -1820,7 +1831,10 @@ pub fn search_session_contents(
                             end += 1;
                         }
                         let slice = &content[start..end];
-                        excerpt = clip_chars(&slice.split_whitespace().collect::<Vec<_>>().join(" "), 300);
+                        excerpt = clip_chars(
+                            &slice.split_whitespace().collect::<Vec<_>>().join(" "),
+                            300,
+                        );
                     }
                 }
                 _ => {}
@@ -1836,9 +1850,15 @@ pub fn search_session_contents(
         }
         hits.push(SessionContentHit {
             id: meta.as_ref().map_or_else(
-                || rollout_file_id(path.file_name().and_then(|n| n.to_str()).unwrap_or_default())
+                || {
+                    rollout_file_id(
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or_default(),
+                    )
                     .unwrap_or_default()
-                    .to_string(),
+                    .to_string()
+                },
                 |m| m.id.clone(),
             ),
             timestamp: meta.as_ref().map_or_default(|m| m.timestamp.clone()),
@@ -1874,10 +1894,7 @@ pub fn expand_session_slice(
     message_limit: usize,
 ) -> Option<ExpandedSession> {
     let session_id = session_id.trim();
-    if session_id.is_empty()
-        || session_id.contains(['/', '\\', '\0'])
-        || !root.is_dir()
-    {
+    if session_id.is_empty() || session_id.contains(['/', '\\', '\0']) || !root.is_dir() {
         return None;
     }
     let files = rollout_files_desc(root);
@@ -1897,8 +1914,7 @@ pub fn expand_session_slice(
                         serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| {
                             v.get("type").and_then(serde_json::Value::as_str)
                                 == Some("session_meta")
-                                && v.pointer("/payload/id")
-                                    .and_then(serde_json::Value::as_str)
+                                && v.pointer("/payload/id").and_then(serde_json::Value::as_str)
                                     == Some(session_id)
                         })
                     })
@@ -1916,7 +1932,9 @@ pub fn expand_session_slice(
     let mut chars_used = 0usize;
     let mut char_capped = false;
     for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
         match v.get("type").and_then(serde_json::Value::as_str) {
             Some("session_meta") if meta.is_none() => {
                 meta = serde_json::from_value::<SessionMeta>(
@@ -1925,7 +1943,9 @@ pub fn expand_session_slice(
                 .ok();
             }
             Some("message") => {
-                let Some(role) = eligible_message_role(&v) else { continue };
+                let Some(role) = eligible_message_role(&v) else {
+                    continue;
+                };
                 let Some(text) = v.pointer("/payload/text").and_then(|c| c.as_str()) else {
                     continue;
                 };
@@ -1975,9 +1995,13 @@ pub fn expand_session_slice(
     Some(ExpandedSession {
         id: meta.as_ref().map_or_else(
             || {
-                rollout_file_id(path.file_name().and_then(|n| n.to_str()).unwrap_or_default())
-                    .unwrap_or_default()
-                    .to_string()
+                rollout_file_id(
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default(),
+                )
+                .unwrap_or_default()
+                .to_string()
             },
             |m| m.id.clone(),
         ),

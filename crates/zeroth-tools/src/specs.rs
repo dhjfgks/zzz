@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 use zeroth_model::tool_names::{
     AGENT_KILL_TOOL, AGENT_LIST_TOOL, AGENT_OUTPUT_TOOL, AGENT_SEND_TOOL, BASH_KILL_TOOL,
     BASH_LIST_TOOL, BASH_SEND_TOOL, BASH_WAIT_TOOL, SESSION_SEARCH_TOOL, TOOL_SEARCH_TOOL,
-    WEB_FETCH_TOOL,
-    WEB_SEARCH_TOOL,
+    WEB_FETCH_TOOL, WEB_SEARCH_TOOL,
 };
 
 /// 发给模型的一组工具定义，形式为 Chat Completions

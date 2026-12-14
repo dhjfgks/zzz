@@ -765,9 +765,9 @@ pub fn fallback_unknown_provider(provider: &str) -> String {
 /// `--fallback-model` 的服务商没有自己的凭证。
 pub fn fallback_no_credentials(provider: &str) -> String {
     match lang() {
-        Lang::En => format!(
-            "Unavailable --fallback-model: configure {provider} with its own credentials"
-        ),
+        Lang::En => {
+            format!("Unavailable --fallback-model: configure {provider} with its own credentials")
+        }
         Lang::Zh => format!("--fallback-model 不可用：请为 {provider} 配置它自己的凭证"),
     }
 }

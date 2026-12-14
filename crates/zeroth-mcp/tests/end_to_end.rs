@@ -115,7 +115,12 @@ fn config_parsing_reads_stdio_http_and_skips_disabled_servers() {
     // `/mcp` can show it; the broken one is dropped with a note.
     assert_eq!(names, ["local", "off", "remote"], "notes: {notes:?}");
     assert!(!notes.is_empty(), "the broken entry should leave a note");
-    let by_name = |name: &str| configs.iter().find(|c| c.name == name).expect("server present");
+    let by_name = |name: &str| {
+        configs
+            .iter()
+            .find(|c| c.name == name)
+            .expect("server present")
+    };
     assert!(by_name("local").enabled, "local is enabled");
     assert!(!by_name("off").enabled, "off stays disabled");
     assert!(

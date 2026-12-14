@@ -7,6 +7,20 @@ All notable changes to Zeroth are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.0.0-dev.20261214.3] - 2026-12-14
+
+### Added
+
+- MCP 客户端（`crates/zeroth-mcp/`，`docs/tools/mcp.md`）：连接外部 MCP
+  服务器（stdio 子进程与 Streamable HTTP），工具以 `mcp__<server>__<tool>`
+  注入模型工具目录；只读自报的工具免询问，其余走权限门并可按服务器
+  记住；项目 `.mcp.json` 经启动审查（指纹信任）后才拉起；`/mcp` 查看状态。
+
+### Changed
+
+- README 改为中/英/日三语，顶部施工横幅，安装走 GitHub raw 脚本；
+  移除赞助与官网链接，新增 `NOTICE`（含 yxxbc/Zeroth 链接）。
+
 ## [0.0.0-dev.20261214.1] - 2026-12-14
 
 ### Added
@@ -305,7 +319,8 @@ whole conversation in context, drives real tools, and stays out of the way.
   script and test carries Zeroth's own expression, measured rather than
   asserted. `THIRD_PARTY.md` lists what is redistributed from elsewhere.
 
-[Unreleased]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261214.1...HEAD
+[Unreleased]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261214.3...HEAD
+[0.0.0-dev.20261214.3]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261214.1...v0.0.0-dev.20261214.3
 [0.0.0-dev.20261214.1]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261212.1...v0.0.0-dev.20261214.1
 [0.0.0-dev.20261212.1]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.7...v0.0.0-dev.20261212.1
 [0.0.0-dev.20261211.7]: https://github.com/dhjfgks/zzz/compare/v0.0.0-dev.20261211.6...v0.0.0-dev.20261211.7

@@ -15,7 +15,7 @@ Read code, edit files, run commands, verify the result — every step in plain s
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-A6E3A1?style=flat-square&labelColor=181825" alt="License: Apache 2.0"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-89B4FA?style=flat-square&labelColor=181825" alt="Platforms: Linux and macOS"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.100.1-F5A97F?style=flat-square&logo=rust&logoColor=white&labelColor=181825" alt="Rust"></a>
-  <a href="https://github.com/dhjfgks/zzz/releases"><img src="https://img.shields.io/badge/version-0.0.0--dev-89DCEB?style=flat-square&labelColor=181825" alt="Version"></a>
+  <a href="https://github.com/dhjfgks/zzz/releases"><img src="https://img.shields.io/badge/Version-0.0.0--dev.20261214.3-89DCEB?style=flat-square&labelColor=181825" alt="Version: 0.0.0-dev.20261214.3"></a>
   <a href="https://github.com/dhjfgks/zzz/stargazers"><img src="https://img.shields.io/github/stars/dhjfgks/zzz?style=social" alt="GitHub stars"></a>
 </p>
 

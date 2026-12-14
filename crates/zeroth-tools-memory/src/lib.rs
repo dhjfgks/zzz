@@ -1849,7 +1849,7 @@ mod tests {
         std::fs::create_dir_all(project_memory_path(&old).parent().unwrap()).unwrap();
         std::fs::write(project_memory_path(&old), "# memory\nremember me\n").unwrap();
 
-        let out = migrate_project_memory(&new_root, &[old.clone()]);
+        let out = migrate_project_memory(&new_root, std::slice::from_ref(&old));
         assert_eq!(out, Some(old.clone()));
         assert_eq!(
             std::fs::read_to_string(project_memory_path(&new_root)).unwrap(),
@@ -1861,7 +1861,10 @@ mod tests {
         );
 
         // Second open: the new file exists, so nothing is copied or reported.
-        assert_eq!(migrate_project_memory(&new_root, &[old.clone()]), None);
+        assert_eq!(
+            migrate_project_memory(&new_root, std::slice::from_ref(&old)),
+            None
+        );
     }
 
     #[test]

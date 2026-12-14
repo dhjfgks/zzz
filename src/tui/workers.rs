@@ -357,16 +357,14 @@ pub(crate) fn spawn_cmd_paste(
     dir: PathBuf,
     tx: tokio::sync::mpsc::UnboundedSender<super::conversation::WorkerEvent>,
 ) {
-    std::thread::spawn(move || {
-        match clipboard::read_clipboard_text() {
-            Ok(text) if !text.is_empty() => {
-                let _ = tx.send(super::conversation::WorkerEvent::TextPaste(Ok(text)));
-            }
-            Ok(_) | Err(_) => {
-                let _ = tx.send(super::conversation::WorkerEvent::ImagePaste(
-                    clipboard::read_clipboard_image(&dir),
-                ));
-            }
+    std::thread::spawn(move || match clipboard::read_clipboard_text() {
+        Ok(text) if !text.is_empty() => {
+            let _ = tx.send(super::conversation::WorkerEvent::TextPaste(Ok(text)));
+        }
+        Ok(_) | Err(_) => {
+            let _ = tx.send(super::conversation::WorkerEvent::ImagePaste(
+                clipboard::read_clipboard_image(&dir),
+            ));
         }
     });
 }

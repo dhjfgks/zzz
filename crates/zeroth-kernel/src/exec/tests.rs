@@ -3828,11 +3828,26 @@ fn session_search_returns_short_excerpts_only_for_message_hits() {
     assert!(out.output.len() <= 4096, "cap: {}", out.output.len());
     assert!(out.output.contains("sess-1"), "{}", out.output);
     assert!(out.output.contains("/work/proj"), "{}", out.output);
-    assert!(out.output.contains("2026-07-06T10:00:00.000Z"), "{}", out.output);
+    assert!(
+        out.output.contains("2026-07-06T10:00:00.000Z"),
+        "{}",
+        out.output
+    );
     assert!(out.output.contains("NEEDLEHERE"), "{}", out.output);
-    assert!(!out.output.contains(&"x".repeat(500)), "excerpt must be clipped");
-    let filtered = exec_with(&executor, "session_search", r#"{"query":"needlehere","project":"/nope"}"#);
-    assert!(filtered.ok && filtered.output.contains("No past sessions"), "{}", filtered.output);
+    assert!(
+        !out.output.contains(&"x".repeat(500)),
+        "excerpt must be clipped"
+    );
+    let filtered = exec_with(
+        &executor,
+        "session_search",
+        r#"{"query":"needlehere","project":"/nope"}"#,
+    );
+    assert!(
+        filtered.ok && filtered.output.contains("No past sessions"),
+        "{}",
+        filtered.output
+    );
     let bare = exec("session_search", r#"{"query":"needlehere"}"#);
     assert!(!bare.ok, "unmounted executor must refuse: {}", bare.output);
     let _ = std::fs::remove_dir_all(&root);
@@ -3849,37 +3864,71 @@ fn session_search_rollout_root(tag: &str, messages: &[(&str, &str)]) -> std::pat
     }
     lines.push(serde_json::json!({"type":"tool_result","timestamp":"t","payload":{"call_id":"c","name":"grep","output":"TOOLSECRET","ok":true}}).to_string());
     lines.push(serde_json::json!({"type":"message","timestamp":"t","payload":{"role":"system","text":"SYSTEMSECRET"}}).to_string());
-    std::fs::write(day.join("rollout-2026-07-06T10-00-00-sess-x.jsonl"), lines.join("\n")).expect("write");
+    std::fs::write(
+        day.join("rollout-2026-07-06T10-00-00-sess-x.jsonl"),
+        lines.join("\n"),
+    )
+    .expect("write");
     root
 }
 
 #[test]
 fn session_search_hit_carries_message_refs() {
-    let root = session_search_rollout_root("refs", &[("user", "hello ALPHA world"), ("assistant", "reply")]);
+    let root = session_search_rollout_root(
+        "refs",
+        &[("user", "hello ALPHA world"), ("assistant", "reply")],
+    );
     let executor = RealToolExecutor::new().with_sessions_root(root.clone());
     let out = exec_with(&executor, "session_search", r#"{"query":"alpha"}"#);
     assert!(out.ok, "{}", out.output);
     assert!(out.output.contains("message_index 0"), "{}", out.output);
-    assert!(out.output.contains("2 user/assistant message(s) total"), "{}", out.output);
+    assert!(
+        out.output.contains("2 user/assistant message(s) total"),
+        "{}",
+        out.output
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn session_search_expand_returns_bounded_slice_and_excludes_non_messages() {
     let long = "A".repeat(9000);
-    let root = session_search_rollout_root("expand", &[("user", "first question"), ("assistant", &long), ("user", "third message")]);
+    let root = session_search_rollout_root(
+        "expand",
+        &[
+            ("user", "first question"),
+            ("assistant", &long),
+            ("user", "third message"),
+        ],
+    );
     let executor = RealToolExecutor::new().with_sessions_root(root.clone());
     let out = exec_with(&executor, "session_search", r#"{"session_id":"sess-x"}"#);
     assert!(out.ok, "{}", out.output);
-    assert!(out.output.contains("[user #0]\nfirst question"), "{}", out.output);
+    assert!(
+        out.output.contains("[user #0]\nfirst question"),
+        "{}",
+        out.output
+    );
     assert!(out.output.contains("[Truncated"), "{}", out.output);
-    assert!(out.output.chars().count() <= 8192, "cap: {}", out.output.chars().count());
+    assert!(
+        out.output.chars().count() <= 8192,
+        "cap: {}",
+        out.output.chars().count()
+    );
     assert!(!out.output.contains("TOOLSECRET"), "{}", out.output);
     assert!(!out.output.contains("SYSTEMSECRET"), "{}", out.output);
     // Offset skips earlier messages; numbering matches the hit refs.
-    let tail = exec_with(&executor, "session_search", r#"{"session_id":"sess-x","message_offset":2}"#);
+    let tail = exec_with(
+        &executor,
+        "session_search",
+        r#"{"session_id":"sess-x","message_offset":2}"#,
+    );
     assert!(tail.ok, "{}", tail.output);
-    assert!(tail.output.contains("[user #2]\nthird message"), "{}", tail.output);
+    assert!(
+        tail.output.contains("[user #2]\nthird message"),
+        "{}",
+        tail.output
+    );
     assert!(!tail.output.contains("first question"), "{}", tail.output);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -3889,10 +3938,22 @@ fn session_search_expand_rejects_unknown_and_bad_ids() {
     let root = session_search_rollout_root("bad", &[("user", "hello")]);
     let executor = RealToolExecutor::new().with_sessions_root(root.clone());
     let unknown = exec_with(&executor, "session_search", r#"{"session_id":"nope"}"#);
-    assert!(!unknown.ok && unknown.output.contains("no past session"), "{}", unknown.output);
+    assert!(
+        !unknown.ok && unknown.output.contains("no past session"),
+        "{}",
+        unknown.output
+    );
     let traversal = exec_with(&executor, "session_search", r#"{"session_id":"../sess-x"}"#);
     assert!(!traversal.ok, "{}", traversal.output);
-    let past_end = exec_with(&executor, "session_search", r#"{"session_id":"sess-x","message_offset":99}"#);
-    assert!(past_end.ok && past_end.output.contains("No user/assistant messages"), "{}", past_end.output);
+    let past_end = exec_with(
+        &executor,
+        "session_search",
+        r#"{"session_id":"sess-x","message_offset":99}"#,
+    );
+    assert!(
+        past_end.ok && past_end.output.contains("No user/assistant messages"),
+        "{}",
+        past_end.output
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

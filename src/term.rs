@@ -889,6 +889,9 @@ const NO_BELL_ENV: &str = "ZEROTH_NO_BELL";
 
 /// 覆盖提示音文件路径：设为音效文件路径（如 `/System/Library/Sounds/Glass.aiff`）
 /// 换声音，设为 `none` 只关进程出声这一路、保留 BEL 的标签标记（见 [`play_bell_sound`]）。
+/// 只有 macOS 的 [`play_bell_sound`] 读它；其它平台上它是死代码，
+/// 按平台门起来，免得 Linux 构建被 `-D warnings` 绊住。
+#[cfg(target_os = "macos")]
 const BELL_SOUND_ENV: &str = "ZEROTH_BELL_SOUND";
 
 /// 默认提示音：macOS 系统自带短音，音量跟随系统。

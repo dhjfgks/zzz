@@ -1,10 +1,10 @@
 //! 已提交的对话行与重绘助手。
 
 use super::*;
+use crate::ui::message::interim_note_lines;
 use crate::ui::theme::{
     ai_color, error_color, list_marker_color, note_color, system_color, user_bg_color,
 };
-use crate::ui::message::interim_note_lines;
 use crate::ui::wrap::cols;
 
 /// 渲染行的纯文本，去掉每行的尾部空白。
@@ -689,14 +689,9 @@ fn narration_marker_is_accent_and_body_italic_unlike_final_reply() {
 
     let reply = message_lines(Role::Assistant, "Done.", 40);
     assert_eq!(reply[0].spans[0].style.fg, Some(ai_color()));
-    assert!(
-        !reply[0]
-            .spans
-            .iter()
-            .skip(1)
-            .any(|s| s
-                .style
-                .add_modifier
-                .contains(ratatui::style::Modifier::ITALIC))
-    );
+    assert!(!reply[0].spans.iter().skip(1).any(|s| {
+        s.style
+            .add_modifier
+            .contains(ratatui::style::Modifier::ITALIC)
+    }));
 }
