@@ -1140,6 +1140,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rebase_never_shrinks_the_count_to_zero() {
+        // 基准设下之后校准又学到一个更高的比值，于是“缩掉的那部分”折算出来
+        // 比旧计数还大：`saturating_sub` 会落到 0，状态栏便停在 `0.0%`
+        // （压缩后 `78.7k → 0 tokens`，2026-12-14 的会话）。新上下文自己的
+        // 估算就是下限——它总是要花掉的。
+        let mut gauge = ContextMeter::default();
+        gauge.measured(78_700, 78_700, 0);
+        gauge.measured(79_700, 79_200, 0);
+        assert_eq!(2_000, gauge.calibration().ratio_permille());
+        gauge.rebase(2_000);
+        // 下限是校准后的估算（比值 2.0 → 4k），不是原始估算：provider 下次
+        // 数出来的总是它自己那套分词器的数。
+        assert_eq!(4_000, gauge.reading(2_000));
+        // 之后加入的文本照常加在它上面。
+        assert_eq!(5_000, gauge.reading_after(500));
+    }
+
+    #[test]
     fn learning_compares_frames_whatever_was_rebased_between_them() {
         // 两份报告之间的一次回退移动的是基准，不是“上一份计数”的记录：下一份
         // 报告仍然拿它之后的变化去学。
