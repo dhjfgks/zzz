@@ -759,6 +759,22 @@ pub fn commandcode_out_of_credits() -> &'static str {
 }
 
 /// Command Code 的滚动窗口限流。
+/// 上游模型提供方暂时过载（503/529）：不是本地请求的问题，自动重试之后仍
+/// 失败就说明该等一会儿或换 provider。
+pub fn commandcode_overloaded() -> &'static str {
+    match lang() {
+        Lang::En => {
+            "Command Code's upstream model provider is temporarily overloaded — \
+             the request was retried; wait a moment, then send it again or switch \
+             provider with /model."
+        }
+        Lang::Zh => {
+            "Command Code 的上游模型提供方暂时过载 — 请求已自动重试；\
+             稍等片刻再发一次，或用 /model 切换 provider。"
+        }
+    }
+}
+
 pub fn commandcode_rate_limited() -> &'static str {
     match lang() {
         Lang::En => {

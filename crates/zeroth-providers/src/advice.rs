@@ -67,6 +67,8 @@ pub fn commandcode_advice(status: u16, body: &str) -> Option<String> {
     match status {
         401 => Some(zeroth_state::i18n::app::commandcode_rejected_key().to_string()),
         429 => Some(zeroth_state::i18n::app::commandcode_rate_limited().to_string()),
+        // 503/529 是上游过载：请求本身没问题，重试花完之后还失败就明说。
+        503 | 529 => Some(zeroth_state::i18n::app::commandcode_overloaded().to_string()),
         _ => None,
     }
 }
@@ -183,6 +185,17 @@ mod tests {
         let advice =
             anthropic_advice(400, r#"{"error":{"type":"enforced_spend_limit_reached"}}"#).unwrap();
         assert!(advice.contains("spend limit"), "{advice}");
+    }
+
+    #[test]
+    fn a_commandcode_503_says_the_upstream_is_overloaded_not_the_request() {
+        let advice = commandcode_advice(
+            503,
+            r#"{"error":{"message":"Upstream model provider is temporarily unavailable.","type":"overloaded_error"}}"#,
+        )
+        .unwrap();
+        assert!(advice.contains("overloaded"), "{advice}");
+        assert!(advice.contains("retried"), "{advice}");
     }
 
     #[test]
