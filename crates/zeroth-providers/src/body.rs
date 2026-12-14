@@ -43,11 +43,6 @@ impl BodySource for serde_json::Value {
     }
 }
 
-/// `source` 序列化之后有多少字节——一趟不分配的计数。于是流式 body 在第一个字节存在之前
-/// 就有了 `Content-Length`。代价是把文本再走一遍，对这个应用最大的 body 也就几毫秒。
-///
-/// # Errors
-/// 有值序列化不了时。
 /// 序列化写盘流式附件的 48 KiB 读缓冲（3 的倍数，保证每块精确编成整组 base64）。
 const FILE_STREAM_CHUNK: usize = 48 * 1024;
 const STREAM_TOKEN_PREFIX: &str = "__ZEROTH_B64_";
@@ -55,6 +50,7 @@ const STREAM_TOKEN_SUFFIX: &str = "__";
 
 static STREAM_NONCE: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone)]
 struct StreamEntry {
     prefix: String,
     path: PathBuf,
@@ -157,8 +153,12 @@ impl serde_json::ser::Formatter for StreamingFormatter {
             });
             if let Some((count_only, prefix, path, bytes_len)) = matched {
                 if count_only {
-                    let encoded = usize::try_from(bytes_len.div_ceil(3).saturating_mul(4))
-                        .unwrap_or(usize::MAX);
+                    // 声明的 `bytes_len` 是建附件时记的，文件可能已被换掉或重写；
+                    // 计数这趟以磁盘实际大小为准。否则声明长度和真正写出量对不上，
+                    // 网关只会回一句笼统的 400（或 hyper 的 early end）。
+                    let actual = std::fs::metadata(&path).map_or(bytes_len, |meta| meta.len());
+                    let encoded =
+                        usize::try_from(actual.div_ceil(3).saturating_mul(4)).unwrap_or(usize::MAX);
                     let total = prefix.len().saturating_add(encoded);
                     let zeros = [0u8; 4096];
                     let mut left = total;
@@ -170,10 +170,16 @@ impl serde_json::ser::Formatter for StreamingFormatter {
                     return Ok(());
                 }
                 writer.write_all(prefix.as_bytes())?;
-                let file = File::open(&path)?;
+                let file = File::open(&path).map_err(|err| {
+                    io::Error::new(
+                        err.kind(),
+                        format!("attachment {} could not be opened: {err}", path.display()),
+                    )
+                })?;
                 let mut reader = BufReader::new(file);
                 let mut raw = vec![0u8; FILE_STREAM_CHUNK];
                 let mut encoded = String::with_capacity((FILE_STREAM_CHUNK / 3) * 4);
+                let mut total: u64 = 0;
                 loop {
                     let mut filled = 0;
                     while filled < raw.len() {
@@ -183,6 +189,7 @@ impl serde_json::ser::Formatter for StreamingFormatter {
                         }
                     }
                     if filled > 0 {
+                        total = total.saturating_add(filled as u64);
                         encoded.clear();
                         base64_encode_into(&raw[..filled], &mut encoded);
                         writer.write_all(encoded.as_bytes())?;
@@ -191,8 +198,31 @@ impl serde_json::ser::Formatter for StreamingFormatter {
                         break;
                     }
                 }
+                // 写出去的必须正好是文件当前的大小（计数那趟也是按它算的）；
+                // 短了就提前搅断，让请求在本地失败，而不是把半截 body 推给网关。
+                let expected = std::fs::metadata(&path).map_or(bytes_len, |meta| meta.len());
+                if total != expected {
+                    return Err(io::Error::other(format!(
+                        "attachment {} read {total} bytes but {expected} were expected; aborting a truncated request",
+                        path.display()
+                    )));
+                }
                 return Ok(());
             }
+        }
+        // 流式作用域里带 marker 前缀的片段必须能展开；缺条目就直写出 marker 文本，
+        // body 会比声明长度短——这种悄悄缩短比一个明确的错误糟得多。普通字符串
+        // （URL、正文）不在此列。
+        if fragment.contains(STREAM_TOKEN_PREFIX)
+            && ACTIVE_STREAM.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|state| !state.count_only)
+            })
+        {
+            return Err(io::Error::other(
+                "a streamed attachment marker had no matching entry; aborting the request",
+            ));
         }
         self.inner.write_string_fragment(writer, fragment)
     }
@@ -217,7 +247,19 @@ pub fn write_json_streaming<T: serde::Serialize + ?Sized>(
     value.serialize(&mut ser)
 }
 
+/// `source` 序列化之后有多少字节——一趟不分配的计数。于是流式 body 在第一个字节存在之前
+/// 就有了 `Content-Length`。代价是把文本再走一遍，对这个应用最大的 body 也就几毫秒。
+///
+/// # Errors
+/// 有值序列化不了时。
 pub fn serialized_len(source: &impl BodySource) -> Result<usize> {
+    Ok(count_request(source)?.0)
+}
+
+/// 计数那一趟交出的东西：长度，以及这一趟里注册过的流式附件（它们的
+/// `bytes_len` 就是计数用的长度）。流式那一趟会重新注册一遍，两份应当
+/// 逐个对得上。
+fn count_request(source: &impl BodySource) -> Result<(usize, Vec<StreamEntry>)> {
     /// 只记账、不存字节的写入器。
     struct Counter(usize);
     impl Write for Counter {
@@ -234,7 +276,13 @@ pub fn serialized_len(source: &impl BodySource) -> Result<usize> {
     source
         .write_to(&mut counter)
         .map_err(|e| LlmError::Http(format!("could not encode the request: {e}")))?;
-    Ok(counter.0)
+    let entries = ACTIVE_STREAM.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|state| state.entries.clone())
+            .unwrap_or_default()
+    });
+    Ok((counter.0, entries))
 }
 
 /// 流式 body 一次在途多少字节：序列化线程交出的一块，乘以管道的深度。无论 body 多重，
@@ -252,9 +300,24 @@ const BODY_PIPE_DEPTH: usize = 4;
 /// 读端提前被丢掉——一个 Esc 结束了传输——管道就断了，序列化线程在下一次写时自然结束。
 ///
 /// # Errors
-/// 有值序列化不了（计数那一趟先发现）。
+/// 有值序列化不了（计数那一趟先发现）；或者计数那趟注册过的附件在流式这趟
+/// 读不出来了——那时按声明长度发出去，hyper 只会在中途报“本应还有 N 字节”
+/// 然后把请求掐断，网关收到的就是一个残缺的 body（HTTP 400 “not valid JSON”）。
+/// 这种请求不发送，报一个能看懂的错误。
 pub fn streamed_request(source: impl BodySource) -> Result<(BodyReader, u64)> {
-    let len = serialized_len(&source)?;
+    let (len, entries) = count_request(&source)?;
+    // 计数那一趟并不打开附件文件（它只数字节），而流式这一趟必须打开。
+    // 文件在两步之间消失就发不出去；先在这里报一个说得清的错误。
+    // （大小以计数那趟的 stat 为准，所以这里不再按旧 `bytes_len` 对账。）
+    for entry in &entries {
+        if let Err(err) = std::fs::metadata(&entry.path) {
+            return Err(LlmError::Http(format!(
+                "attachment {} is gone ({}); not sending a truncated request",
+                entry.path.display(),
+                err
+            )));
+        }
+    }
     let (tx, rx) = sync_channel(BODY_PIPE_DEPTH);
     std::thread::spawn(move || {
         let _guard = StreamGuard::enter(false);
@@ -271,6 +334,8 @@ pub fn streamed_request(source: impl BodySource) -> Result<(BodyReader, u64)> {
             rx,
             current: Vec::new(),
             pos: 0,
+            declared: len as u64,
+            produced: 0,
         },
         len as u64,
     ))
@@ -319,13 +384,26 @@ pub struct BodyReader {
     current: Vec<u8>,
     /// `current` 里读到哪儿了。
     pos: usize,
+    /// 计数那一趟算出的总字节数（`Content-Length`）。
+    declared: u64,
+    /// 已经交给传输层的字节数。管道提前关闭时用它判断是不是被截断了。
+    produced: u64,
 }
 
 impl Read for BodyReader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.pos >= self.current.len() {
-            // 序列化端把它的那一头丢了——写完了，或者出事了——都是 EOF。
+            // 序列化端把它的那一头丢了——写完了，或者出事了。
+            // 写完了才是 EOF；写着写着死了就是被截断的 body，
+            // 直接推给传输层只会得到 hyper 的“本应还有 N 字节”，
+            // 换成一句能看懂的话（`docs/tools/mcp.md` 同源的附件问题）。
             let Ok(next) = self.rx.recv() else {
+                if self.produced < self.declared {
+                    return Err(io::Error::other(format!(
+                        "request body stopped after {} of {} bytes — an attachment could not be read or changed size; not sending a truncated request",
+                        self.produced, self.declared
+                    )));
+                }
                 return Ok(0);
             };
             self.current = next;
@@ -334,6 +412,7 @@ impl Read for BodyReader {
         let n = out.len().min(self.current.len() - self.pos);
         out[..n].copy_from_slice(&self.current[self.pos..self.pos + n]);
         self.pos += n;
+        self.produced = self.produced.saturating_add(n as u64);
         Ok(n)
     }
 }
@@ -454,5 +533,77 @@ mod tests {
         let got = drain(body);
         assert_eq!(len as usize, expected.len());
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn a_stale_declared_size_follows_the_file_on_disk() {
+        // 附件建好之后文件被重写（例如图片缓存里的同一路径换了内容）：
+        // 声明长度是旧的。计数必须以磁盘为准，否则声明长度和写出量对不上，
+        // 网关只能回一句笼统的 400（或 hyper 的 early end）。
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("shot.png");
+        let payload: Vec<u8> = (0..900).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &payload).expect("write");
+        // 故意少报：真实 900 字节，声明 16 字节。
+        let url = zeroth_model::types::AttachmentUrl::from_file("image/png", path, 16);
+
+        #[derive(serde::Serialize)]
+        struct Req {
+            url: zeroth_model::types::AttachmentUrl,
+        }
+        impl BodySource for Req {
+            fn write_to(&self, out: &mut dyn Write) -> serde_json::Result<()> {
+                write_json_streaming(out, self)
+            }
+        }
+
+        let expected = serde_json::to_vec(&Req { url: url.clone() }).expect("fallback json");
+        let (body, len) = streamed_request(Req { url }).expect("stream");
+        let got = drain(body);
+        assert_eq!(len as usize, expected.len());
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn an_attachment_gone_before_the_stream_pass_refuses_the_request() {
+        // 计数那一趟只记账不开文件；流式那一趟才打开。文件在两步之间消失时，
+        // 按声明长度硬发就是 hyper 的“early end”，网关那头只能回一句笼统的
+        // 400。对账提前一步把它变成一句能看懂的错误。
+        struct Missing {
+            path: std::path::PathBuf,
+        }
+        impl BodySource for Missing {
+            fn write_to(&self, out: &mut dyn Write) -> serde_json::Result<()> {
+                let token = register_stream_entry("image/png", &self.path, 16, false)
+                    .expect("stream scope is active");
+                out.write_all(token.as_bytes())
+                    .map_err(serde_json::Error::io)
+            }
+        }
+        let path = std::env::temp_dir().join(format!("zeroth-gone-{}.png", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let err = match streamed_request(Missing { path }) {
+            Ok(_) => panic!("a request with a missing attachment must not be sent"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("is gone"), "got: {err}");
+    }
+
+    #[test]
+    fn a_short_body_reports_how_much_was_missing() {
+        let (tx, rx) = sync_channel(1);
+        tx.send(b"hello".to_vec()).expect("send");
+        drop(tx);
+        let mut body = BodyReader {
+            rx,
+            current: Vec::new(),
+            pos: 0,
+            declared: 10,
+            produced: 0,
+        };
+        let mut buf = [0u8; 16];
+        assert_eq!(body.read(&mut buf).expect("first chunk"), 5);
+        let err = body.read(&mut buf).expect_err("short body must fail");
+        assert!(err.to_string().contains("5 of 10 bytes"), "got: {err}");
     }
 }

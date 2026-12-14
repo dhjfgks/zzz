@@ -409,7 +409,7 @@ impl Screen {
     /// BEL（`\x07`）留给终端：kitty 在未聚焦标签上亮 `bell_on_tab` 标记。
     /// 真出声不依赖终端的铃声设置——kitty 的系统默认铃在本机实际无声，
     /// 所以 macOS 上另起一次性进程 `afplay` 播放系统提示音（见
-    /// [`play_bell_sound`]）；代价是 kitty 若也开了音频铃可能双响，关掉
+    /// `play_bell_sound`）；代价是 kitty 若也开了音频铃可能双响，关掉
     /// kitty 的 `enable_audio_bell` 即可只留这一路。headless 无终端可响、
     /// 纯属浪费；`ZEROTH_NO_BELL` 是两路的总开关（按回合读一次足够，
     /// 因为这条路径每个回合至多走一次）。

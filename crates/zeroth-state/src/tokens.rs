@@ -598,9 +598,13 @@ impl ContextMeter {
     /// 历史在基准之下变动了（回退、压缩、续接会话）：把按新估算算出的读数当作
     /// 新基准，此后加入的文本就加在它上面。
     pub fn rebase(&mut self, estimate: u64) {
+        // 折算“缩掉的那部分”用的是学到的比值；比值偏高时它会把旧计数按比例
+        // 缩没，读数直接落到 0（压缩后 `78.7k → 0`）。新上下文自己的成本是
+        // 无论如何都要算的，所以以它作下限。
+        let floor = self.calibration.correct(estimate);
         self.base = Some(Anchor {
             estimated: estimate,
-            counted: self.reading(estimate),
+            counted: self.reading(estimate).max(floor),
         });
     }
 
@@ -1144,6 +1148,21 @@ mod tests {
         gauge.rebase(3_000);
         gauge.measured(5_600, 4_500, 0);
         assert_eq!(1_200, gauge.calibration().ratio_permille());
+    }
+
+    #[test]
+    fn a_compaction_never_shrinks_the_reading_to_zero() {
+        // 压缩后的读数用“缩掉的那部分”的比值折算；比值偏高时它会把旧计数
+        // 整块抵掉。新上下文自己的成本仍在，读数不能因此变成 0
+        // （截图里的 `78.7k → 0 tokens`）。
+        let mut gauge = ContextMeter::default();
+        // 50k 估算报出 100k：比值 2.0 的极端情况。
+        gauge.measured(100_000, 50_000, 0);
+        gauge.rebase(9_000);
+        assert!(
+            gauge.reading_after(0) >= 9_000,
+            "压缩后的读数不能低于新上下文自己的估算"
+        );
     }
 
     /// 一条固定线性同余序列，只用来把测试输入搅乱。

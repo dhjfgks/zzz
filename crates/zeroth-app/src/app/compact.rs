@@ -222,9 +222,11 @@ impl App {
             return;
         }
         let (estimate, _) = self.estimate_context();
+        // 压缩把基准之前的上下文整个换成了摘要：`rebase` 保留 provider 多数的
+        // 那点框架开销，同时以新上下文自己的成本作下限（不会缩到 0）。
         self.context.context_meter.rebase(estimate);
         self.context.context_base_at = Some(now);
-        self.context.context_used = self.context.context_meter.reading(estimate);
+        self.context.context_used = self.context.context_meter.reading_after(0);
     }
 
     /// What joined the history after the meter's base, when it only grew

@@ -1657,7 +1657,7 @@ pub struct SessionContentHit {
     pub timestamp: String,
     /// Working directory from `session_meta`, "" when unreadable.
     pub cwd: String,
-    /// [`clip_chars`]±140 chars around the match (whitespace collapsed).
+    /// `clip_chars`±140 chars around the match (whitespace collapsed).
     pub excerpt: String,
     /// Total matching message records in this session.
     pub count: usize,
