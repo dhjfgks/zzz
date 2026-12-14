@@ -613,6 +613,37 @@ fn a_compaction_keeps_what_the_provider_counted_beyond_the_estimate() {
 }
 
 #[test]
+fn a_compaction_never_collapses_the_gauge_to_zero() {
+    // 学到的比值偏高（provider 数出的是估算的两倍）时，压缩按比值折算的
+    // “缩掉的那部分”会超过旧计数。曾经的 `saturating_sub` 于是把读数压到 0：
+    // 单元格显示 `78.7k → 0 tokens`，页脚也停在 0.0%。下限是校准后的估算。
+    let mut app = App::new();
+    app.record_user_message(&"alpha detail ".repeat(200));
+    let (first, _) = app.estimate_context();
+    reporting(&mut app, first * 2, 0);
+    app.finish_stream();
+    app.end_turn(1);
+    app.record_user_message(&"beta detail ".repeat(200));
+    let (second, _) = app.estimate_context();
+    assert!(second > first + 256, "enough change to teach the ratio");
+    reporting(&mut app, second * 2, 0);
+    app.finish_stream();
+    app.end_turn(1);
+    assert_eq!(app.context_calibration().ratio_permille(), 2_000);
+
+    app.begin_compact(false);
+    stream_summary(&mut app, "the gist");
+    let marker = app.finish_compact(0).expect("a marker");
+    assert!(marker.after > 0, "after must not read zero");
+    assert_eq!(marker.after, app.context_used());
+    let (compacted, _) = app.estimate_context();
+    assert!(
+        marker.after >= compacted,
+        "the counted share never drops below the learnt estimate: {marker:?}"
+    );
+}
+
+#[test]
 fn a_compaction_turns_frame_neither_reads_nor_teaches() {
     // The summarizer's request is shaped unlike the conversation's — no tools,
     // the compact prompt — so its count measures neither one.
